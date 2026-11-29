@@ -1,0 +1,127 @@
+diff --git i/src/service/document_refresher.rs w/src/service/document_refresher.rs
+index 65994c7..6499d99 100644
+--- i/src/service/document_refresher.rs
++++ w/src/service/document_refresher.rs
+@@ -8,6 +8,7 @@ use super::{
+     FileErrorKind, FileReader, FileRow, FileStat, GitWorktreeListing, KnowledgeMetadata,
+     MarkdownCodec, NodeMetadata, PROVENANCE_BATCH_SIZE, ParsedFile, ProvenanceRequest,
+     RefreshOutcome, Refresher, SnapshotRefsUpdater, SourceMetadata, SourceProvenance, StorageRead,
++    StorageResult,
+ };
+ use super::{Clock, FileLocker};
+ use crate::domain::{
+@@ -168,23 +169,11 @@ impl<
+ > Refresher for DocumentRefreshService<G, F, M, P, C>
+ {
+     fn refresh(&mut self, paths: &[RepoPath]) -> DocumentResult<RefreshOutcome> {
+-        let preliminary = self.get_file_state()?;
+-        // Retaining a published source snapshot already requires a fresh scan under the lock.
+-        if preliminary.revision != 0 && preliminary.source_snapshots.is_empty() {
+-            let delta = self.detect_changes(&preliminary, PublicationMode::Incremental, paths)?;
+-            if delta.is_empty() {
+-                #[cfg(test)]
+-                reach_checkpoint("noop_policy");
+-                self.verify_discovery_unchanged(&delta.discovery)?;
+-                return Ok(build_outcome(
+-                    preliminary.revision,
+-                    PublicationState::Unchanged,
+-                ));
+-            }
++        if let Some(revision) = self.get_unchanged_revision(paths)? {
++            return Ok(build_outcome(revision, PublicationState::Unchanged));
+         }
+         #[cfg(test)]
+         reach_checkpoint("detected");
+-        drop(preliminary);
+         let _lock = self
+             .filesystem
+             .lock_acquire_by_path(Path::new(INDEX_LOCK_PATH))
+@@ -231,6 +220,31 @@ impl<
+     C: CacheDatabase,
+ > DocumentRefreshService<G, F, M, P, C>
+ {
++    fn get_unchanged_revision(&self, paths: &[RepoPath]) -> DocumentResult<Option<u64>> {
++        let preliminary = self
++            .cache
++            .with_read_tx(|| -> DocumentResult<_> {
++                let revision = self.cache.project_get_by_id()?;
++                // Either condition requires redetection from a new read view under the index lock.
++                if revision == 0 || !self.cache.nodes_get_by_source_snapshot()?.is_empty() {
++                    return Ok(None);
++                }
++                Ok(Some((revision, self.get_files_by_path()?)))
++            })
++            .map_err(map_document_transaction_error_to_document_error)?;
++        let Some((revision, files_by_path)) = preliminary else {
++            return Ok(None);
++        };
++        let delta = self.detect_changes(&files_by_path, PublicationMode::Incremental, paths)?;
++        if !delta.is_empty() {
++            return Ok(None);
++        }
++        #[cfg(test)]
++        reach_checkpoint("noop_policy");
++        self.verify_discovery_unchanged(&delta.discovery)?;
++        Ok(Some(revision))
++    }
++
+     fn publish_current(
+         &mut self,
+         requested: PublicationMode,
+@@ -243,7 +257,7 @@ impl<
+         } else {
+             requested
+         };
+-        let delta = self.detect_changes(&state, mode, paths)?;
++        let delta = self.detect_changes(&state.files, mode, paths)?;
+         #[cfg(test)]
+         reach_checkpoint("redetected");
+         if delta.is_empty() && mode == PublicationMode::Incremental {
+@@ -268,20 +282,24 @@ impl<
+                 Ok(FileState {
+                     revision: self.cache.project_get_by_id()?,
+                     source_snapshots: self.cache.nodes_get_by_source_snapshot()?,
+-                    files: self
+-                        .cache
+-                        .files_get()?
+-                        .into_iter()
+-                        .map(|row| (row.path.clone(), row))
+-                        .collect(),
++                    files: self.get_files_by_path()?,
+                 })
+             })
+             .map_err(map_document_transaction_error_to_document_error)
+     }
+
++    fn get_files_by_path(&self) -> StorageResult<BTreeMap<RepoPath, FileRow>> {
++        Ok(self
++            .cache
++            .files_get()?
++            .into_iter()
++            .map(|row| (row.path.clone(), row))
++            .collect())
++    }
++
+     fn detect_changes(
+         &self,
+-        state: &FileState,
++        files_by_path: &BTreeMap<RepoPath, FileRow>,
+         mode: PublicationMode,
+         paths: &[RepoPath],
+     ) -> DocumentResult<Delta> {
+@@ -292,13 +310,13 @@ impl<
+             updated: BTreeMap::new(),
+             removed: BTreeMap::new(),
+         };
+-        for path in state.files.keys().filter(|path| {
++        for path in files_by_path.keys().filter(|path| {
+             is_selected_path(path.as_str().as_bytes(), paths) && !candidates.contains(*path)
+         }) {
+             delta.removed.insert(path.clone(), false);
+         }
+         for path in candidates {
+-            let previous = state.files.get(&path);
++            let previous = files_by_path.get(&path);
+             let Some(stat) = map_file_result_to_document_result(
+                 self.filesystem
+                     .file_get_stat_by_path(Path::new(path.as_str())),
