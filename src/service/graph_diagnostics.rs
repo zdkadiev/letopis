@@ -5,7 +5,7 @@ use super::{
     CacheDatabase, CommandError, CommandErrorKind, CommandProblem, CommandResult, DiagnosticKind,
     FileRow, GraphDiagnostics, NodeMetadata, TransactionError,
 };
-use crate::domain::{GraphProblem, KnowledgeId, RepoPath, find_graph_problems};
+use crate::domain::{GraphProblem, GraphValidation, KnowledgeId, RepoPath};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -49,9 +49,9 @@ impl<C: CacheDatabase> GraphDiagnostics for GraphDiagnosticsService<C> {
                         NodeMetadata::Source(_) => None,
                     })
                     .collect();
-                let edges = self
-                    .cache
-                    .edges_get_by_source_id(None)
+                let mut validation = GraphValidation::new(&knowledge);
+                self.cache
+                    .edges_get(&mut |edge| validation.inspect_edge(edge))
                     .map_err(map_error_to_graph_diagnostics_command_error)?;
                 let files = self
                     .cache
@@ -62,7 +62,7 @@ impl<C: CacheDatabase> GraphDiagnostics for GraphDiagnosticsService<C> {
                     .filter(|file| !file.valid)
                     .map(format_invalid_file)
                     .collect();
-                for problem in find_graph_problems(&knowledge, &edges) {
+                for problem in validation.get_problems() {
                     problems.extend(format_graph_problem(&problem));
                 }
                 let selected: BTreeSet<&str> = paths.iter().map(RepoPath::as_str).collect();

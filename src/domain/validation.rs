@@ -19,6 +19,15 @@ pub enum GraphProblem {
     },
 }
 
+/// Incrementally validates declarations against the pinned knowledge identities.
+#[derive(Debug)]
+pub(crate) struct GraphValidation<'a> {
+    indices_by_id: HashMap<&'a str, usize>,
+    graph: IncludesGraph<'a>,
+    dangling: BTreeSet<(KnowledgeId, KnowledgeId)>,
+}
+
+#[derive(Debug)]
 struct IncludesGraph<'a> {
     nodes: Vec<&'a KnowledgeId>,
     outgoing: Vec<Vec<usize>>,
@@ -56,42 +65,58 @@ pub fn find_graph_problems<'a, I>(nodes: &BTreeSet<KnowledgeId>, edges: I) -> Ve
 where
     I: IntoIterator<Item = &'a Edge>,
 {
-    let indices_by_id: HashMap<&str, usize> = nodes
-        .iter()
-        .enumerate()
-        .map(|(index, id)| (id.as_str(), index))
-        .collect();
-    let mut graph = IncludesGraph {
-        nodes: nodes.iter().collect(),
-        outgoing: vec![Vec::new(); nodes.len()],
-        incoming: vec![Vec::new(); nodes.len()],
-    };
-    let mut dangling = BTreeSet::new();
+    let mut validation = GraphValidation::new(nodes);
     for edge in edges {
-        let EdgeTarget::Knowledge(target) = edge.get_target() else {
-            continue;
-        };
-        let Some(&source_index) = indices_by_id.get(edge.get_source().as_str()) else {
-            continue;
-        };
-        let Some(&target_index) = indices_by_id.get(target.as_str()) else {
-            dangling.insert((edge.get_source(), target));
-            continue;
-        };
-        if edge.get_edge_type().as_str() == INCLUDES_EDGE_TYPE {
-            graph.outgoing[source_index].push(target_index);
-            graph.incoming[target_index].push(source_index);
+        validation.inspect_edge(edge);
+    }
+    validation.get_problems()
+}
+
+impl<'a> GraphValidation<'a> {
+    pub(crate) fn new(nodes: &'a BTreeSet<KnowledgeId>) -> Self {
+        let indices_by_id = nodes
+            .iter()
+            .enumerate()
+            .map(|(index, id)| (id.as_str(), index))
+            .collect();
+        Self {
+            indices_by_id,
+            graph: IncludesGraph {
+                nodes: nodes.iter().collect(),
+                outgoing: vec![Vec::new(); nodes.len()],
+                incoming: vec![Vec::new(); nodes.len()],
+            },
+            dangling: BTreeSet::new(),
         }
     }
-    let mut problems: Vec<_> = dangling
-        .into_iter()
-        .map(|(source, target)| GraphProblem::DanglingTarget {
-            source: source.clone(),
-            target: target.clone(),
-        })
-        .collect();
-    problems.extend(find_includes_cycles(&graph));
-    problems
+
+    pub(crate) fn inspect_edge(&mut self, edge: &Edge) {
+        let EdgeTarget::Knowledge(target) = edge.get_target() else {
+            return;
+        };
+        let Some(&source_index) = self.indices_by_id.get(edge.get_source().as_str()) else {
+            return;
+        };
+        let Some(&target_index) = self.indices_by_id.get(target.as_str()) else {
+            self.dangling
+                .insert((edge.get_source().clone(), target.clone()));
+            return;
+        };
+        if edge.get_edge_type().as_str() == INCLUDES_EDGE_TYPE {
+            self.graph.outgoing[source_index].push(target_index);
+            self.graph.incoming[target_index].push(source_index);
+        }
+    }
+
+    pub(crate) fn get_problems(self) -> Vec<GraphProblem> {
+        let mut problems: Vec<_> = self
+            .dangling
+            .into_iter()
+            .map(|(source, target)| GraphProblem::DanglingTarget { source, target })
+            .collect();
+        problems.extend(find_includes_cycles(&self.graph));
+        problems
+    }
 }
 
 fn find_includes_cycles(graph: &IncludesGraph<'_>) -> Vec<GraphProblem> {
