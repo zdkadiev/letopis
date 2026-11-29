@@ -2123,6 +2123,24 @@ fn directory_sync_failure_preserves_published_winner_for_retry() {
 }
 
 #[test]
+fn publication_accepts_a_peer_winner_after_observing_absence() {
+    // Given: a peer publishes the destination just after the first absent observation.
+    let root = TempDir::new().unwrap();
+    let filesystem = LocalFileSystem::new(root.path()).unwrap();
+    let path = root.path().join("item");
+    super::file_set_after_absence(Box::new(move || fs::write(path, b"winner").unwrap()));
+
+    // When: the original publisher attempts to create the same file.
+    filesystem
+        .file_create_if_absent_by_path(Path::new("item"), b"later")
+        .unwrap();
+
+    // Then: the peer's bytes survive and the losing temporary entry is removed.
+    assert_eq!(fs::read(root.path().join("item")).unwrap(), b"winner");
+    assert_eq!(root.path().read_dir().unwrap().count(), 1);
+}
+
+#[test]
 fn concurrent_publications_preserve_one_complete_winner() {
     // Given: two independent components publish different complete byte sequences.
     let root = TempDir::new().unwrap();
