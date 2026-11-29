@@ -17,6 +17,7 @@ from contention import measure_contention_call as actual_contention_call
 from contention import (configure_provider, embed_lease, invoke_cli, observe_vectors, run_canary,
                         run_contention, run_drain_overlap, verify_coverage)
 from provider import start_provider
+from scenarios import FIRST_ID, build_request, encode_json, initialize_projection, prepare_fixture
 
 
 class ContentionTests(unittest.TestCase):
@@ -218,16 +219,16 @@ class ContentionTests(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("PERF_LETOPIS_BINARY"), "requires pinned release executable")
     def test_real_reindex_reader_schedule_preserves_results(self):
-        # Given: a tiny corpus whose provider is explicitly disabled before the schedule.
+        # Given: enough indexed work to observe the writer with the 5 ms lock poll.
         binary = Path(os.environ["PERF_LETOPIS_BINARY"])
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            run_canary(binary, root / "canary")
-            repository = root / "canary/repository"
-            configure_provider(repository, "http://127.0.0.1:1/api", False)
-            scenario = {"repository": repository, "argv": ["search"],
-                        "stdin": b'{"query":"alpha","limit":1}\n',
-                        "expected": {"command": "search", "id": "a.md"}}
+            fixture = prepare_fixture(root / "fixture", 300)
+            repository = fixture["repository"]
+            initialize_projection(repository, str(binary), full_audit=False)
+            command, request = build_request("search")
+            scenario = {"repository": repository, "argv": [command], "stdin": encode_json(request),
+                        "expected": {"command": command, "id": FIRST_ID, "counts": fixture["counts"]}}
             # When: directly owned reader and reindex processes overlap.
             receipt = run_contention(scenario, {"executable": str(binary)}, root / "reindex")
             # Then: both results validate and there is observed lifetime overlap.
