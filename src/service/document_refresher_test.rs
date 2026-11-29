@@ -288,8 +288,8 @@ impl FileLocker for TestFiles {
         Ok(())
     }
 
-    fn lock_try_acquire_by_path(&self, _: &std::path::Path) -> FileResult<Option<Self::Lock>> {
-        panic!("unexpected lock probe")
+    fn lock_try_acquire_by_path(&self, path: &std::path::Path) -> FileResult<Option<Self::Lock>> {
+        self.lock_acquire_by_path(path).map(Some)
     }
 }
 
@@ -854,6 +854,13 @@ mod basis {
     struct BoundaryFiles {
         inner: TestFiles,
         events: Events,
+        lock_state: LockState,
+    }
+
+    enum LockState {
+        Available,
+        Contended,
+        Unsafe,
     }
     struct BoundaryProvenance {
         batches: RefCell<Vec<usize>>,
@@ -1014,21 +1021,7 @@ mod basis {
     fn unchanged_basis_retention_skips_sql_write_and_body_parse() {
         // Given
         let (_dir, mut service, events) = build_boundary_service(None);
-        let tree = TreeOid::parse(&"1".repeat(40)).unwrap();
-        let note = format!(
-            "<!-- letopis: {{\"created_at\":1,\"source_snapshot\":\"{}\"}} -->\nKnowledge\n",
-            tree.as_str()
-        );
-        service
-            .filesystem
-            .inner
-            .bytes
-            .replace(note.as_bytes().to_vec());
-        service.filesystem.inner.stat.update(|mut stat| {
-            stat.size = note.len() as u64;
-            stat
-        });
-        service.refresh(&[]).unwrap();
+        publish_note_with_source_snapshot(&mut service);
         events.borrow_mut().clear();
         let parses = service.markdown.0.get();
         let listing_events = Rc::clone(&events);
@@ -1048,6 +1041,54 @@ mod basis {
         assert_eq!(outcome.revision, 1);
         assert_eq!(service.markdown.0.get(), parses);
         assert_eq!(*events.borrow(), ["lock", "retain"]);
+    }
+
+    #[test]
+    fn retained_roots_preserve_discovery_error_before_waiting_or_failing_to_lock() {
+        for lock_state in [LockState::Contended, LockState::Unsafe] {
+            // Given a published basis and a lock that cannot be acquired immediately.
+            let (_directory, mut service, events) = build_boundary_service(None);
+            publish_note_with_source_snapshot(&mut service);
+            events.borrow_mut().clear();
+            service.filesystem.lock_state = lock_state;
+            service.git = Candidates::new();
+            service
+                .git
+                .expect_worktree_paths_get_by_ignore_mode_and_ignore_bytes()
+                .returning(|_, _| Ok(b"bad#.md\0".to_vec()));
+            // When an unsupported candidate also prevents change detection.
+            let error = service.refresh(&[]).unwrap_err();
+            // Then discovery wins before a blocking acquisition or a lock error.
+            assert_eq!(error.get_kind(), DocumentErrorKind::InvalidRequest);
+            assert!(events.borrow().is_empty());
+        }
+    }
+
+    #[test]
+    fn retained_roots_recheck_discovery_after_waiting_for_the_lock() {
+        // Given a valid preliminary listing while another publisher owns the lock.
+        let (_directory, mut service, events) = build_boundary_service(None);
+        publish_note_with_source_snapshot(&mut service);
+        events.borrow_mut().clear();
+        service.filesystem.lock_state = LockState::Contended;
+        let listing_events = Rc::clone(&events);
+        service.git = Candidates::new();
+        service
+            .git
+            .expect_worktree_paths_get_by_ignore_mode_and_ignore_bytes()
+            .times(2)
+            .returning_st(move |_, _| {
+                if listing_events.borrow().is_empty() {
+                    Ok(b"note.md\0".to_vec())
+                } else {
+                    Ok(b"bad#.md\0".to_vec())
+                }
+            });
+        // When the name becomes invalid before the locked listing.
+        let error = service.refresh(&[]).unwrap_err();
+        // Then the current error wins and no retention or publication follows.
+        assert_eq!(error.get_kind(), DocumentErrorKind::InvalidRequest);
+        assert_eq!(*events.borrow(), ["lock"]);
     }
 
     #[test]
@@ -1073,6 +1114,24 @@ mod basis {
         assert!(service.markdown.0.get() > parses);
     }
 
+    fn publish_note_with_source_snapshot(service: &mut Service) {
+        let tree = TreeOid::parse(&"1".repeat(40)).unwrap();
+        let note = format!(
+            "<!-- letopis: {{\"created_at\":1,\"source_snapshot\":\"{}\"}} -->\nKnowledge\n",
+            tree.as_str()
+        );
+        service
+            .filesystem
+            .inner
+            .bytes
+            .replace(note.as_bytes().to_vec());
+        service.filesystem.inner.stat.update(|mut stat| {
+            stat.size = note.len() as u64;
+            stat
+        });
+        service.refresh(&[]).unwrap();
+    }
+
     fn build_boundary_service(failure: Option<&'static str>) -> (TempDir, Service, Events) {
         let (dir, service) = build_service();
         let events = Rc::new(RefCell::new(Vec::new()));
@@ -1080,6 +1139,7 @@ mod basis {
             git: service.git,
             clock: service.clock,
             filesystem: BoundaryFiles {
+                lock_state: LockState::Available,
                 inner: service.filesystem,
                 events: Rc::clone(&events),
             },
@@ -1162,11 +1222,21 @@ mod basis {
 
         fn lock_acquire_by_path(&self, path: &std::path::Path) -> FileResult<Self::Lock> {
             self.events.borrow_mut().push("lock");
+            if matches!(self.lock_state, LockState::Unsafe) {
+                return Err(super::FileError::new(super::FileErrorKind::UnsafePath));
+            }
             self.inner.lock_acquire_by_path(path)
         }
 
-        fn lock_try_acquire_by_path(&self, _: &std::path::Path) -> FileResult<Option<Self::Lock>> {
-            panic!("unexpected lock probe")
+        fn lock_try_acquire_by_path(
+            &self,
+            path: &std::path::Path,
+        ) -> FileResult<Option<Self::Lock>> {
+            match self.lock_state {
+                LockState::Available => self.lock_acquire_by_path(path).map(Some),
+                LockState::Contended => Ok(None),
+                LockState::Unsafe => Err(super::FileError::new(super::FileErrorKind::UnsafePath)),
+            }
         }
     }
 
