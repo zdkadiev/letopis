@@ -175,10 +175,21 @@ impl<
 {
     fn refresh(&mut self, paths: &[RepoPath]) -> DocumentResult<RefreshOutcome> {
         let preliminary = self.get_file_state()?;
-        // Retaining a published source snapshot already requires a fresh scan under the lock.
-        if preliminary.revision != 0 && preliminary.source_snapshots.is_empty() {
+        let path = Path::new(INDEX_LOCK_PATH);
+        // Retention always needs the lock. A failed or contended speculative attempt
+        // falls back to normal discovery, then a fresh blocking acquisition below.
+        // This preserves discovery errors before any wait or authoritative lock error.
+        let lock = if preliminary.revision != 0 && !preliminary.source_snapshots.is_empty() {
+            self.filesystem
+                .lock_try_acquire_by_path(path)
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        if preliminary.revision != 0 && lock.is_none() {
             let delta = self.detect_changes(&preliminary, PublicationMode::Incremental, paths)?;
-            if delta.is_empty() {
+            if delta.is_empty() && preliminary.source_snapshots.is_empty() {
                 #[cfg(test)]
                 reach_checkpoint("noop_policy");
                 self.verify_discovery_unchanged(&delta.discovery)?;
@@ -191,10 +202,13 @@ impl<
         #[cfg(test)]
         reach_checkpoint("detected");
         drop(preliminary);
-        let _lock = self
-            .filesystem
-            .lock_acquire_by_path(Path::new(INDEX_LOCK_PATH))
-            .map_err(map_file_error_to_document_error)?;
+        let _lock = match lock {
+            Some(lock) => lock,
+            None => self
+                .filesystem
+                .lock_acquire_by_path(path)
+                .map_err(map_file_error_to_document_error)?,
+        };
         #[cfg(test)]
         reach_checkpoint("locked");
         self.publish_current(
