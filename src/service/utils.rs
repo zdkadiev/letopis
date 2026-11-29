@@ -1,11 +1,10 @@
 use super::{
     CommandError, CommandErrorKind, CommandProblem, CommandResult, DiscoveryConfig, DocumentError,
     DocumentErrorKind, DocumentResult, FileReader, GitIgnoreMode, GitWorktreeListing,
-    GraphDiagnostics, KnowledgeMetadata, NodeMetadata, PROVENANCE_BATCH_SIZE, ParsedFile,
-    ProvenanceIssue, ProvenanceRequest, SourceProvenance, StorageError, StorageRead,
-    TransactionError,
+    GraphDiagnostics, KnowledgeMetadata, PROVENANCE_BATCH_SIZE, ParsedFile, ProvenanceIssue,
+    ProvenanceRequest, SourceProvenance, StorageError, StorageRead, TransactionError,
 };
-use crate::domain::{EdgeTarget, KnowledgeId, RepoPath, SourceUri};
+use crate::domain::{KnowledgeId, RepoPath, SourceUri};
 use crate::service::{FileError, FileErrorKind, FileResult};
 use crate::utils::{CONFIG_PATH, IGNORE_PATH, SERVICE_DIRECTORY};
 use serde_json::Value;
@@ -298,24 +297,22 @@ impl CheckObservations<'_> {
     }
 
     fn find_source_problems(&self, paths: &[RepoPath]) -> CommandResult<Vec<CommandProblem>> {
-        let nodes = self
+        let owners = self
             .storage_read
-            .nodes_get()
+            .nodes_get_provenance_by_kind()
             .map_err(map_storage_error_to_check_corpus_command_error)?;
-        let sources_by_id = self.get_source_bindings()?;
+        let sources_by_id = self
+            .storage_read
+            .edges_get_by_type()
+            .map_err(map_storage_error_to_check_corpus_command_error)?;
         let selected: BTreeSet<&str> = paths.iter().map(RepoPath::as_str).collect();
         let empty = BTreeSet::new();
         let mut problems = Vec::new();
-        let mut selected_nodes = nodes.iter().filter_map(|node| match &node.metadata {
-            NodeMetadata::Knowledge(metadata)
-                if selected.is_empty() || selected.contains(get_owner_path_by_id(&metadata.id)) =>
-            {
-                Some(metadata)
-            }
-            _ => None,
+        let mut selected_owners = owners.iter().filter(|owner| {
+            selected.is_empty() || selected.contains(get_owner_path_by_id(&owner.id))
         });
         loop {
-            let batch: Vec<_> = selected_nodes
+            let batch: Vec<_> = selected_owners
                 .by_ref()
                 .take(PROVENANCE_BATCH_SIZE)
                 .collect();
@@ -324,46 +321,29 @@ impl CheckObservations<'_> {
             }
             let requests: Vec<_> = batch
                 .iter()
-                .map(|metadata| ProvenanceRequest {
-                    source_snapshot: metadata.source_snapshot.as_ref(),
-                    sources: sources_by_id.get(&metadata.id).unwrap_or(&empty),
+                .map(|owner| ProvenanceRequest {
+                    source_snapshot: owner.source_snapshot.as_ref(),
+                    sources: sources_by_id.get(&owner.id).unwrap_or(&empty),
                 })
                 .collect();
             let observations = self
                 .provenance
                 .observe_sources_batch(&requests)
                 .map_err(map_document_error_to_observe_sources_command_error)?;
-            for (metadata, observation) in batch.into_iter().zip(observations) {
+            for (owner, observation) in batch.into_iter().zip(observations) {
                 problems.extend(
                     observation
                         .issues
                         .iter()
-                        .map(|issue| format_source_problem(metadata, issue)),
+                        .map(|issue| format_source_problem(&owner.id, issue)),
                 );
                 problems.extend(format_changed_sources_problem(
-                    metadata,
+                    &owner.id,
                     &observation.changed_sources,
                 ));
             }
         }
         Ok(problems)
-    }
-
-    fn get_source_bindings(&self) -> CommandResult<BTreeMap<KnowledgeId, BTreeSet<SourceUri>>> {
-        let mut sources: BTreeMap<KnowledgeId, BTreeSet<SourceUri>> = BTreeMap::new();
-        for edge in self
-            .storage_read
-            .edges_get_by_source_id(None)
-            .map_err(map_storage_error_to_check_corpus_command_error)?
-        {
-            if let EdgeTarget::Source(source) = edge.get_target() {
-                sources
-                    .entry(edge.get_source().clone())
-                    .or_default()
-                    .insert(source.clone());
-            }
-        }
-        Ok(sources)
     }
 }
 
@@ -399,7 +379,7 @@ pub(super) fn get_reported_problems(mut problems: Vec<CommandProblem>) -> Vec<Co
     problems
 }
 
-fn format_source_problem(metadata: &KnowledgeMetadata, issue: &ProvenanceIssue) -> CommandProblem {
+fn format_source_problem(id: &KnowledgeId, issue: &ProvenanceIssue) -> CommandProblem {
     let (reason, message, target) = match issue {
         ProvenanceIssue::MissingSnapshot => (
             MISSING_SNAPSHOT,
@@ -418,9 +398,9 @@ fn format_source_problem(metadata: &KnowledgeMetadata, issue: &ProvenanceIssue) 
         ),
     };
     let mut details = BTreeMap::from([
-        (PATH.into(), Value::from(get_owner_path_by_id(&metadata.id))),
+        (PATH.into(), Value::from(get_owner_path_by_id(id))),
         (REASON.into(), Value::from(reason)),
-        (ELEMENT_ID.into(), Value::from(metadata.id.as_str())),
+        (ELEMENT_ID.into(), Value::from(id.as_str())),
     ]);
     if let Some(target) = target {
         details.insert(TARGET.into(), Value::from(target));
@@ -433,7 +413,7 @@ fn format_source_problem(metadata: &KnowledgeMetadata, issue: &ProvenanceIssue) 
 }
 
 fn format_changed_sources_problem(
-    metadata: &KnowledgeMetadata,
+    id: &KnowledgeId,
     changed_sources: &BTreeSet<SourceUri>,
 ) -> Option<CommandProblem> {
     if changed_sources.is_empty() {
@@ -444,9 +424,9 @@ fn format_changed_sources_problem(
         code: CommandErrorKind::ValidationFailed,
         message: "knowledge source changed",
         details: BTreeMap::from([
-            (PATH.into(), Value::from(get_owner_path_by_id(&metadata.id))),
+            (PATH.into(), Value::from(get_owner_path_by_id(id))),
             (REASON.into(), Value::from(SOURCE_CHANGED)),
-            (ELEMENT_ID.into(), Value::from(metadata.id.as_str())),
+            (ELEMENT_ID.into(), Value::from(id.as_str())),
             (TARGETS.into(), Value::from(targets)),
         ]),
     })

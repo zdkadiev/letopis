@@ -13,7 +13,7 @@ pub use error::{
     SnapshotError, SnapshotErrorKind, StorageError, StorageErrorKind, StorageResult,
 };
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     num::{NonZeroU32, NonZeroUsize},
     os::fd::OwnedFd,
     path::Path,
@@ -612,9 +612,9 @@ pub use types::{
     FileStat, GitIgnoreMode, GraphNeighbor, GraphNodeKey, GraphNodeRef, HeldLock, InspectedElement,
     Inspection, KnowledgeMetadata, LockName, NeighborCursor, NeighborDirection,
     NeighborPageRequest, NodeMetadata, ParsedElement, ParsedFile, ProvenanceIssue,
-    ProvenanceObservation, ProvenanceRequest, ProviderKind, QueryEmbedding, QueryEmbeddingRequest,
-    RecheckFilter, RefreshOutcome, SearchFilters, SearchFlag, SearchLink, SearchRequest,
-    SnapshotEntry, SnapshotFile, SnapshotState, SourceAvailability, SourceMetadata,
+    ProvenanceObservation, ProvenanceOwner, ProvenanceRequest, ProviderKind, QueryEmbedding,
+    QueryEmbeddingRequest, RecheckFilter, RefreshOutcome, SearchFilters, SearchFlag, SearchLink,
+    SearchRequest, SnapshotEntry, SnapshotFile, SnapshotState, SourceAvailability, SourceMetadata,
     SourceObservation, SourceRevisionComparison, SourceRevisionRequest, StatusReport, StoredNode,
     StoredVectorKey, TextMatch, TransactionRequirement, Traversal, TraversalDirection,
     TraversalLink, TraversalMode, TraversalRequest, VectorMatch, VectorOutcome,
@@ -977,6 +977,12 @@ pub trait StorageRead {
     /// Reports an internal error for I/O or malformed persisted values.
     fn nodes_get(&self) -> StorageResult<Vec<StoredNode>>;
 
+    /// Returns knowledge owners and their optional snapshots in ascending stored URI order.
+    ///
+    /// # Errors
+    /// Reports a query failure or invalid persisted owner or snapshot.
+    fn nodes_get_provenance_by_kind(&self) -> StorageResult<Vec<ProvenanceOwner>>;
+
     /// Returns declarations ordered by source, target and type.
     ///
     /// An optional source restricts both resolved and missing-target declarations; absent
@@ -990,6 +996,12 @@ pub trait StorageRead {
     /// # Errors
     /// Reports an internal error for I/O or malformed persisted edges.
     fn edges_get_by_source_id(&self, source_id: Option<&KnowledgeId>) -> StorageResult<Vec<Edge>>;
+
+    /// Returns distinct external source bindings per owner from resolved and unresolved edges.
+    ///
+    /// # Errors
+    /// Reports a query failure or invalid persisted owner or source URI.
+    fn edges_get_by_type(&self) -> StorageResult<BTreeMap<KnowledgeId, BTreeSet<SourceUri>>>;
 
     /// Returns the stored state of one candidate file.
     ///
