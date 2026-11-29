@@ -5,7 +5,7 @@ use super::error::{
 };
 use crate::{
     domain::{
-        BlobOid, Edge, EdgeTarget, EdgeType, Element, ElementKind, KnowledgeId, LineRange,
+        BlobOid, CommitOid, Edge, EdgeTarget, EdgeType, Element, ElementKind, KnowledgeId, LineRange,
         RepoPath, Sha256, SourceUri, TreeOid,
     },
     utils::JsonValue,
@@ -16,6 +16,15 @@ use std::{
     fmt,
     num::{NonZeroU32, NonZeroUsize},
 };
+
+/// A resolved commit and its verified root tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedRevision {
+    /// Immutable commit identity used to verify ancestry.
+    pub commit_oid: CommitOid,
+    /// Exact root tree used for file reads.
+    pub tree_oid: TreeOid,
+}
 
 /// Default and maximum number of knowledge hits returned by each search channel.
 pub(crate) const MAX_SEARCH_LIMIT: NonZeroUsize = match NonZeroUsize::new(100) {

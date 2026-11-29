@@ -8,9 +8,11 @@ use super::{
     tree::tree_entry_get,
     validation::tree_bytes_validate,
 };
-use crate::service::GitIgnoreMode;
+use crate::service::{
+    CommandError, CommandErrorKind, CommandResult, GitIgnoreMode, GitRevisions, ResolvedRevision,
+};
 use crate::{
-    domain::{BlobOid, RepoPath, TreeOid},
+    domain::{BlobOid, CommitOid, RepoPath, TreeOid},
     service::{
         GitError, GitResult, GitSnapshots, GitWorktreeListing, SnapshotEntry, SnapshotError,
         SnapshotErrorKind, SnapshotFile, SnapshotState, SnapshotVerifier,
@@ -243,6 +245,198 @@ impl GitWorktreeListing for GitRepository {
             ignore_mode,
             ignore_bytes,
         )
+    }
+}
+
+impl GitRevisions for GitRepository {
+    fn revision_get_by_name(&self, name: &str) -> CommandResult<ResolvedRevision> {
+        self.objects_verify_self_contained()
+            .map_err(map_snapshot_error_to_revision_error)?;
+        let is_ref = name == "HEAD" || name.starts_with("refs/");
+        let oid = if is_ref {
+            self.ref_get_target_by_name(name)?
+        } else {
+            if name.len() != self.oid_len || CommitOid::parse(name).is_err() {
+                return Err(CommandError::new(
+                    CommandErrorKind::InvalidRequest,
+                    "expected full commit OID, HEAD or full reference",
+                ));
+            }
+            name.to_owned()
+        };
+        self.revision_get_by_oid(oid, is_ref)
+    }
+
+    fn ancestry_verify_by_commit_oids(
+        &self,
+        ancestor: &CommitOid,
+        descendant: &CommitOid,
+    ) -> CommandResult<()> {
+        self.objects_verify_self_contained()
+            .map_err(map_snapshot_error_to_revision_error)?;
+        if ancestor == descendant {
+            return Err(CommandError::new(
+                CommandErrorKind::InvalidRequest,
+                "from must be a strict ancestor of to",
+            ));
+        }
+        let shallow = self
+            .repo
+            .shallow_commits()
+            .map_err(map_git_error_to_revision_error)?;
+        let mut is_shallow = false;
+        let mut visited = BTreeSet::new();
+        let ancestor = ObjectId::from_hex(ancestor.as_str().as_bytes())
+            .map_err(map_git_error_to_revision_error)?;
+        let descendant = ObjectId::from_hex(descendant.as_str().as_bytes())
+            .map_err(map_git_error_to_revision_error)?;
+        let mut pending = vec![descendant];
+        while let Some(id) = pending.pop() {
+            if !visited.insert(id) {
+                continue;
+            }
+            let parents = self.commit_get_parents_by_oid(id)?;
+            if shallow
+                .as_ref()
+                .is_some_and(|ids| ids.binary_search(&id).is_ok())
+            {
+                is_shallow |= !parents.is_empty();
+                continue;
+            }
+            if parents.contains(&ancestor) {
+                return Ok(());
+            }
+            pending.extend(parents);
+        }
+        if is_shallow {
+            return Err(CommandError::new(
+                CommandErrorKind::ValidationFailed,
+                "shallow history prevents ancestry verification",
+            ));
+        }
+        Err(CommandError::new(
+            CommandErrorKind::InvalidRequest,
+            "from must be a strict ancestor of to",
+        ))
+    }
+}
+
+impl GitRepository {
+    fn commit_get_parents_by_oid(&self, id: ObjectId) -> CommandResult<Vec<ObjectId>> {
+        let bytes = self
+            .reader
+            .borrow_mut()
+            .object_bytes_get_by_oid(
+                &id.to_string(),
+                "commit",
+                SnapshotErrorKind::InternalError,
+                SnapshotErrorKind::InternalError,
+            )
+            .map_err(map_snapshot_error_to_revision_error)?;
+        let commit = gix::objs::CommitRef::from_bytes(&bytes, self.repo.object_hash())
+            .map_err(map_git_error_to_revision_error)?;
+        Ok(commit.parents().collect())
+    }
+
+    fn ref_get_target_by_name(&self, name: &str) -> CommandResult<String> {
+        if name == "HEAD" {
+            let head = self.repo.head().map_err(map_git_error_to_revision_error)?;
+            if let Some(id) = head.id() {
+                return Ok(id.to_string());
+            }
+            let mut referent = head.try_into_referent().ok_or_else(|| {
+                CommandError::new(CommandErrorKind::NotFound, "HEAD has no commit")
+            })?;
+            return Ok(referent
+                .follow_to_object()
+                .map_err(map_git_error_to_revision_error)?
+                .to_string());
+        }
+        let full_name: &gix::refs::FullNameRef = name.try_into().map_err(|_| {
+            CommandError::new(
+                CommandErrorKind::InvalidRequest,
+                "invalid full Git reference",
+            )
+        })?;
+        let reference = self
+            .repo
+            .try_find_reference(full_name.as_partial_name())
+            .map_err(map_git_error_to_revision_error)?;
+        let mut reference = reference
+            .filter(|reference| reference.name() == full_name)
+            .ok_or_else(|| {
+                CommandError::new(CommandErrorKind::NotFound, "Git reference is missing")
+            })?;
+        let id = reference
+            .follow_to_object()
+            .map_err(map_git_error_to_revision_error)?;
+        Ok(id.to_string())
+    }
+
+    fn revision_get_by_oid(
+        &self,
+        mut oid: String,
+        is_ref: bool,
+    ) -> CommandResult<ResolvedRevision> {
+        use gix::objs::{Kind, TagRef};
+        let mut missing = if is_ref {
+            SnapshotErrorKind::InternalError
+        } else {
+            SnapshotErrorKind::NotFound
+        };
+        let mut expected = None;
+        loop {
+            let (kind, bytes) = self
+                .reader
+                .borrow_mut()
+                .revision_object_get_by_oid(&oid, missing)
+                .map_err(map_snapshot_error_to_revision_error)?;
+            if expected.is_some_and(|expected| expected != kind) {
+                return Err(CommandError::new(
+                    CommandErrorKind::InternalError,
+                    "incorrect Git tag target type",
+                ));
+            }
+            if kind == Kind::Tag && is_ref {
+                let tag = TagRef::from_bytes(&bytes, self.repo.object_hash())
+                    .map_err(map_git_error_to_revision_error)?;
+                oid = tag.target().to_string();
+                expected = Some(tag.target_kind);
+                missing = SnapshotErrorKind::InternalError;
+                continue;
+            }
+            if kind != Kind::Commit {
+                return Err(CommandError::new(
+                    CommandErrorKind::InvalidRequest,
+                    "revision must identify a commit",
+                ));
+            }
+            return self.revision_get_by_commit_bytes(&oid, &bytes);
+        }
+    }
+
+    fn revision_get_by_commit_bytes(
+        &self,
+        oid: &str,
+        bytes: &[u8],
+    ) -> CommandResult<ResolvedRevision> {
+        let commit = gix::objs::CommitRef::from_bytes(bytes, self.repo.object_hash())
+            .map_err(map_git_error_to_revision_error)?;
+        let tree_oid =
+            TreeOid::parse(&commit.tree().to_string()).map_err(map_git_error_to_revision_error)?;
+        self.reader
+            .borrow_mut()
+            .tree_bytes_get_by_oid(
+                tree_oid.as_str(),
+                SnapshotErrorKind::InternalError,
+                SnapshotErrorKind::InternalError,
+            )
+            .map_err(map_snapshot_error_to_revision_error)?;
+        let commit_oid = CommitOid::parse(oid).map_err(map_git_error_to_revision_error)?;
+        Ok(ResolvedRevision {
+            commit_oid,
+            tree_oid,
+        })
     }
 }
 
@@ -1028,6 +1222,25 @@ fn path_is_excluded(search: &IgnoreSearch, path: &[u8], case: Case) -> bool {
     search
         .pattern_matching_relative_path(path.as_bstr(), Some(false), case)
         .is_some_and(|matched| !matched.pattern.is_negative())
+}
+
+fn map_git_error_to_revision_error<E: std::error::Error + Send + Sync + 'static>(
+    error: E,
+) -> CommandError {
+    CommandError::new_with_cause(
+        CommandErrorKind::InternalError,
+        "Git revision data is unavailable or invalid",
+        error,
+    )
+}
+
+fn map_snapshot_error_to_revision_error(error: SnapshotError) -> CommandError {
+    let kind = match error.get_kind() {
+        SnapshotErrorKind::NotFound => CommandErrorKind::NotFound,
+        SnapshotErrorKind::InvalidRequest => CommandErrorKind::InvalidRequest,
+        SnapshotErrorKind::InternalError => CommandErrorKind::InternalError,
+    };
+    CommandError::new_with_cause(kind, "Git revision object is missing or invalid", error)
 }
 
 #[cfg(test)]

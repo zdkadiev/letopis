@@ -19,6 +19,127 @@ use std::{
 };
 
 #[test]
+fn revisions_resolve_tags_and_verify_all_merge_parents_in_both_formats() {
+    use crate::service::{CommandErrorKind, GitRevisions};
+    for format in fixture::FORMATS {
+        // Given: a merge of two independent roots sharing the same tree.
+        let repo = TempRepo::new(format);
+        let tree = repo.get_oid(&["mktree"], Some(b""));
+        let left = repo.get_oid(&["commit-tree", &tree, "-m", "left"], None);
+        let right = repo.get_oid(&["commit-tree", &tree, "-m", "right"], None);
+        let merge = repo.get_oid(
+            &[
+                "commit-tree",
+                &tree,
+                "-p",
+                &left,
+                "-p",
+                &right,
+                "-m",
+                "merge",
+            ],
+            None,
+        );
+        repo.run_git_successfully(&["update-ref", "HEAD", &merge], None);
+        repo.run_git_successfully(&["branch", "release", &merge], None);
+        repo.run_git_successfully(&["tag", "light", &merge], None);
+        repo.run_git_successfully(&["tag", "-a", "annotated", "-m", "tag", &merge], None);
+        let git = GitRepository::open(repo.get_root(), &[]).unwrap();
+        // When: each supported spelling resolves against the same repository.
+        for name in [
+            &merge,
+            "HEAD",
+            "refs/heads/release",
+            "refs/tags/light",
+            "refs/tags/annotated",
+        ] {
+            let revision = git.revision_get_by_name(name).unwrap();
+            assert_eq!(revision.commit_oid.as_str(), merge);
+            assert_eq!(revision.tree_oid.as_str(), tree);
+        }
+        let merge = git.revision_get_by_name(&merge).unwrap().commit_oid;
+        let left = git.revision_get_by_name(&left).unwrap().commit_oid;
+        let right = git.revision_get_by_name(&right).unwrap().commit_oid;
+        // Then: strict ancestry follows both parents and rejects unrelated roots.
+        for parent in [&left, &right] {
+            git.ancestry_verify_by_commit_oids(parent, &merge).unwrap();
+        }
+        for (a, b) in [(&merge, &merge), (&merge, &left), (&left, &right)] {
+            assert_eq!(
+                git.ancestry_verify_by_commit_oids(a, b)
+                    .unwrap_err()
+                    .get_kind(),
+                CommandErrorKind::InvalidRequest
+            );
+        }
+    }
+}
+
+#[test]
+fn revisions_distinguish_invalid_names_and_types_from_missing_revisions() {
+    use crate::service::{CommandErrorKind, GitRevisions};
+    // Given: an annotated tag referring to a tree and a dangling HEAD.
+    let repo = TempRepo::new(ObjectFormat::Sha1);
+    let tree = repo.get_oid(&["rev-parse", "HEAD^{tree}"], None);
+    repo.run_git_successfully(&["tag", "-a", "tree", "-m", "tree", &tree], None);
+    repo.run_git_successfully(&["symbolic-ref", "HEAD", "refs/heads/unborn"], None);
+    let git = GitRepository::open(repo.get_root(), &[]).unwrap();
+    // When: resolving malformed revision expressions and non-commit objects.
+    for name in [
+        &tree,
+        "refs/tags/tree",
+        "HEAD~1",
+        &tree[..12],
+        "main",
+        "refs/heads/a..b",
+    ] {
+        assert_eq!(
+            git.revision_get_by_name(name).unwrap_err().get_kind(),
+            CommandErrorKind::InvalidRequest
+        );
+    }
+    // Then: absent names and an unknown full OID have a distinct classification.
+    for name in ["HEAD", "refs/heads/missing", &"1".repeat(40)] {
+        assert_eq!(
+            git.revision_get_by_name(name).unwrap_err().get_kind(),
+            CommandErrorKind::NotFound
+        );
+    }
+}
+
+#[test]
+fn ancestry_distinguishes_shallow_boundary_from_broken_parent_object() {
+    use crate::service::{CommandErrorKind, GitRevisions};
+    // Given: three commits with one intermediate parent needed to prove reachability.
+    let repo = TempRepo::new(ObjectFormat::Sha1);
+    let base = repo.get_oid(&["rev-parse", "HEAD"], None);
+    let tree = repo.get_oid(&["rev-parse", "HEAD^{tree}"], None);
+    let parent = repo.get_oid(&["commit-tree", &tree, "-p", &base, "-m", "parent"], None);
+    let tip = repo.get_oid(&["commit-tree", &tree, "-p", &parent, "-m", "tip"], None);
+    let git = GitRepository::open(repo.get_root(), &[]).unwrap();
+    let base = git.revision_get_by_name(&base).unwrap().commit_oid;
+    let tip = git.revision_get_by_name(&tip).unwrap().commit_oid;
+    // When: Git declares the intermediate commit a shallow boundary.
+    let shallow = repo.get_root().join(".git/shallow");
+    fs::write(&shallow, format!("{parent}\n")).unwrap();
+    // Then: the declared truncation is distinct from a damaged object.
+    assert_eq!(
+        git.ancestry_verify_by_commit_oids(&base, &tip)
+            .unwrap_err()
+            .get_kind(),
+        CommandErrorKind::ValidationFailed
+    );
+    fs::remove_file(shallow).unwrap();
+    repo.replace_loose_object(&parent, &tree);
+    assert_eq!(
+        git.ancestry_verify_by_commit_oids(&base, &tip)
+            .unwrap_err()
+            .get_kind(),
+        CommandErrorKind::InternalError
+    );
+}
+
+#[test]
 fn exclusion_modes_match_git_membership_without_user_state_changes() {
     use crate::service::GitWorktreeListing;
     // Given: both object formats contain tracked, deleted and independently ignored paths.
