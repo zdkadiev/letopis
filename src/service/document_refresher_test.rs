@@ -2575,6 +2575,10 @@ mod reading {
             self.inner.edges_get_by_source_id(source)
         }
 
+        fn edges_get(&self, visit: &mut dyn FnMut(&Edge)) -> StorageResult<()> {
+            self.inner.edges_get(visit)
+        }
+
         fn edges_get_by_type(
             &self,
         ) -> StorageResult<

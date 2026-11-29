@@ -997,6 +997,16 @@ pub trait StorageRead {
     /// Reports an internal error for I/O or malformed persisted edges.
     fn edges_get_by_source_id(&self, source_id: Option<&KnowledgeId>) -> StorageResult<Vec<Edge>>;
 
+    /// Visits decoded declarations in source, target and relation order.
+    ///
+    /// # Arguments
+    ///
+    /// * `visit` — Operation applied to each edge within the current read scope.
+    ///
+    /// # Errors
+    /// Reports query and persisted-value failures, including after earlier rows were visited.
+    fn edges_get(&self, visit: &mut dyn FnMut(&Edge)) -> StorageResult<()>;
+
     /// Returns distinct external source bindings per owner from resolved and unresolved edges.
     ///
     /// # Errors
