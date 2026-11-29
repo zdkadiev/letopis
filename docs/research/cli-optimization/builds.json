@@ -1,0 +1,59 @@
+{
+  "baseline_commit": "ba9425beaea1889abb2c7a202d0b2570c1555b77",
+  "confirmed_commit": "6f90ad509c5a5956b3307ba7c326f20a511c62f7",
+  "release": "cargo build --release --locked --offline --bin letopis",
+  "sha256_by_build": {
+    "baseline": "944ee8333564736b7411457afda30c2fac6010284769c0603e3a41c5096fe742",
+    "collect-ids": "d2f9896bd131d915894cd4e85befee8e9636819bfc7ae65e9598a13197473ba4",
+    "combined-1": "86361186da87b00164c8ef5b064c4c73e9ad2215322870d109f4e6ed42c98710",
+    "combined-2": "3aadf65ae886ef0fd9ec416cfa32f6967029de585cd967c160dee4a4ed186952",
+    "confirmed": "ed0df52cc511c85f603c781e231d9760d53296173ad308ac5cfef1a8007cfc40",
+    "descriptor": "78b1c5d90e734a19e1c0310d520675603e4e07d1739c6a1f34a9140bd7f2d9e4",
+    "final": "099db9f119fca3925a013234de36d3ca15d594ee89c4fd3876db40cbf128dc7a",
+    "id": "41b6632fdc4ec7300261ac1b0cbc7a1c223c7fe9ae2ef73c6ffbccbb3cb717f8",
+    "parse": "f553f8cc5104b1267d19ac687d4d1172fe509beeff0712852d366a479dff37ff",
+    "pre-parse": "58d184d02f67b6636d01d7eee9d127f424b09206a50cbc96ac2b4f2f5c6d65cb",
+    "root-identity": "51b0db1ace799b9bf4c6217e2d490438066353ee8fe07857d6a8a22df60a3944",
+    "stream-nodes": "f751a46f28db805c0968b7fdf1a35d2b5c14dd0df1f8e26e0db284b931e250a7",
+    "stream-nodes-control": "3aadf65ae886ef0fd9ec416cfa32f6967029de585cd967c160dee4a4ed186952"
+  },
+  "corpus_manifest_sha256_by_size": {
+    "60": "23917b7e555bd08a011100ef581a3ff2281af5cf993f533d24dc7e1a905c5af3",
+    "10000": "47dd91a55c4d508bb764282873e7ff4ad9cbcf4d7c15af085c2e056a4a302741",
+    "100000": "782bb0e086fd2d6a60d94451379edce5e63b112b738992326320bc3584d1c560"
+  },
+  "trial_sides": {
+    "identity-10k, retest-root-identity": [
+      "issue-111-linux candidate (c04c45b9\u2026)",
+      "root-identity"
+    ],
+    "descriptor-10k, retest-descriptor": [
+      "root-identity",
+      "descriptor"
+    ],
+    "parse": [
+      "pre-parse",
+      "parse"
+    ],
+    "id": [
+      "parse",
+      "id"
+    ],
+    "stream-nodes": [
+      "combined-2",
+      "stream-nodes"
+    ],
+    "collect-ids": [
+      "combined-2",
+      "collect-ids"
+    ],
+    "final": [
+      "baseline",
+      "final (before the concurrent-create fix)"
+    ],
+    "confirmed": [
+      "baseline",
+      "confirmed"
+    ]
+  }
+}
