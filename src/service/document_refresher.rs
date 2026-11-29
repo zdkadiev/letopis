@@ -90,10 +90,15 @@ struct FileProjection<'a> {
 }
 
 struct EffectiveGraph {
-    knowledge: BTreeMap<KnowledgeId, KnowledgeMetadata>,
+    knowledge_by_id: BTreeMap<KnowledgeId, PublishedKnowledge>,
     edges_by_owner: BTreeMap<KnowledgeId, Vec<Edge>>,
     touched_sources: BTreeSet<SourceUri>,
     changed_owners: BTreeSet<KnowledgeId>,
+}
+
+struct PublishedKnowledge {
+    created_at: u64,
+    source_snapshot: Option<TreeOid>,
 }
 
 #[derive(Clone, Copy)]
@@ -733,7 +738,7 @@ impl<F: FileReader + FileLocker, M: MarkdownCodec, P, C: CacheDatabase>
         let mut paths: BTreeMap<RepoPath, Vec<(SourceUri, u64)>> = BTreeMap::new();
         for uri in &graph.touched_sources {
             let Some(&created_at) = references.get(uri) else {
-                if !graph.knowledge.contains_key(uri.as_str()) {
+                if !graph.knowledge_by_id.contains_key(uri.as_str()) {
                     self.cache.delete_node(&EdgeTarget::Source(uri.clone()))?;
                 }
                 continue;
@@ -880,23 +885,37 @@ impl PreparedProjection {
 
 impl EffectiveGraph {
     fn from_storage(cache: &dyn StorageRead) -> DocumentResult<Self> {
-        let knowledge = cache
+        let knowledge_by_id: BTreeMap<_, _> = cache
             .nodes_get()?
             .into_iter()
             .filter_map(|row| match row.metadata {
-                NodeMetadata::Knowledge(node) => Some((node.id.clone(), node)),
+                NodeMetadata::Knowledge(node) => Some((
+                    node.id,
+                    PublishedKnowledge {
+                        created_at: node.created_at,
+                        source_snapshot: node.source_snapshot,
+                    },
+                )),
                 NodeMetadata::Source(_) => None,
             })
             .collect();
         let mut edges_by_owner: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for edge in cache.edges_get_by_source_id(None)? {
+            // Stored knowledge links stay in SQL for unchanged owners. A replaced owner
+            // clears its entire old declaration set before publishing its new links.
+            if matches!(edge.get_target(), EdgeTarget::Knowledge(_))
+                && knowledge_by_id.contains_key(edge.get_source())
+            {
+                continue;
+            }
+
             edges_by_owner
                 .entry(edge.get_source().clone())
                 .or_default()
                 .push(edge);
         }
         Ok(Self {
-            knowledge,
+            knowledge_by_id,
             edges_by_owner,
             touched_sources: BTreeSet::new(),
             changed_owners: BTreeSet::new(),
@@ -930,10 +949,10 @@ impl EffectiveGraph {
         excluded: &BTreeSet<RepoPath>,
     ) -> BTreeSet<TreeOid> {
         let paths: BTreeSet<_> = excluded.iter().map(RepoPath::as_str).collect();
-        self.knowledge
-            .values()
-            .filter(|node| !paths.contains(node.id.as_str().split('#').next().unwrap_or_default()))
-            .filter_map(|node| node.source_snapshot.clone())
+        self.knowledge_by_id
+            .iter()
+            .filter(|(id, _)| !paths.contains(id.as_str().split('#').next().unwrap_or_default()))
+            .filter_map(|(_, node)| node.source_snapshot.clone())
             .collect()
     }
 
@@ -946,12 +965,17 @@ impl EffectiveGraph {
             }
         }
         for id in &prepared.removed {
-            self.knowledge.remove(id);
+            self.knowledge_by_id.remove(id);
         }
         for text in &prepared.search {
             self.changed_owners.insert(text.metadata.id.clone());
-            self.knowledge
-                .insert(text.metadata.id.clone(), text.metadata.clone());
+            self.knowledge_by_id.insert(
+                text.metadata.id.clone(),
+                PublishedKnowledge {
+                    created_at: text.metadata.created_at,
+                    source_snapshot: text.metadata.source_snapshot.clone(),
+                },
+            );
         }
         for edge in &prepared.edges {
             if let EdgeTarget::Source(uri) = edge.get_target() {
@@ -966,10 +990,10 @@ impl EffectiveGraph {
 
     fn get_file_ids_by_path(&self, path: &RepoPath) -> Vec<KnowledgeId> {
         // Punctuation in another filename can sort between the whole file and its anchors.
-        let whole = self.knowledge.get_key_value(path.as_str());
+        let whole = self.knowledge_by_id.get_key_value(path.as_str());
         let prefix = format!("{}#", path.as_str());
         let anchored = self
-            .knowledge
+            .knowledge_by_id
             .range::<str, _>((Included(prefix.as_str()), Unbounded))
             .take_while(|(id, _)| id.as_str().starts_with(&prefix));
         whole
@@ -985,14 +1009,14 @@ impl EffectiveGraph {
             let EdgeTarget::Source(uri) = edge.get_target() else {
                 continue;
             };
-            if self.knowledge.contains_key(uri.as_str()) {
+            if self.knowledge_by_id.contains_key(uri.as_str()) {
                 return Err(DocumentError::new(
                     DocumentErrorKind::InvalidRequest,
                     "source address conflicts with a knowledge element",
                 ));
             }
             let knowledge = self
-                .knowledge
+                .knowledge_by_id
                 .get(edge.get_source())
                 .ok_or_else(build_documents_changed_error)?;
             references
