@@ -343,14 +343,8 @@ impl CacheDatabase for CacheStorage {
                 StorageError::new(StorageErrorKind::NotFound, "knowledge metadata is absent")
             })?;
             let (sql, values) = build_query(
-                Query::delete()
-                    .from_table(TextIndex::Table)
-                    .and_where(Expr::col(TextIndex::Rowid).eq(row)),
-            )?;
-            db.execute(&sql, params_from_iter(values))
-                .map_err(map_mutation_error_to_storage_error)?;
-            let (sql, values) = build_query(
                 Query::insert()
+                    .replace()
                     .into_table(TextIndex::Table)
                     .columns([TextIndex::Rowid, TextIndex::Text])
                     .values([Expr::val(row), Expr::val(text)])
