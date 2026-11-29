@@ -2,10 +2,7 @@ diff --git a/src/filesystem/local_test.rs b/src/filesystem/local_test.rs
 index 317d549..0614b1b 100644
 --- a/src/filesystem/local_test.rs
 +++ b/src/filesystem/local_test.rs
-@@ -27,6 +27,46 @@ use std::{
- };
- use tempfile::{TempDir, tempdir};
- 
+@@ -30,3 +30,43 @@
 +#[test]
 +fn stat_rejects_root_replacement_between_leaf_observations() {
 +    // Given: both leaf observations use the original pinned directory.

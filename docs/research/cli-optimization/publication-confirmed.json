@@ -1,0 +1,157 @@
+[
+  {
+    "scenario": "first",
+    "counts": {
+      "edges": 500000,
+      "includes": 73333,
+      "knowledge": 100000,
+      "source": 100000
+    },
+    "files": 3334,
+    "edits": 0,
+    "command": [
+      "search"
+    ],
+    "stdin": {
+      "query": "\"case 000000\"",
+      "limit": 10
+    },
+    "binary_sha256": "ed0df52cc511c85f603c781e231d9760d53296173ad308ac5cfef1a8007cfc40",
+    "cpu": "8",
+    "manifest_sha256": "782bb0e086fd2d6a60d94451379edce5e63b112b738992326320bc3584d1c560",
+    "config": {
+      "embedding_model": {
+        "enabled": false,
+        "max_retries": 0,
+        "model": "performance-fixture",
+        "parameters": {
+          "base_url": "http://127.0.0.1:1/api"
+        },
+        "provider": "ollama"
+      }
+    },
+    "profiled": false,
+    "wall_seconds": 21.541131202000543,
+    "user_seconds": 14.379519,
+    "system_seconds": 6.449335,
+    "peak_rss_kib": 279248,
+    "status": 0,
+    "stdout": "{\"ok\":true,\"result\":[{\"element_id\":\"knowledge/part-0000.md#node-000000\",\"path\":\"knowledge/part-0000.md\",\"lines\":[1,11],\"revision\":1,\"flags\":[]}]}\n",
+    "stderr": "",
+    "validation": {
+      "valid": true,
+      "observed": {
+        "ids": [
+          "knowledge/part-0000.md#node-000000"
+        ],
+        "projection_counts": {
+          "knowledge": 100000,
+          "source": 100000,
+          "edges": 500000
+        }
+      }
+    }
+  },
+  {
+    "scenario": "full",
+    "counts": {
+      "edges": 500000,
+      "includes": 73333,
+      "knowledge": 100000,
+      "source": 100000
+    },
+    "files": 3334,
+    "edits": 0,
+    "command": [
+      "index",
+      "--full"
+    ],
+    "stdin": {},
+    "binary_sha256": "ed0df52cc511c85f603c781e231d9760d53296173ad308ac5cfef1a8007cfc40",
+    "cpu": "8",
+    "manifest_sha256": "782bb0e086fd2d6a60d94451379edce5e63b112b738992326320bc3584d1c560",
+    "config": {
+      "embedding_model": {
+        "enabled": false,
+        "max_retries": 0,
+        "model": "performance-fixture",
+        "parameters": {
+          "base_url": "http://127.0.0.1:1/api"
+        },
+        "provider": "ollama"
+      }
+    },
+    "profiled": false,
+    "wall_seconds": 30.645805553001992,
+    "user_seconds": 23.31574,
+    "system_seconds": 5.872685,
+    "peak_rss_kib": 289328,
+    "status": 0,
+    "stdout": "{\"ok\":true,\"result\":{\"revision\":2,\"published\":true,\"files_updated\":3334,\"files_removed\":0,\"invalid_files_updated\":0}}\n",
+    "stderr": "",
+    "validation": {
+      "valid": true,
+      "observed": {
+        "revision": 2,
+        "projection_counts": {
+          "knowledge": 100000,
+          "source": 100000,
+          "edges": 500000
+        }
+      }
+    }
+  },
+  {
+    "scenario": "one",
+    "counts": {
+      "edges": 500000,
+      "includes": 73333,
+      "knowledge": 100000,
+      "source": 100000
+    },
+    "files": 3334,
+    "edits": 1,
+    "command": [
+      "search"
+    ],
+    "stdin": {
+      "query": "\"Altered___case 000000\"",
+      "limit": 10
+    },
+    "binary_sha256": "ed0df52cc511c85f603c781e231d9760d53296173ad308ac5cfef1a8007cfc40",
+    "cpu": "8",
+    "manifest_sha256": "782bb0e086fd2d6a60d94451379edce5e63b112b738992326320bc3584d1c560",
+    "config": {
+      "embedding_model": {
+        "enabled": false,
+        "max_retries": 0,
+        "model": "performance-fixture",
+        "parameters": {
+          "base_url": "http://127.0.0.1:1/api"
+        },
+        "provider": "ollama"
+      }
+    },
+    "profiled": false,
+    "wall_seconds": 1.295620033000887,
+    "user_seconds": 0.84625,
+    "system_seconds": 0.253312,
+    "peak_rss_kib": 210592,
+    "status": 0,
+    "stdout": "{\"ok\":true,\"result\":[{\"element_id\":\"knowledge/part-0000.md#node-000000\",\"path\":\"knowledge/part-0000.md\",\"lines\":[1,11],\"revision\":2,\"flags\":[]}]}\n",
+    "stderr": "",
+    "validation": {
+      "valid": true,
+      "observed": {
+        "ids": [
+          "knowledge/part-0000.md#node-000000"
+        ],
+        "projection_counts": {
+          "knowledge": 100000,
+          "source": 100000,
+          "edges": 500000
+        }
+      }
+    }
+  }
+]
