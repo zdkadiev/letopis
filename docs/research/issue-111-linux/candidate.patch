@@ -1,0 +1,20 @@
+diff --git i/src/filesystem/local.rs w/src/filesystem/local.rs
+index 3eeae03..db971c8 100644
+--- i/src/filesystem/local.rs
++++ w/src/filesystem/local.rs
+@@ -621,7 +621,6 @@ where
+         &file_verify_entry(&parent.directory, &name, &opened)?,
+     )?;
+     parent.directory_verify_links(filesystem)?;
+-    directory_verify_root(filesystem)?;
+     #[cfg(test)]
+     let opened = {
+         let mut opened = opened;
+@@ -696,7 +695,6 @@ fn file_get_observation_by_parent_and_name(
+         _ => return Err(FileError::new(FileErrorKind::Changed)),
+     }
+     parent.directory_verify_links(filesystem)?;
+-    directory_verify_root(filesystem)?;
+     if let Some(stat) = &before {
+         file_verify_type(stat, FileType::RegularFile, FileErrorKind::NonRegular)?;
+     }
