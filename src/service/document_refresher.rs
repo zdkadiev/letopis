@@ -14,6 +14,7 @@ use crate::domain::{
     Edge, EdgeTarget, KnowledgeId, RepoPath, Sha256, SourceUri, TreeOid, derive_element_kind,
 };
 use crate::utils::INDEX_LOCK_PATH;
+use std::ops::Bound::{Included, Unbounded};
 use std::path::Path;
 use std::{fmt, rc::Rc};
 
@@ -964,10 +965,17 @@ impl EffectiveGraph {
     }
 
     fn get_file_ids_by_path(&self, path: &RepoPath) -> Vec<KnowledgeId> {
-        self.knowledge
-            .keys()
-            .filter(|id| id.as_str().split('#').next() == Some(path.as_str()))
-            .cloned()
+        // Punctuation in another filename can sort between the whole file and its anchors.
+        let whole = self.knowledge.get_key_value(path.as_str());
+        let prefix = format!("{}#", path.as_str());
+        let anchored = self
+            .knowledge
+            .range::<str, _>((Included(prefix.as_str()), Unbounded))
+            .take_while(|(id, _)| id.as_str().starts_with(&prefix));
+        whole
+            .into_iter()
+            .chain(anchored)
+            .map(|(id, _)| id.clone())
             .collect()
     }
 

@@ -407,6 +407,42 @@ fn remove_exact_path_without_treating_underscores_or_percent_as_patterns() {
 }
 
 #[test]
+fn removing_anchored_owners_preserves_neighbors_around_the_anchor_separator() {
+    // Given: one anchored file shares a name prefix and a source with two neighboring files.
+    let repo = DocumentRepo::new();
+    repo.write(
+        "a.md",
+        format!(
+            "# One {{#one}}\n{}# Two {{#two}}\n{}",
+            build_external(1, "shared.txt", "FirstToken"),
+            build_external(2, "stale.txt", "SecondToken")
+        ),
+    );
+    repo.write("a.md!.md", build_external(3, "shared.txt", "NeighborToken"));
+    repo.write("a.md$.md", build_whole(4, "OtherToken"));
+    let mut documents = wire_document_refresher(repo.get_root()).unwrap();
+    documents.refresh(&[]).unwrap();
+
+    // When: removing the anchored file clears both of its owners.
+    repo.remove("a.md");
+    let outcome = documents.refresh(&[]).unwrap();
+    let state = repo.get_state();
+
+    // Then: the neighboring files survive, and only the remaining owner's external edge is live.
+    assert_eq!(outcome.files_removed, 1);
+    assert_eq!(state.nodes.len(), 3);
+    assert_eq!(state.edges.len(), 1);
+    assert_eq!(state.edges[0].get_source().as_str(), "a.md!.md");
+    assert_eq!(state.edges[0].get_target().as_str(), "shared.txt");
+    let NodeMetadata::Source(source) = &state.get_node("shared.txt").metadata else {
+        panic!("expected shared source");
+    };
+    assert_eq!(source.created_at, 3);
+    assert_eq!(repo.search("NeighborToken"), ["a.md!.md"]);
+    assert_eq!(repo.search("OtherToken"), ["a.md$.md"]);
+}
+
+#[test]
 fn reject_cache_database_symlink_without_touching_external_file() {
     // Given: the cache database path
     // When / Then
