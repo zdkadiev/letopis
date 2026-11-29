@@ -547,7 +547,7 @@ impl StorageRead for CacheStorage {
     fn edges_get_by_source_id(&self, source_id: Option<&KnowledgeId>) -> StorageResult<Vec<Edge>> {
         let mut edges = Vec::new();
         edges_get_by_source_id(self.get_connection()?, source_id, &mut |edge| {
-            edges.push(edge)
+            edges.push(edge);
         })?;
         Ok(edges)
     }
