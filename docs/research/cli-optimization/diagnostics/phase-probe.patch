@@ -1,0 +1,26 @@
+--- a/src/service/graph_diagnostics.rs
++++ b/src/service/graph_diagnostics.rs
+@@ -40,0 +41 @@
++                let started = std::time::Instant::now();
+@@ -44,0 +46 @@
++                super::utils::trace_phase("nodes", started);
+@@ -55,0 +58 @@
++                super::utils::trace_phase("edges", started);
+@@ -67,0 +71 @@
++                super::utils::trace_phase("graph", started);
+--- a/src/service/utils.rs
++++ b/src/service/utils.rs
+@@ -299,0 +300 @@
++        let started = std::time::Instant::now();
+@@ -303,0 +305 @@
++        trace_phase("owners", started);
+@@ -307,0 +310 @@
++        trace_phase("bindings", started);
+@@ -345,0 +349 @@
++        trace_phase("provenance", started);
+@@ -347,0 +352,5 @@
++}
++
++pub(super) fn trace_phase(name: &str, started: std::time::Instant) {
++    let stats = std::fs::read_to_string("/proc/self/status").unwrap();
++    eprintln!("{name} {:.6} {}", started.elapsed().as_secs_f64(), stats.lines().filter(|line| line.starts_with("VmRSS:") || line.starts_with("VmHWM:")).collect::<Vec<_>>().join(" "));
