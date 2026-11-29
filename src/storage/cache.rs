@@ -302,7 +302,10 @@ impl CacheDatabase for CacheStorage {
                 .returning_col(Nodes::Id)
                 .to_owned();
             let (sql, values) = build_query(&query)?;
-            db.query_row(&sql, params_from_iter(values), |row| row.get(0))
+            db.prepare_cached(&sql)
+                .and_then(|mut statement| {
+                    statement.query_row(params_from_iter(values), |row| row.get(0))
+                })
                 .map_err(map_mutation_error_to_storage_error)
         })();
         self.record(result)
@@ -1044,7 +1047,8 @@ fn insert_edge(db: &Connection, edge: &Edge) -> StorageResult<()> {
             })?;
     }
     let (sql, values) = build_query(&query)?;
-    db.execute(&sql, params_from_iter(values))
+    db.prepare_cached(&sql)
+        .and_then(|mut statement| statement.execute(params_from_iter(values)))
         .map_err(map_mutation_error_to_storage_error)?;
     Ok(())
 }
@@ -1272,7 +1276,9 @@ fn verify_no_duplicate(
         .to_owned();
     let (sql, values) =
         build_query(Query::select().expr(Expr::exists(resolved).or(Expr::exists(unresolved))))?;
-    let is_duplicate: bool = db.query_row(&sql, params_from_iter(values), |row| row.get(0))?;
+    let is_duplicate: bool = db
+        .prepare_cached(&sql)?
+        .query_row(params_from_iter(values), |row| row.get(0))?;
     if is_duplicate {
         return Err(StorageError::new(
             StorageErrorKind::InvalidRequest,
@@ -1429,7 +1435,8 @@ fn nodes_get_id_by_uri(db: &Connection, uri: &str) -> StorageResult<Option<i64>>
             .from(Nodes::Table)
             .and_where(Expr::col(Nodes::Uri).eq(uri)),
     )?;
-    db.query_row(&sql, params_from_iter(values), |row| row.get(0))
+    db.prepare_cached(&sql)?
+        .query_row(params_from_iter(values), |row| row.get(0))
         .optional()
         .map_err(StorageError::from)
 }

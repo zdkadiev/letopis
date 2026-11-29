@@ -14,7 +14,7 @@ gix-dir = { version = "=0.32.0", default-features = false, features = ["sha1", "
 libc = "=0.2.191"
 rustix = { version = "=1.1.5", default-features = false, features = ["fs", "std"] }
 sea-query = { version = "=1.0.2", default-features = false, features = ["backend-sqlite", "derive"] }
-rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled"] }
+rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled", "cache"] }
 libsqlite3-sys = { version = "=0.38.2", default-features = false, features = ["bundled"] }
 sha1-checked = "=0.10.0"
 sha2 = "=0.10.9"
