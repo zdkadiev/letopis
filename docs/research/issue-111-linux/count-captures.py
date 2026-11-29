@@ -7,13 +7,17 @@ from pathlib import Path
 import re
 
 
-def summarize(trace, repository):
+def summarize(trace, repository, held_root_identity=False):
     total = Counter()
     captures = Counter()
     shapes = Counter()
     paths = Counter()
     reads = Counter()
-    previous = deque(maxlen=6)
+    prefix = ["openat", "fstat"]
+    if not held_root_identity:
+        prefix.append("fstat")
+    prefix.extend(["close", "fcntl", "newfstatat"])
+    previous = deque(maxlen=len(prefix))
     window = []
     raw_opens = 0
     pattern = re.compile(r"^\d+ (\w+)\((.*)")
@@ -30,8 +34,7 @@ def summarize(trace, repository):
         # The initial parent open uniquely identifies a confined sources/ traversal.
         if (name == "openat" and ', "sources", ' in line and "O_NOFOLLOW" in line
                 and "O_DIRECTORY" in line):
-            if window or [call for call, _ in previous] != [
-                    "openat", "fstat", "fstat", "close", "fcntl", "newfstatat"]:
+            if window or [call for call, _ in previous] != prefix:
                 raise ValueError("unrecognized traversal start")
             window = list(previous)
         if window:
@@ -74,6 +77,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trace", type=Path)
     parser.add_argument("repository", type=Path)
+    parser.add_argument("--held-root-identity", action="store_true",
+                        help="trace reuses the device and inode of the pinned root descriptor")
     args = parser.parse_args()
     with args.trace.open() as trace:
-        print(json.dumps(summarize(trace, args.repository.resolve()), sort_keys=True, indent=2))
+        print(json.dumps(summarize(trace, args.repository.resolve(), args.held_root_identity), sort_keys=True, indent=2))
