@@ -1,0 +1,420 @@
+{
+  "cached-full": {
+    "stack_samples": 871,
+    "resolved_leaf_samples": 808,
+    "inclusive_samples": {
+      "prepare_with_flags": 33,
+      "sqlite3_step": 369,
+      "publish_projection": 347,
+      "publish_edges": 151,
+      "Sha256::digest": 137,
+      "file_parse": 151,
+      "fts5IndexFlush": 131,
+      "from_storage": 29,
+      "get_file_ids_by_path": 2,
+      "collect_source_references": 3,
+      "nodes_upsert_by_id": 250,
+      "edges_get_by_source_id": 19,
+      "nodes_get::": 7,
+      "replace_text": 71
+    },
+    "invocation": {
+      "scenario": "full",
+      "counts": {
+        "edges": 50000,
+        "includes": 7333,
+        "knowledge": 10000,
+        "source": 10000
+      },
+      "files": 334,
+      "edits": 0,
+      "command": [
+        "index",
+        "--full"
+      ],
+      "stdin": {},
+      "binary_sha256": "1793220c2f337b817b9b347d13fd8f787d65bfdbfef5adeb1d9299fab8bb01ca",
+      "cpu": "4",
+      "manifest_sha256": "47dd91a55c4d508bb764282873e7ff4ad9cbcf4d7c15af085c2e056a4a302741",
+      "config": {
+        "embedding_model": {
+          "enabled": false,
+          "max_retries": 0,
+          "model": "performance-fixture",
+          "parameters": {
+            "base_url": "http://127.0.0.1:1/api"
+          },
+          "provider": "ollama"
+        }
+      },
+      "profiled": true,
+      "wall_seconds": 4.906352511003206,
+      "user_seconds": 2.200969,
+      "system_seconds": 0.49133,
+      "peak_rss_kib": 46688,
+      "status": 0,
+      "stdout": "{\"ok\":true,\"result\":{\"revision\":2,\"published\":true,\"files_updated\":334,\"files_removed\":0,\"invalid_files_updated\":0}}\n",
+      "stderr": "[ perf record: Woken up 31 times to write data ]\n[ perf record: Captured and wrote 7.273 MB /home/zdkadiev/Repos/worktrees/letopis-perf-publication/.artifacts/profiles/cached-full/perf.data (871 samples) ]\n",
+      "validation": {
+        "valid": true,
+        "observed": {
+          "revision": 2,
+          "projection_counts": {
+            "knowledge": 10000,
+            "source": 10000,
+            "edges": 50000
+          }
+        }
+      }
+    }
+  },
+  "cached-one": {
+    "stack_samples": 68,
+    "resolved_leaf_samples": 64,
+    "inclusive_samples": {
+      "prepare_with_flags": 2,
+      "sqlite3_step": 15,
+      "publish_projection": 1,
+      "publish_edges": 0,
+      "Sha256::digest": 19,
+      "file_parse": 1,
+      "fts5IndexFlush": 1,
+      "from_storage": 31,
+      "get_file_ids_by_path": 0,
+      "collect_source_references": 2,
+      "nodes_upsert_by_id": 1,
+      "edges_get_by_source_id": 18,
+      "nodes_get::": 9,
+      "replace_text": 1
+    },
+    "invocation": {
+      "scenario": "one",
+      "counts": {
+        "edges": 50000,
+        "includes": 7333,
+        "knowledge": 10000,
+        "source": 10000
+      },
+      "files": 334,
+      "edits": 1,
+      "command": [
+        "search"
+      ],
+      "stdin": {
+        "query": "\"Altered___case 000000\"",
+        "limit": 10
+      },
+      "binary_sha256": "1793220c2f337b817b9b347d13fd8f787d65bfdbfef5adeb1d9299fab8bb01ca",
+      "cpu": "4",
+      "manifest_sha256": "47dd91a55c4d508bb764282873e7ff4ad9cbcf4d7c15af085c2e056a4a302741",
+      "config": {
+        "embedding_model": {
+          "enabled": false,
+          "max_retries": 0,
+          "model": "performance-fixture",
+          "parameters": {
+            "base_url": "http://127.0.0.1:1/api"
+          },
+          "provider": "ollama"
+        }
+      },
+      "profiled": true,
+      "wall_seconds": 0.4613556679978501,
+      "user_seconds": 0.19111599999999998,
+      "system_seconds": 0.06965299999999999,
+      "peak_rss_kib": 40496,
+      "status": 0,
+      "stdout": "{\"ok\":true,\"result\":[{\"element_id\":\"knowledge/part-0000.md#node-000000\",\"path\":\"knowledge/part-0000.md\",\"lines\":[1,11],\"revision\":2,\"flags\":[]}]}\n",
+      "stderr": "[ perf record: Woken up 4 times to write data ]\n[ perf record: Captured and wrote 0.564 MB /home/zdkadiev/Repos/worktrees/letopis-perf-publication/.artifacts/profiles/cached-one/perf.data (68 samples) ]\n",
+      "validation": {
+        "valid": true,
+        "observed": {
+          "ids": [
+            "knowledge/part-0000.md#node-000000"
+          ],
+          "projection_counts": {
+            "knowledge": 10000,
+            "source": 10000,
+            "edges": 50000
+          }
+        }
+      }
+    }
+  },
+  "fts-final-full": {
+    "stack_samples": 817,
+    "resolved_leaf_samples": 759,
+    "inclusive_samples": {
+      "prepare_with_flags": 27,
+      "sqlite3_step": 327,
+      "publish_projection": 299,
+      "publish_edges": 143,
+      "Sha256::digest": 154,
+      "file_parse": 163,
+      "fts5IndexFlush": 127,
+      "from_storage": 31,
+      "get_file_ids_by_path": 0,
+      "collect_source_references": 2,
+      "nodes_upsert_by_id": 208,
+      "edges_get_by_source_id": 19,
+      "nodes_get::": 8,
+      "replace_text": 63
+    },
+    "invocation": {
+      "scenario": "full",
+      "counts": {
+        "edges": 50000,
+        "includes": 7333,
+        "knowledge": 10000,
+        "source": 10000
+      },
+      "files": 334,
+      "edits": 0,
+      "command": [
+        "index",
+        "--full"
+      ],
+      "stdin": {},
+      "binary_sha256": "15d7a7d93cc9c15943240bdc054838c45ce2f8d0a9061ac53e70fe6759ba5c07",
+      "cpu": "4",
+      "manifest_sha256": "47dd91a55c4d508bb764282873e7ff4ad9cbcf4d7c15af085c2e056a4a302741",
+      "config": {
+        "embedding_model": {
+          "enabled": false,
+          "max_retries": 0,
+          "model": "performance-fixture",
+          "parameters": {
+            "base_url": "http://127.0.0.1:1/api"
+          },
+          "provider": "ollama"
+        }
+      },
+      "profiled": true,
+      "wall_seconds": 2.9967683579961886,
+      "user_seconds": 2.111677,
+      "system_seconds": 0.403182,
+      "peak_rss_kib": 45152,
+      "status": 0,
+      "stdout": "{\"ok\":true,\"result\":{\"revision\":2,\"published\":true,\"files_updated\":334,\"files_removed\":0,\"invalid_files_updated\":0}}\n",
+      "stderr": "[ perf record: Woken up 28 times to write data ]\n[ perf record: Captured and wrote 6.839 MB /home/zdkadiev/Repos/worktrees/letopis-perf-publication/.artifacts/profiles/fts-final-full/perf.data (817 samples) ]\n",
+      "validation": {
+        "valid": true,
+        "observed": {
+          "revision": 2,
+          "projection_counts": {
+            "knowledge": 10000,
+            "source": 10000,
+            "edges": 50000
+          }
+        }
+      }
+    }
+  },
+  "owner-full": {
+    "stack_samples": 1301,
+    "resolved_leaf_samples": 1223,
+    "inclusive_samples": {
+      "prepare_with_flags": 353,
+      "sqlite3_step": 345,
+      "publish_projection": 388,
+      "publish_edges": 319,
+      "Sha256::digest": 158,
+      "file_parse": 174,
+      "fts5IndexFlush": 124,
+      "from_storage": 36,
+      "get_file_ids_by_path": 56,
+      "collect_source_references": 4,
+      "nodes_upsert_by_id": 360,
+      "edges_get_by_source_id": 22,
+      "nodes_get::": 9,
+      "replace_text": 62
+    },
+    "invocation": {
+      "scenario": "full",
+      "counts": {
+        "edges": 50000,
+        "includes": 7333,
+        "knowledge": 10000,
+        "source": 10000
+      },
+      "files": 334,
+      "edits": 0,
+      "command": [
+        "index",
+        "--full"
+      ],
+      "stdin": {},
+      "binary_sha256": "893820f56417338d132e123d6d6b0cdbe2ba8af0bc5fafdd25ddf1f9624f4fe6",
+      "cpu": "4",
+      "manifest_sha256": "47dd91a55c4d508bb764282873e7ff4ad9cbcf4d7c15af085c2e056a4a302741",
+      "config": {
+        "embedding_model": {
+          "enabled": false,
+          "max_retries": 0,
+          "model": "performance-fixture",
+          "parameters": {
+            "base_url": "http://127.0.0.1:1/api"
+          },
+          "provider": "ollama"
+        }
+      },
+      "profiled": true,
+      "wall_seconds": 6.189279107005859,
+      "user_seconds": 3.242246,
+      "system_seconds": 0.51201,
+      "peak_rss_kib": 46672,
+      "status": 0,
+      "stdout": "{\"ok\":true,\"result\":{\"revision\":2,\"published\":true,\"files_updated\":334,\"files_removed\":0,\"invalid_files_updated\":0}}\n",
+      "stderr": "[ perf record: Woken up 44 times to write data ]\n[ perf record: Captured and wrote 10.774 MB /home/zdkadiev/Repos/worktrees/letopis-perf-publication/.artifacts/profiles/owner-full/perf.data (1301 samples) ]\n",
+      "validation": {
+        "valid": true,
+        "observed": {
+          "revision": 2,
+          "projection_counts": {
+            "knowledge": 10000,
+            "source": 10000,
+            "edges": 50000
+          }
+        }
+      }
+    }
+  },
+  "sparse-final-full": {
+    "stack_samples": 944,
+    "resolved_leaf_samples": 881,
+    "inclusive_samples": {
+      "prepare_with_flags": 44,
+      "sqlite3_step": 338,
+      "publish_projection": 358,
+      "publish_edges": 167,
+      "Sha256::digest": 157,
+      "file_parse": 184,
+      "fts5IndexFlush": 135,
+      "from_storage": 32,
+      "get_file_ids_by_path": 1,
+      "collect_source_references": 3,
+      "nodes_upsert_by_id": 234,
+      "edges_get_by_source_id": 18,
+      "nodes_get::": 9,
+      "replace_text": 82
+    },
+    "invocation": {
+      "scenario": "full",
+      "counts": {
+        "edges": 50000,
+        "includes": 7333,
+        "knowledge": 10000,
+        "source": 10000
+      },
+      "files": 334,
+      "edits": 0,
+      "command": [
+        "index",
+        "--full"
+      ],
+      "stdin": {},
+      "binary_sha256": "16306965acbbc8dda04f10f482abbc89429debe7b92be37fe3e7b3763f5fd5b6",
+      "cpu": "4",
+      "manifest_sha256": "47dd91a55c4d508bb764282873e7ff4ad9cbcf4d7c15af085c2e056a4a302741",
+      "config": {
+        "embedding_model": {
+          "enabled": false,
+          "max_retries": 0,
+          "model": "performance-fixture",
+          "parameters": {
+            "base_url": "http://127.0.0.1:1/api"
+          },
+          "provider": "ollama"
+        }
+      },
+      "profiled": true,
+      "wall_seconds": 7.914993614998821,
+      "user_seconds": 2.340914,
+      "system_seconds": 0.5100549999999999,
+      "peak_rss_kib": 45120,
+      "status": 0,
+      "stdout": "{\"ok\":true,\"result\":{\"revision\":2,\"published\":true,\"files_updated\":334,\"files_removed\":0,\"invalid_files_updated\":0}}\n",
+      "stderr": "[ perf record: Woken up 33 times to write data ]\n[ perf record: Captured and wrote 7.873 MB /home/zdkadiev/Repos/worktrees/letopis-perf-publication/.artifacts/profiles/sparse-final-full/perf.data (944 samples) ]\n",
+      "validation": {
+        "valid": true,
+        "observed": {
+          "revision": 2,
+          "projection_counts": {
+            "knowledge": 10000,
+            "source": 10000,
+            "edges": 50000
+          }
+        }
+      }
+    }
+  },
+  "canonical-final-full": {
+    "stack_samples": 834,
+    "resolved_leaf_samples": 788,
+    "inclusive_samples": {
+      "prepare_with_flags": 29,
+      "sqlite3_step": 299,
+      "publish_projection": 274,
+      "publish_edges": 149,
+      "Sha256::digest": 168,
+      "file_parse": 184,
+      "fts5IndexFlush": 121,
+      "from_storage": 31,
+      "get_file_ids_by_path": 0,
+      "collect_source_references": 2,
+      "nodes_upsert_by_id": 193,
+      "edges_get_by_source_id": 21,
+      "nodes_get::": 7,
+      "replace_text": 62
+    },
+    "invocation": {
+      "scenario": "full",
+      "counts": {
+        "edges": 50000,
+        "includes": 7333,
+        "knowledge": 10000,
+        "source": 10000
+      },
+      "files": 334,
+      "edits": 0,
+      "command": [
+        "index",
+        "--full"
+      ],
+      "stdin": {},
+      "binary_sha256": "cbcc150f9be862264386cfc604cfdc6a00a2cccf33e65698f884dc85efbaea80",
+      "cpu": "4",
+      "manifest_sha256": "47dd91a55c4d508bb764282873e7ff4ad9cbcf4d7c15af085c2e056a4a302741",
+      "config": {
+        "embedding_model": {
+          "enabled": false,
+          "max_retries": 0,
+          "model": "performance-fixture",
+          "parameters": {
+            "base_url": "http://127.0.0.1:1/api"
+          },
+          "provider": "ollama"
+        }
+      },
+      "profiled": true,
+      "wall_seconds": 2.6764829180028755,
+      "user_seconds": 2.070223,
+      "system_seconds": 0.45938199999999996,
+      "peak_rss_kib": 45136,
+      "status": 0,
+      "stdout": "{\"ok\":true,\"result\":{\"revision\":2,\"published\":true,\"files_updated\":334,\"files_removed\":0,\"invalid_files_updated\":0}}\n",
+      "stderr": "[ perf record: Woken up 29 times to write data ]\n[ perf record: Captured and wrote 6.977 MB /home/zdkadiev/Repos/worktrees/letopis-perf-publication/.artifacts/profiles/canonical-final-full/perf.data (834 samples) ]\n",
+      "validation": {
+        "valid": true,
+        "observed": {
+          "revision": 2,
+          "projection_counts": {
+            "knowledge": 10000,
+            "source": 10000,
+            "edges": 50000
+          }
+        }
+      }
+    }
+  }
+}
