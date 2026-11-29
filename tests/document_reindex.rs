@@ -48,6 +48,43 @@ fn canonical_edge_aliases_from_storage_and_new_text_are_published_once() {
 }
 
 #[test]
+fn normalized_stored_owner_and_new_knowledge_link_publish_one_canonical_edge() {
+    // Given: a source-kind owner has a resolved knowledge link under an aliased spelling.
+    let repo = DocumentRepo::new();
+    repo.write("z.md", build_whole(1, "TargetToken"));
+    let mut service = wire_document_refresher(repo.get_root()).unwrap();
+    let before = service.refresh(&[]).unwrap();
+    let db = Connection::open(repo.get_root().join(".letopis/cache.db")).unwrap();
+    db.execute(
+        "insert into nodes(uri, kind, created_at) values ('./owner.md', 'source', 1)",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "insert into edges(source_id, target_id, type)
+         select owner.id, target.id, 'includes' from nodes owner, nodes target
+         where owner.uri = './owner.md' and target.uri = 'z.md'",
+        [],
+    )
+    .unwrap();
+    repo.write(
+        "owner.md",
+        build_whole(2, "[target](z.md \"letopis:type=includes;path=z.md\")"),
+    );
+
+    // When: the new file declares the same link with the canonical owner spelling.
+    let outcome = service.refresh(&[]).unwrap();
+
+    // Then: the canonical owner's link is written once and the publication advances.
+    assert_eq!(outcome.revision, before.revision + 1);
+    let count: i64 = db.query_row(
+        "select count(*) from edges join nodes on nodes.id = edges.source_id where nodes.uri = 'owner.md'",
+        [], |row| row.get(0)
+    ).unwrap();
+    assert_eq!(count, 1);
+}
+
+#[test]
 fn reindex_preserves_invalid_owner_and_publishes_other_file() {
     // Given.
     let repo = DocumentRepo::new();
