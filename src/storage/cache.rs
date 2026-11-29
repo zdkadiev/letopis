@@ -542,7 +542,15 @@ impl StorageRead for CacheStorage {
     }
 
     fn edges_get_by_source_id(&self, source_id: Option<&KnowledgeId>) -> StorageResult<Vec<Edge>> {
-        edges_get_by_source_id(self.get_connection()?, source_id)
+        let mut edges = Vec::new();
+        edges_get_by_source_id(self.get_connection()?, source_id, &mut |edge| {
+            edges.push(edge)
+        })?;
+        Ok(edges)
+    }
+
+    fn edges_get(&self, visit: &mut dyn FnMut(&Edge)) -> StorageResult<()> {
+        edges_get_by_source_id(self.get_connection()?, None, &mut |edge| visit(&edge))
     }
 
     fn edges_get_by_type(&self) -> StorageResult<BTreeMap<KnowledgeId, BTreeSet<SourceUri>>> {
@@ -1047,13 +1055,15 @@ fn insert_edge(db: &Connection, edge: &Edge) -> StorageResult<()> {
 ///
 /// * `db` — the read connection holding an active scope.
 /// * `source_id` — the optional source filter; `None` returns declarations from every source.
+/// * `visit` — Operation receiving each decoded declaration in order.
 ///
 /// # Errors
 /// Reports query failures or invalid persisted domain values.
 fn edges_get_by_source_id(
     db: &Connection,
     source_id: Option<&KnowledgeId>,
-) -> StorageResult<Vec<Edge>> {
+    visit: &mut dyn FnMut(Edge),
+) -> StorageResult<()> {
     let mut resolved = build_resolved_query();
     let mut unresolved = build_unresolved_query();
     if let Some(source_id) = source_id {
@@ -1072,11 +1082,10 @@ fn edges_get_by_source_id(
     let (sql, values) = build_query(&resolved)?;
     let mut statement = db.prepare(&sql)?;
     let mut rows = statement.query(params_from_iter(values))?;
-    let mut edges = Vec::new();
     while let Some(row) = rows.next()? {
-        edges.push(decode_edge(row)?);
+        visit(decode_edge(row)?);
     }
-    Ok(edges)
+    Ok(())
 }
 
 /// Removes both declaration representations owned by a source; unknown owners are a no-op.
