@@ -90,7 +90,7 @@ struct FileProjection<'a> {
 
 struct EffectiveGraph {
     knowledge: BTreeMap<KnowledgeId, KnowledgeMetadata>,
-    edges: BTreeSet<Edge>,
+    edges_by_owner: BTreeMap<KnowledgeId, Vec<Edge>>,
     touched_sources: BTreeSet<SourceUri>,
     changed_owners: BTreeSet<KnowledgeId>,
 }
@@ -642,10 +642,8 @@ impl BasisPreflight {
                 .edges
                 .iter()
                 .filter(|edge| edge.get_source() == &id)
-                .filter_map(|edge| match edge.get_target() {
-                    EdgeTarget::Source(uri) => Some(uri.clone()),
-                    EdgeTarget::Knowledge(_) => None,
-                })
+                .filter_map(get_source_uri)
+                .cloned()
                 .collect();
             self.bases.push(PreparedBasis {
                 source_snapshot,
@@ -801,8 +799,8 @@ impl<F, M, P, C: CacheDatabase> DocumentPublication<'_, F, M, P, C> {
     /// # Errors
     /// Reports write failures, leaving the caller's transaction unpublished.
     fn publish_edges(&self, graph: &EffectiveGraph) -> DocumentResult<()> {
-        for edge in &graph.edges {
-            if graph.changed_owners.contains(edge.get_source()) {
+        for owner in &graph.changed_owners {
+            for edge in graph.edges_by_owner.get(owner).into_iter().flatten() {
                 self.cache
                     .edges_save_by_source_id_and_target_id_and_type(edge)?;
             }
@@ -889,9 +887,16 @@ impl EffectiveGraph {
                 NodeMetadata::Source(_) => None,
             })
             .collect();
+        let mut edges_by_owner: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for edge in cache.edges_get_by_source_id(None)? {
+            edges_by_owner
+                .entry(edge.get_source().clone())
+                .or_default()
+                .push(edge);
+        }
         Ok(Self {
             knowledge,
-            edges: cache.edges_get_by_source_id(None)?.into_iter().collect(),
+            edges_by_owner,
             touched_sources: BTreeSet::new(),
             changed_owners: BTreeSet::new(),
         })
@@ -905,25 +910,13 @@ impl EffectiveGraph {
     ///
     /// * `paths` — Refresh selection whose declared sources are marked.
     fn mark_sources_by_paths(&mut self, paths: &[RepoPath]) {
-        self.touched_sources
-            .extend(self.edges.iter().filter_map(|edge| {
-                match edge.get_target() {
-                    EdgeTarget::Source(uri)
-                        if is_selected_path(
-                            edge.get_source()
-                                .as_str()
-                                .split('#')
-                                .next()
-                                .unwrap_or_default()
-                                .as_bytes(),
-                            paths,
-                        ) =>
-                    {
-                        Some(uri.clone())
-                    }
-                    EdgeTarget::Source(_) | EdgeTarget::Knowledge(_) => None,
-                }
-            }));
+        for (owner, edges) in &self.edges_by_owner {
+            let path = owner.as_str().split('#').next().unwrap_or_default();
+            if is_selected_path(path.as_bytes(), paths) {
+                self.touched_sources
+                    .extend(edges.iter().filter_map(get_source_uri).cloned());
+            }
+        }
     }
 
     /// Returns every declared snapshot root in the current knowledge graph.
@@ -945,16 +938,12 @@ impl EffectiveGraph {
 
     fn apply(&mut self, prepared: &PreparedProjection) {
         self.changed_owners.extend(prepared.cleared.iter().cloned());
-        self.edges.retain(|edge| {
-            if prepared.cleared.contains(edge.get_source()) {
-                if let EdgeTarget::Source(uri) = edge.get_target() {
-                    self.touched_sources.insert(uri.clone());
-                }
-                false
-            } else {
-                true
+        for owner in &prepared.cleared {
+            if let Some(edges) = self.edges_by_owner.remove(owner) {
+                self.touched_sources
+                    .extend(edges.iter().filter_map(get_source_uri).cloned());
             }
-        });
+        }
         for id in &prepared.removed {
             self.knowledge.remove(id);
         }
@@ -967,7 +956,10 @@ impl EffectiveGraph {
             if let EdgeTarget::Source(uri) = edge.get_target() {
                 self.touched_sources.insert(uri.clone());
             }
-            self.edges.insert(edge.clone());
+            self.edges_by_owner
+                .entry(edge.get_source().clone())
+                .or_default()
+                .push(edge.clone());
         }
     }
 
@@ -981,7 +973,7 @@ impl EffectiveGraph {
 
     fn collect_source_references(&self) -> DocumentResult<BTreeMap<SourceUri, u64>> {
         let mut references = BTreeMap::new();
-        for edge in &self.edges {
+        for edge in self.edges_by_owner.values().flatten() {
             let EdgeTarget::Source(uri) = edge.get_target() else {
                 continue;
             };
@@ -1003,6 +995,13 @@ impl EffectiveGraph {
                 .or_insert(knowledge.created_at);
         }
         Ok(references)
+    }
+}
+
+fn get_source_uri(edge: &Edge) -> Option<&SourceUri> {
+    match edge.get_target() {
+        EdgeTarget::Source(uri) => Some(uri),
+        EdgeTarget::Knowledge(_) => None,
     }
 }
 
