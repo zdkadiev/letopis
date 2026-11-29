@@ -1,4 +1,4 @@
-use super::{GraphProblem, find_graph_problems};
+use super::{GraphProblem, GraphValidation, find_graph_problems};
 use crate::domain::{Edge, EdgeTarget, EdgeType, KnowledgeId, SourceUri};
 use std::collections::BTreeSet;
 
@@ -15,7 +15,11 @@ fn accepts_unsorted_duplicate_declarations_and_orders_findings() {
     ];
 
     // When
-    let problems = find_graph_problems(&nodes, &edges);
+    let mut validation = GraphValidation::new(&nodes);
+    for edge in &edges {
+        validation.inspect_edge(edge);
+    }
+    let problems = validation.get_problems();
 
     // Then
     assert_eq!(

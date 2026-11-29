@@ -61,10 +61,10 @@ struct ComponentSearch<'a> {
 ///
 /// # Returns
 /// The dangling targets and includes cycles.
-pub fn find_graph_problems<'a, I>(nodes: &BTreeSet<KnowledgeId>, edges: I) -> Vec<GraphProblem>
-where
-    I: IntoIterator<Item = &'a Edge>,
-{
+pub fn find_graph_problems(
+    nodes: &BTreeSet<KnowledgeId>,
+    edges: &BTreeSet<Edge>,
+) -> Vec<GraphProblem> {
     let mut validation = GraphValidation::new(nodes);
     for edge in edges {
         validation.inspect_edge(edge);
@@ -73,6 +73,7 @@ where
 }
 
 impl<'a> GraphValidation<'a> {
+    /// Indexes the existing knowledge identities for incremental declaration checks.
     pub(crate) fn new(nodes: &'a BTreeSet<KnowledgeId>) -> Self {
         let indices_by_id = nodes
             .iter()
@@ -90,6 +91,7 @@ impl<'a> GraphValidation<'a> {
         }
     }
 
+    /// Records a missing knowledge endpoint or an adjacency for includes cycle analysis.
     pub(crate) fn inspect_edge(&mut self, edge: &Edge) {
         let EdgeTarget::Knowledge(target) = edge.get_target() else {
             return;
@@ -108,6 +110,7 @@ impl<'a> GraphValidation<'a> {
         }
     }
 
+    /// Returns sorted distinct dangling pairs and sorted includes components.
     pub(crate) fn get_problems(self) -> Vec<GraphProblem> {
         let mut problems: Vec<_> = self
             .dangling

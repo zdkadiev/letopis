@@ -883,8 +883,7 @@ impl StorageRead for Reads {
 
     fn edges_get_by_type(
         &self,
-    ) -> StorageResult<std::collections::BTreeMap<KnowledgeId, BTreeSet<crate::domain::SourceUri>>>
-    {
+    ) -> StorageResult<std::collections::BTreeMap<KnowledgeId, Vec<crate::domain::SourceUri>>> {
         self.inner.edges_get_by_type()
     }
 

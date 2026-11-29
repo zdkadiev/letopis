@@ -306,7 +306,6 @@ impl CheckObservations<'_> {
             .edges_get_by_type()
             .map_err(map_storage_error_to_check_corpus_command_error)?;
         let selected: BTreeSet<&str> = paths.iter().map(RepoPath::as_str).collect();
-        let empty = BTreeSet::new();
         let mut problems = Vec::new();
         let mut selected_owners = owners.iter().filter(|owner| {
             selected.is_empty() || selected.contains(get_owner_path_by_id(&owner.id))
@@ -319,11 +318,23 @@ impl CheckObservations<'_> {
             if batch.is_empty() {
                 break;
             }
+            let source_sets: Vec<BTreeSet<_>> = batch
+                .iter()
+                .map(|owner| {
+                    sources_by_id
+                        .get(&owner.id)
+                        .into_iter()
+                        .flatten()
+                        .cloned()
+                        .collect()
+                })
+                .collect();
             let requests: Vec<_> = batch
                 .iter()
-                .map(|owner| ProvenanceRequest {
+                .zip(&source_sets)
+                .map(|(owner, sources)| ProvenanceRequest {
                     source_snapshot: owner.source_snapshot.as_ref(),
-                    sources: sources_by_id.get(&owner.id).unwrap_or(&empty),
+                    sources,
                 })
                 .collect();
             let observations = self

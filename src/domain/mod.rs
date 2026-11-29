@@ -12,8 +12,8 @@ pub use identity::{Anchor, KnowledgeId, RepoPath};
 pub use sha256::Sha256;
 /// Source addresses and conversion from line ranges to byte ranges.
 pub use source::{LocalSource, SourceUri, map_line_ranges_to_byte_ranges};
-/// Deterministic findings derived from the current knowledge graph.
 pub(crate) use validation::GraphValidation;
+/// Deterministic findings derived from the current knowledge graph.
 pub use validation::{GraphProblem, find_graph_problems};
 pub use value::{BlobOid, ByteSpan, LineRange, TreeOid, ValueError};
 pub(crate) use value::{SHA1_OID_HEX_LEN, SHA256_OID_HEX_LEN};

@@ -113,6 +113,50 @@ fn collection_groups_changed_sources_by_element_and_keeps_independent_issues() {
 }
 
 #[test]
+fn observes_each_selected_owner_with_all_bindings_for_its_normalized_identity() {
+    // Given: two stored owner URIs normalize to one knowledge identity.
+    let directory = tempfile::tempdir().unwrap();
+    let mut storage = open_storage(&directory);
+    publish_nodes(
+        &mut storage,
+        &[
+            build_node("a.md", "a"),
+            build_node("alias.md", "a"),
+            build_node("other.md", "a"),
+        ],
+    );
+    publish_sources(&storage, "a.md", &["shared.rs", "x.rs"]);
+    publish_sources(&storage, "alias.md", &["shared.rs", "y.rs"]);
+    publish_sources(&storage, "other.md", &["other.rs"]);
+    rusqlite::Connection::open(directory.path().join("cache.db"))
+        .unwrap()
+        .execute("update nodes set uri='./a.md' where uri='alias.md'", [])
+        .unwrap();
+    let cache = Rc::new(storage.cache_storage);
+    let graph = GraphDiagnosticsService::new(Rc::clone(&cache));
+    let observations = CheckObservations {
+        storage_read: cache.as_ref(),
+        graph: &graph,
+        provenance: &ChangedSources,
+    };
+
+    // When: scoped diagnostics observe both stored owners.
+    let problems = cache
+        .with_read_tx(|| observations.collect_check_problems(&[RepoPath::parse("a.md").unwrap()]))
+        .unwrap();
+
+    // Then: both visits receive the complete sorted, distinct set for the normalized ID.
+    assert_eq!(problems.len(), 2);
+    for problem in problems {
+        assert_eq!(problem.details["element_id"], "a.md");
+        assert_eq!(
+            problem.details["targets"],
+            json!(["shared.rs", "x.rs", "y.rs"])
+        );
+    }
+}
+
+#[test]
 fn check_filters_owner_before_limiting_and_keeps_all_targets() {
     // Given: 100 earlier findings and a separate owner with 101 changed addresses.
     let directory = tempfile::tempdir().unwrap();
