@@ -1031,6 +1031,16 @@ mod basis {
         service.refresh(&[]).unwrap();
         events.borrow_mut().clear();
         let parses = service.markdown.0.get();
+        let listing_events = Rc::clone(&events);
+        service.git = Candidates::new();
+        service
+            .git
+            .expect_worktree_paths_get_by_ignore_mode_and_ignore_bytes()
+            .once()
+            .returning_st(move |_, _| {
+                assert_eq!(*listing_events.borrow(), ["lock"]);
+                Ok(b"note.md\0".to_vec())
+            });
         // When
         let outcome = service.refresh(&[]).unwrap();
         // Then
