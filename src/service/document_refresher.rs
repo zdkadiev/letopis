@@ -733,12 +733,10 @@ impl<F: FileReader + FileLocker, M: MarkdownCodec, P, C: CacheDatabase>
         let references = graph.collect_source_references()?;
         let mut paths: BTreeMap<RepoPath, Vec<(SourceUri, u64)>> = BTreeMap::new();
         for uri in &graph.touched_sources {
-            if !references.contains_key(uri)
-                && !graph.knowledge.keys().any(|id| id.as_str() == uri.as_str())
-            {
-                self.cache.delete_node(&EdgeTarget::Source(uri.clone()))?;
-            }
             let Some(&created_at) = references.get(uri) else {
+                if !graph.knowledge.contains_key(uri.as_str()) {
+                    self.cache.delete_node(&EdgeTarget::Source(uri.clone()))?;
+                }
                 continue;
             };
             let Some(local) = uri.get_local() else {
@@ -987,7 +985,7 @@ impl EffectiveGraph {
             let EdgeTarget::Source(uri) = edge.get_target() else {
                 continue;
             };
-            if self.knowledge.keys().any(|id| id.as_str() == uri.as_str()) {
+            if self.knowledge.contains_key(uri.as_str()) {
                 return Err(DocumentError::new(
                     DocumentErrorKind::InvalidRequest,
                     "source address conflicts with a knowledge element",

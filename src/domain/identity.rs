@@ -1,4 +1,5 @@
 use super::ValueError;
+use std::borrow::Borrow;
 
 /// A lexically normalized path relative to the Git root; no filesystem access.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -140,6 +141,16 @@ impl KnowledgeId {
     }
 }
 
+impl Borrow<str> for KnowledgeId {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
 fn is_ascii_digits_only(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())
 }
+
+#[cfg(test)]
+#[path = "identity_test.rs"]
+mod tests;
