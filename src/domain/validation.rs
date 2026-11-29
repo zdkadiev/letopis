@@ -1,6 +1,6 @@
 use super::graph::INCLUDES_EDGE_TYPE;
 use super::{Edge, EdgeTarget, KnowledgeId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap};
 
 /// A current graph inconsistency derived from validated knowledge values.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,43 +52,49 @@ struct ComponentSearch<'a> {
 ///
 /// # Returns
 /// The dangling targets and includes cycles.
-pub fn find_graph_problems(
-    nodes: &BTreeSet<KnowledgeId>,
-    edges: &BTreeSet<Edge>,
-) -> Vec<GraphProblem> {
-    let mut problems = find_dangling_targets(nodes, edges);
-    problems.extend(find_includes_cycles(nodes, edges));
-    problems
-}
-
-fn find_dangling_targets(
-    nodes: &BTreeSet<KnowledgeId>,
-    edges: &BTreeSet<Edge>,
-) -> Vec<GraphProblem> {
-    let pairs: BTreeSet<(&KnowledgeId, &KnowledgeId)> = edges
+pub fn find_graph_problems<'a, I>(nodes: &BTreeSet<KnowledgeId>, edges: I) -> Vec<GraphProblem>
+where
+    I: IntoIterator<Item = &'a Edge>,
+{
+    let indices_by_id: HashMap<&str, usize> = nodes
         .iter()
-        .filter_map(|edge| {
-            let EdgeTarget::Knowledge(target) = edge.get_target() else {
-                return None;
-            };
-            (nodes.contains(edge.get_source()) && !nodes.contains(target))
-                .then_some((edge.get_source(), target))
-        })
+        .enumerate()
+        .map(|(index, id)| (id.as_str(), index))
         .collect();
-    pairs
+    let mut graph = IncludesGraph {
+        nodes: nodes.iter().collect(),
+        outgoing: vec![Vec::new(); nodes.len()],
+        incoming: vec![Vec::new(); nodes.len()],
+    };
+    let mut dangling = BTreeSet::new();
+    for edge in edges {
+        let EdgeTarget::Knowledge(target) = edge.get_target() else {
+            continue;
+        };
+        let Some(&source_index) = indices_by_id.get(edge.get_source().as_str()) else {
+            continue;
+        };
+        let Some(&target_index) = indices_by_id.get(target.as_str()) else {
+            dangling.insert((edge.get_source(), target));
+            continue;
+        };
+        if edge.get_edge_type().as_str() == INCLUDES_EDGE_TYPE {
+            graph.outgoing[source_index].push(target_index);
+            graph.incoming[target_index].push(source_index);
+        }
+    }
+    let mut problems: Vec<_> = dangling
         .into_iter()
         .map(|(source, target)| GraphProblem::DanglingTarget {
             source: source.clone(),
             target: target.clone(),
         })
-        .collect()
+        .collect();
+    problems.extend(find_includes_cycles(&graph));
+    problems
 }
 
-fn find_includes_cycles(
-    nodes: &BTreeSet<KnowledgeId>,
-    edges: &BTreeSet<Edge>,
-) -> Vec<GraphProblem> {
-    let graph = build_includes_graph(nodes, edges);
+fn find_includes_cycles(graph: &IncludesGraph<'_>) -> Vec<GraphProblem> {
     let order = get_finishing_order(&graph.outgoing);
     let mut search = ComponentSearch {
         incoming: &graph.incoming,
@@ -116,37 +122,6 @@ fn find_includes_cycles(
         .into_iter()
         .map(|members| GraphProblem::IncludesCycle { members })
         .collect()
-}
-
-fn build_includes_graph<'a>(
-    nodes: &'a BTreeSet<KnowledgeId>,
-    edges: &BTreeSet<Edge>,
-) -> IncludesGraph<'a> {
-    let indices: BTreeMap<&KnowledgeId, usize> = nodes
-        .iter()
-        .enumerate()
-        .map(|(index, id)| (id, index))
-        .collect();
-    let mut graph = IncludesGraph {
-        nodes: nodes.iter().collect(),
-        outgoing: vec![Vec::new(); nodes.len()],
-        incoming: vec![Vec::new(); nodes.len()],
-    };
-    for edge in edges {
-        if edge.get_edge_type().as_str() != INCLUDES_EDGE_TYPE {
-            continue;
-        }
-        let EdgeTarget::Knowledge(target) = edge.get_target() else {
-            continue;
-        };
-        let (Some(&source), Some(&target)) = (indices.get(edge.get_source()), indices.get(target))
-        else {
-            continue;
-        };
-        graph.outgoing[source].push(target);
-        graph.incoming[target].push(source);
-    }
-    graph
 }
 
 fn get_finishing_order(outgoing: &[Vec<usize>]) -> Vec<usize> {
