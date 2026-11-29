@@ -5,7 +5,7 @@ use crate::service::{
 use rustix::{
     fd::OwnedFd,
     fs::{
-        AtFlags, FileType, Mode, OFlags, Stat, fchmod, fstat, linkat, mkdirat, open, openat,
+        AtFlags, Dev, FileType, Mode, OFlags, Stat, fchmod, fstat, linkat, mkdirat, open, openat,
         statat, unlinkat,
     },
     io::Errno,
@@ -90,6 +90,8 @@ struct TemporaryEntry {
 /// Pins one directory root and explicitly requested directory identities.
 pub(crate) struct LocalFileSystem {
     root: File,
+    root_device: Dev,
+    root_inode: u64,
     #[cfg(test)]
     pub(super) capture_time: Option<i64>,
     #[cfg(test)]
@@ -159,8 +161,11 @@ impl LocalFileSystem {
     pub(crate) fn new(root: &Path) -> FileResult<Self> {
         let root_path = std::path::absolute(root).map_err(map_error_to_file_io_error)?;
         let root = open(root, DIRECTORY_FLAGS, Mode::empty()).map_err(file_map_io)?;
+        let root_stat = fstat(&root).map_err(file_map_io)?;
         let filesystem = Self {
             root: File::from(root),
+            root_device: root_stat.st_dev,
+            root_inode: root_stat.st_ino,
             #[cfg(test)]
             capture_time: None,
             #[cfg(test)]
@@ -1218,10 +1223,13 @@ pub(super) fn file_retry_io(mut operation: impl FnMut() -> io::Result<()>) -> io
 fn directory_verify_root(filesystem: &LocalFileSystem) -> FileResult<()> {
     let current = open(&filesystem.root_path, DIRECTORY_FLAGS, Mode::empty())
         .map_err(map_error_to_file_changed_error)?;
-    file_verify_identity(
-        &fstat(filesystem.directory_get_root()).map_err(file_map_io)?,
-        &fstat(current).map_err(file_map_io)?,
-    )
+    // The held descriptor pins the original device and inode. Opening with
+    // DIRECTORY | NOFOLLOW also verifies the type of the named root each time.
+    let stat = fstat(current).map_err(file_map_io)?;
+    if stat.st_dev != filesystem.root_device || stat.st_ino != filesystem.root_inode {
+        return Err(FileError::new(FileErrorKind::Changed));
+    }
+    Ok(())
 }
 
 fn directory_is_pinned(filesystem: &LocalFileSystem, path: &Path) -> bool {
