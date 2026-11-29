@@ -42,6 +42,13 @@ impl<C: CacheDatabase> GraphDiagnostics for GraphDiagnosticsService<C> {
                     .cache
                     .nodes_get()
                     .map_err(map_error_to_graph_diagnostics_command_error)?;
+                let knowledge: BTreeSet<KnowledgeId> = nodes
+                    .into_iter()
+                    .filter_map(|node| match node.metadata {
+                        NodeMetadata::Knowledge(metadata) => Some(metadata.id),
+                        NodeMetadata::Source(_) => None,
+                    })
+                    .collect();
                 let edges = self
                     .cache
                     .edges_get_by_source_id(None)
@@ -50,14 +57,6 @@ impl<C: CacheDatabase> GraphDiagnostics for GraphDiagnosticsService<C> {
                     .cache
                     .files_get()
                     .map_err(map_error_to_graph_diagnostics_command_error)?;
-                let knowledge: BTreeSet<KnowledgeId> = nodes
-                    .into_iter()
-                    .filter_map(|node| match node.metadata {
-                        NodeMetadata::Knowledge(metadata) => Some(metadata.id),
-                        NodeMetadata::Source(_) => None,
-                    })
-                    .collect();
-                let edges = edges.into_iter().collect();
                 let mut problems: Vec<CommandProblem> = files
                     .iter()
                     .filter(|file| !file.valid)
