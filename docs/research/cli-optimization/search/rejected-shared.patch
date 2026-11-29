@@ -1,0 +1,117 @@
+diff --git i/src/commands.rs w/src/commands.rs
+index e51bebd..226276b 100644
+--- i/src/commands.rs
++++ w/src/commands.rs
+@@ -13,9 +13,9 @@ use crate::service::{
+ use crate::{
+     open_repository_with_cleanup, wire_background_runner, wire_checker_with_repository,
+     wire_document_refresher_with_repository, wire_embedding_executor,
+-    wire_embedding_executor_at_root, wire_initializer, wire_inspector_with_repository,
+-    wire_searcher_with_repository, wire_traverser_with_repository, with_configuration_service,
+-    with_status_service,
++    wire_embedding_executor_at_root, wire_embedding_executor_with_databases, wire_initializer,
++    wire_inspector_with_repository, wire_searcher_with_repository, wire_traverser_with_repository,
++    with_configuration_service, with_status_service,
+ };
+ use std::{
+     env,
+@@ -144,9 +144,9 @@ fn run_search(
+ ) -> CommandResult<CommandResponse> {
+     let git = open_repository_with_cleanup(directory, cleanup)?;
+     let root = git.worktree_root_get().to_path_buf();
+-    let mut tasks = wire_embedding_executor_at_root(&root)?;
++    let (mut tasks, vector_database, cache) = wire_embedding_executor_with_databases(&root)?;
+     let mut background = wire_background_runner(&root, executable, Some(&mut tasks))?;
+-    let mut searches = wire_searcher_with_repository(git)?;
++    let mut searches = wire_searcher_with_repository(git, Some((vector_database, cache)))?;
+     let links = searches.search(request)?;
+     finish_foreground(ResponseResult::Search(links), &mut background)
+ }
+diff --git i/src/lib.rs w/src/lib.rs
+index eae4836..7322046 100644
+--- i/src/lib.rs
++++ w/src/lib.rs
+@@ -426,7 +426,7 @@ fn wire_checker_with_repository(git: GitRepository) -> ServiceResult<impl Checke
+ pub fn wire_searcher(start_path: &Path) -> ServiceResult<impl Searcher + use<>> {
+     let git = GitRepository::open(start_path, &[SERVICE_DIRECTORY])
+         .map_err(map_error_to_service_search_error)?;
+-    wire_searcher_with_repository(git)
++    wire_searcher_with_repository(git, None)
+ }
+
+ /// Builds a searcher from the command's opened repository.
+@@ -434,19 +434,26 @@ pub fn wire_searcher(start_path: &Path) -> ServiceResult<impl Searcher + use<>>
+ /// # Arguments
+ ///
+ /// * `git` — opened repository shared by the search collaborators.
+-fn wire_searcher_with_repository(git: GitRepository) -> ServiceResult<impl Searcher + use<>> {
++fn wire_searcher_with_repository(
++    git: GitRepository,
++    shared_databases: Option<(Rc<VectorStorage>, Rc<CacheStorage>)>,
++) -> ServiceResult<impl Searcher + use<>> {
+     let filesystem =
+         LocalFileSystem::new(git.worktree_root_get()).map_err(map_error_to_service_search_error)?;
+     let directory = filesystem
+         .directory_create_by_path(Path::new(SERVICE_DIRECTORY))
+         .map_err(map_error_to_service_search_error)?;
+-    let (vector_database, cache) = crate::open_confined_databases(
+-        &git.worktree_root_get().join(SERVICE_DIRECTORY),
+-        &directory,
+-    )
+-    .map_err(map_error_to_service_search_error)?;
+-    let cache = Rc::new(cache);
+-    let vector_database = Rc::new(vector_database);
++    let (vector_database, cache) = match shared_databases {
++        Some(databases) => databases,
++        None => {
++            let (vectors, cache) = open_confined_databases(
++                &git.worktree_root_get().join(SERVICE_DIRECTORY),
++                &directory,
++            )
++            .map_err(map_error_to_service_search_error)?;
++            (Rc::new(vectors), Rc::new(cache))
++        }
++    };
+     let refresher = wire_document_refresher_with_storage(
+         git.clone(),
+         LocalFileSystem::new(git.worktree_root_get()).map_err(map_error_to_service_search_error)?,
+@@ -609,6 +616,17 @@ pub fn wire_embedding_executor(
+ fn wire_embedding_executor_at_root(
+     root: &Path,
+ ) -> ServiceResult<impl EmbeddingExecutor + Embedder + use<>> {
++    let (executor, _, _) = wire_embedding_executor_with_databases(root)?;
++    Ok(executor)
++}
++
++fn wire_embedding_executor_with_databases(
++    root: &Path,
++) -> ServiceResult<(
++    impl EmbeddingExecutor + Embedder + use<>,
++    Rc<VectorStorage>,
++    Rc<CacheStorage>,
++)> {
+     let filesystem = LocalFileSystem::new(root).map_err(map_error_to_service_embedding_error)?;
+     let directory = filesystem
+         .directory_create_by_path(Path::new(SERVICE_DIRECTORY))
+@@ -616,14 +634,17 @@ fn wire_embedding_executor_at_root(
+     let (vector_database, cache) =
+         crate::open_confined_databases(&root.join(SERVICE_DIRECTORY), &directory)
+             .map_err(map_error_to_service_embedding_error)?;
+-    Ok(EmbeddingService::new(
+-        Rc::new(cache),
+-        Rc::new(vector_database),
++    let cache = Rc::new(cache);
++    let vector_database = Rc::new(vector_database);
++    let executor = EmbeddingService::new(
++        Rc::clone(&cache),
++        Rc::clone(&vector_database),
+         filesystem,
+         Box::new(SystemClock::new()),
+         MarkdownParser::new(),
+         build_embedding_provider().map_err(map_error_to_service_embedding_error)?,
+-    ))
++    );
++    Ok((executor, vector_database, cache))
+ }
+
+ /// Builds a background runner with an optional embedding executor.
