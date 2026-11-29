@@ -1010,11 +1010,11 @@ pub trait StorageRead {
     /// Reports query and persisted-value failures, including after earlier rows were visited.
     fn edges_get(&self, visit: &mut dyn FnMut(&Edge)) -> StorageResult<()>;
 
-    /// Returns distinct external source bindings per owner from resolved and unresolved edges.
+    /// Returns external source bindings per owner from resolved and unresolved edges.
     ///
     /// # Errors
     /// Reports a query failure or invalid persisted owner or source URI.
-    fn edges_get_by_type(&self) -> StorageResult<BTreeMap<KnowledgeId, BTreeSet<SourceUri>>>;
+    fn edges_get_by_type(&self) -> StorageResult<BTreeMap<KnowledgeId, Vec<SourceUri>>>;
 
     /// Returns the stored state of one candidate file.
     ///

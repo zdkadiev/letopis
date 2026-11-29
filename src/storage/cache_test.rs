@@ -1052,7 +1052,7 @@ mod graph_tests {
             })
             .unwrap();
 
-        // Then: owners retain URI order and only distinct external addresses are observed.
+        // Then: owners retain URI order and both stored external representations are returned.
         assert_eq!(
             owners
                 .iter()
@@ -1061,14 +1061,12 @@ mod graph_tests {
             ["a.md", "z.md"]
         );
         assert_eq!(bindings.len(), 1);
-        let sources = &bindings[&owners[0].id];
-        assert_eq!(
-            sources
-                .iter()
-                .map(crate::domain::SourceUri::as_str)
-                .collect::<Vec<_>>(),
-            ["code.rs", "missing.rs"]
-        );
+        let mut sources: Vec<_> = bindings[&owners[0].id]
+            .iter()
+            .map(crate::domain::SourceUri::as_str)
+            .collect();
+        sources.sort_unstable();
+        assert_eq!(sources, ["code.rs", "code.rs", "missing.rs"]);
     }
 
     #[test]
