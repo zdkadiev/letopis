@@ -24,7 +24,11 @@ fn nodes_get_by_source_snapshot(&$receiver) -> $crate::service::StorageResult<st
 
 fn nodes_get(&$receiver) -> $crate::service::StorageResult<Vec<$crate::service::StoredNode>> { $crate::service::StorageRead::nodes_get($target) }
 
+fn nodes_get_provenance_by_kind(&$receiver) -> $crate::service::StorageResult<Vec<$crate::service::ProvenanceOwner>> { $crate::service::StorageRead::nodes_get_provenance_by_kind($target) }
+
 fn edges_get_by_source_id(&$receiver, source_id: Option<&$crate::domain::KnowledgeId>) -> $crate::service::StorageResult<Vec<$crate::domain::Edge>> { $crate::service::StorageRead::edges_get_by_source_id($target, source_id) }
+
+fn edges_get_by_type(&$receiver) -> $crate::service::StorageResult<std::collections::BTreeMap<$crate::domain::KnowledgeId, std::collections::BTreeSet<$crate::domain::SourceUri>>> { $crate::service::StorageRead::edges_get_by_type($target) }
 
 fn files_get_by_path(&$receiver, path: &$crate::domain::RepoPath) -> $crate::service::StorageResult<Option<$crate::service::FileRow>> { $crate::service::StorageRead::files_get_by_path($target, path) }
 

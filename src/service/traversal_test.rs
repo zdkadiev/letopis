@@ -967,8 +967,22 @@ mod traced_storage {
             panic!("whole nodes")
         }
 
+        fn nodes_get_provenance_by_kind(
+            &self,
+        ) -> StorageResult<Vec<crate::service::ProvenanceOwner>> {
+            self.inner.nodes_get_provenance_by_kind()
+        }
+
         fn edges_get_by_source_id(&self, _: Option<&KnowledgeId>) -> StorageResult<Vec<Edge>> {
             panic!("whole edges")
+        }
+
+        fn edges_get_by_type(
+            &self,
+        ) -> StorageResult<
+            std::collections::BTreeMap<KnowledgeId, BTreeSet<crate::domain::SourceUri>>,
+        > {
+            self.inner.edges_get_by_type()
         }
 
         fn nodes_get_by_source_snapshot(&self) -> StorageResult<BTreeSet<TreeOid>> {
