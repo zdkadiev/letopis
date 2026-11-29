@@ -16,7 +16,7 @@ pub use source::{
 };
 /// Deterministic findings derived from the current knowledge graph.
 pub use validation::{GraphProblem, find_graph_problems};
-pub use value::{BlobOid, ByteSpan, LineRange, TreeOid, ValueError};
+pub use value::{BlobOid, ByteSpan, CommitOid, LineRange, TreeOid, ValueError};
 pub(crate) use value::{SHA1_OID_HEX_LEN, SHA256_OID_HEX_LEN};
 
 /// Shared domain spelling for containment; kept out of the public API.

@@ -2,7 +2,7 @@
 pub mod error;
 pub mod types;
 use crate::domain::{
-    BlobOid, Edge, EdgeTarget, Graph, KnowledgeId, RepoPath, Sha256, SourceUri, TreeOid,
+    BlobOid, CommitOid, Edge, EdgeTarget, Graph, KnowledgeId, RepoPath, Sha256, SourceUri, TreeOid,
 };
 pub use error::TransactionError;
 pub use error::{
@@ -19,6 +19,40 @@ use std::{
     path::Path,
     time::Duration,
 };
+
+pub use types::ResolvedRevision;
+
+/// Resolves immutable commit identities and verifies their order in local history.
+#[cfg_attr(test, mockall::automock)]
+pub trait GitRevisions {
+    /// Resolves a full commit OID, HEAD or full reference and verifies its root tree.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` — explicit revision in the repository's object format.
+    ///
+    /// # Returns
+    /// The immutable commit and its root tree.
+    ///
+    /// # Errors
+    /// Reports invalid syntax or object type, missing revisions, and corrupt objects.
+    fn revision_get_by_name(&self, name: &str) -> CommandResult<ResolvedRevision>;
+
+    /// Verifies that traversing one or more parents reaches the ancestor.
+    ///
+    /// # Arguments
+    ///
+    /// * `ancestor` — resolved older commit.
+    /// * `descendant` — resolved commit from which to traverse all parent links.
+    ///
+    /// # Errors
+    /// Reports unordered commits, incomplete shallow history or repository damage.
+    fn ancestry_verify_by_commit_oids(
+        &self,
+        ancestor: &CommitOid,
+        descendant: &CommitOid,
+    ) -> CommandResult<()>;
+}
 
 /// Maximum number of already available bindings submitted in one observation batch.
 const PROVENANCE_BATCH_SIZE: usize = 256;
