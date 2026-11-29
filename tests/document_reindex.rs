@@ -1,11 +1,51 @@
 mod support;
 use letopis::{
     domain::Sha256,
-    service::{NodeMetadata, Refresher},
+    service::{DocumentErrorKind, NodeMetadata, Refresher},
     wire_document_refresher,
 };
+use rusqlite::Connection;
 use std::{fs, os::unix::fs::symlink};
 use support::documents::{DocumentRepo, build_external, build_whole};
+
+#[test]
+fn canonical_edge_order_determines_the_first_publication_failure() {
+    // Given: a source-kind owner has a missing knowledge identity and an edge conflicting with z.md.
+    let repo = DocumentRepo::new();
+    repo.write("z.md", build_whole(2, "ExistingToken"));
+    let mut service = wire_document_refresher(repo.get_root()).unwrap();
+    let before = service.refresh(&[]).unwrap();
+    let db = Connection::open(repo.get_root().join(".letopis/cache.db")).unwrap();
+    seed_source_owner(&db, &["./z.md", "a.txt"]);
+
+    // When: the stored spellings sort differently after conversion to canonical identities.
+    let error = service.reindex(&[]).unwrap_err();
+
+    // Then: a.txt reports the missing knowledge owner first and the failed rebuild rolls back.
+    assert_eq!(error.get_kind(), DocumentErrorKind::InternalError);
+    assert_eq!(repo.get_state().revision, before.revision);
+}
+
+#[test]
+fn canonical_edge_aliases_from_storage_and_new_text_are_published_once() {
+    // Given: stored aliases and a new knowledge owner declare the same canonical source.
+    let repo = DocumentRepo::new();
+    let mut service = wire_document_refresher(repo.get_root()).unwrap();
+    service.refresh(&[]).unwrap();
+    let db = Connection::open(repo.get_root().join(".letopis/cache.db")).unwrap();
+    seed_source_owner(&db, &["./a.txt", "folder/../a.txt"]);
+    repo.write("owner.md", build_external(2, "a.txt", "NewOwnerToken"));
+
+    // When: the new projection gives the existing source owner a knowledge identity.
+    let outcome = service.refresh(&[]).unwrap();
+
+    // Then: exactly one resolved declaration is inserted for the canonical target.
+    assert_eq!(outcome.files_updated, 1);
+    let edges: i64 = db
+        .query_row("select count(*) from edges", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(edges, 1);
+}
 
 #[test]
 fn reindex_preserves_invalid_owner_and_publishes_other_file() {
@@ -150,4 +190,20 @@ fn reindex_source_capture_error_rolls_back_every_file() {
     assert_eq!(repo.search("AlphaToken"), ["a.md"]);
     assert_eq!(repo.search("BravoToken"), ["b.md"]);
     assert!(repo.search("ChangedToken").is_empty());
+}
+
+fn seed_source_owner(db: &Connection, targets: &[&str]) {
+    db.execute(
+        "insert into nodes(uri, kind, created_at) values ('owner.md', 'source', 1)",
+        [],
+    )
+    .unwrap();
+    let owner = db.last_insert_rowid();
+    for target in targets {
+        db.execute(
+            "insert into unresolved_edges(source_id, target_uri, type) values (?1, ?2, 'external')",
+            (owner, target),
+        )
+        .unwrap();
+    }
 }
