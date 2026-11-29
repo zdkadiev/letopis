@@ -399,6 +399,7 @@ impl<
                     graph.apply(&prepared);
                     outcome = publication.publish_projection(prepared, outcome)?;
                 }
+                graph.sort_and_deduplicate_edges();
                 publication.reconcile_sources(&graph)?;
                 publication.publish_edges(&graph)?;
                 self.verify_excluded_candidates(&excluded, paths)?;
@@ -985,6 +986,15 @@ impl EffectiveGraph {
                 .entry(edge.get_source().clone())
                 .or_default()
                 .push(edge.clone());
+        }
+    }
+
+    fn sort_and_deduplicate_edges(&mut self) {
+        // SQLite orders stored spellings. Parsing aliases can change their order and
+        // make a stored declaration equal to one introduced by the current projection.
+        for edges in self.edges_by_owner.values_mut() {
+            edges.sort_unstable();
+            edges.dedup();
         }
     }
 
