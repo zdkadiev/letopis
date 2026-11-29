@@ -1532,7 +1532,6 @@ fn nodes_get_by_source_snapshot() -> SelectStatement {
         .column(Nodes::SourceSnapshot)
         .from(Nodes::Table)
         .and_where(Expr::col(Nodes::SourceSnapshot).is_not_null())
-        .order_by(Nodes::SourceSnapshot, Order::Asc)
         .to_owned()
 }
 
