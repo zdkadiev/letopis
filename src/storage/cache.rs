@@ -556,7 +556,7 @@ impl StorageRead for CacheStorage {
         edges_get_by_source_id(self.get_connection()?, None, &mut |edge| visit(&edge))
     }
 
-    fn edges_get_by_type(&self) -> StorageResult<BTreeMap<KnowledgeId, BTreeSet<SourceUri>>> {
+    fn edges_get_by_type(&self) -> StorageResult<BTreeMap<KnowledgeId, Vec<SourceUri>>> {
         let db = self.get_connection()?;
         let mut resolved = build_resolved_query();
         resolved.and_where(Expr::col((Edges::Table, Edges::Type)).eq(EXTERNAL_EDGE_TYPE));
@@ -566,14 +566,14 @@ impl StorageRead for CacheStorage {
         let (sql, values) = build_query(&resolved)?;
         let mut statement = db.prepare(&sql)?;
         let mut rows = statement.query(params_from_iter(values))?;
-        let mut sources_by_id: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+        let mut sources_by_id: BTreeMap<_, Vec<_>> = BTreeMap::new();
         while let Some(row) = rows.next()? {
             let owner: String = row.get(0)?;
             let source: String = row.get(1)?;
             sources_by_id
                 .entry(KnowledgeId::parse(&owner)?)
-                .or_default()
-                .insert(SourceUri::parse(&source)?);
+                .or_insert_with(|| Vec::with_capacity(1))
+                .push(SourceUri::parse(&source)?);
         }
         Ok(sources_by_id)
     }

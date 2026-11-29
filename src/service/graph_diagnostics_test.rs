@@ -1,6 +1,9 @@
 use super::{GraphDiagnosticsService, format_invalid_file};
 use crate::{
-    domain::{Edge, EdgeTarget, EdgeType, ElementKind, KnowledgeId, LineRange, RepoPath, Sha256},
+    domain::{
+        Edge, EdgeTarget, EdgeType, ElementKind, KnowledgeId, LineRange, RepoPath, Sha256,
+        ValueError,
+    },
     service::{
         CacheDatabase, CommandErrorKind, DiagnosticKind, FileRow, GraphDiagnostics,
         KnowledgeMetadata, NodeMetadata, StorageError, StorageErrorKind,
@@ -135,6 +138,48 @@ fn retains_private_storage_cause_without_public_payload() {
         .unwrap();
     assert_eq!(storage_error.get_kind(), StorageErrorKind::InternalError);
     assert!(storage_error.source().is_some());
+}
+
+#[test]
+fn validates_node_metadata_before_reporting_malformed_edges_and_file_reads() {
+    // Given: failures in all three projections in the same pinned cache.
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("cache.db");
+    let storage = open_storage(&path, &directory.path().join("vectors.db")).unwrap();
+    seed_graph(&storage, &["a.md", "b.md"], &[("a.md", "b.md")]);
+    let diagnostics = GraphDiagnosticsService::new(std::rc::Rc::new(storage.cache_storage));
+    let writer = rusqlite::Connection::open(path).unwrap();
+    writer
+        .execute_batch(
+            "pragma ignore_check_constraints=on;
+         update nodes set hash='invalid' where uri='a.md';
+         update edges set type='INVALID';
+         drop table files;",
+        )
+        .unwrap();
+
+    // When / Then: node metadata wins, followed by the edge error after the node is repaired.
+    let paths = [RepoPath::parse("other.md").unwrap()];
+    for expected in [ValueError::InvalidHash, ValueError::InvalidType] {
+        let error = diagnostics.find_problems(&paths).unwrap_err();
+        assert_eq!(error.get_kind(), CommandErrorKind::InternalError);
+        assert_eq!(error.to_string(), "cannot read graph diagnostics");
+        let storage_error = error
+            .source()
+            .unwrap()
+            .downcast_ref::<StorageError>()
+            .unwrap();
+        assert_eq!(
+            storage_error.source().unwrap().downcast_ref::<ValueError>(),
+            Some(&expected)
+        );
+        writer
+            .execute(
+                "update nodes set hash=? where uri='a.md'",
+                [Sha256::digest(b"text").to_hex()],
+            )
+            .unwrap();
+    }
 }
 
 #[test]
