@@ -169,9 +169,10 @@ impl<
 {
     fn refresh(&mut self, paths: &[RepoPath]) -> DocumentResult<RefreshOutcome> {
         let preliminary = self.get_file_state()?;
-        if preliminary.revision != 0 {
+        // Retaining a published source snapshot already requires a fresh scan under the lock.
+        if preliminary.revision != 0 && preliminary.source_snapshots.is_empty() {
             let delta = self.detect_changes(&preliminary, PublicationMode::Incremental, paths)?;
-            if delta.is_empty() && preliminary.source_snapshots.is_empty() {
+            if delta.is_empty() {
                 #[cfg(test)]
                 reach_checkpoint("noop_policy");
                 self.verify_discovery_unchanged(&delta.discovery)?;
