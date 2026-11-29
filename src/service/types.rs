@@ -91,6 +91,15 @@ pub struct KnowledgeMetadata {
     pub search_hash: Sha256,
 }
 
+/// Knowledge owner and its declared source snapshot, in storage URI order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProvenanceOwner {
+    /// Knowledge element that owns the source bindings.
+    pub id: KnowledgeId,
+    /// Author-supplied source tree, when present.
+    pub source_snapshot: Option<TreeOid>,
+}
+
 /// Derived source projection, including missing local or unfetched remote bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceMetadata {

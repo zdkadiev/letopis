@@ -18,18 +18,24 @@ use crate::{
     service::{
         CacheDatabase, ElementAddress, EmbeddingFailure, EmbeddingWork, FileRow, GraphNeighbor,
         GraphNodeKey, GraphNodeRef, GraphRead, KnowledgeMetadata, NEIGHBOR_PAGE_QUANTUM,
-        NeighborDirection, NeighborPageRequest, NodeMetadata, QueryError, SourceMetadata,
-        StorageError, StorageErrorKind, StorageRead, StorageResult, StoredNode, TextMatch,
-        TransactionError, TransactionRequirement, TraversalMode, VectorMatch, VectorOutcome,
+        NeighborDirection, NeighborPageRequest, NodeMetadata, ProvenanceOwner, QueryError,
+        SourceMetadata, StorageError, StorageErrorKind, StorageRead, StorageResult, StoredNode,
+        TextMatch, TransactionError, TransactionRequirement, TraversalMode, VectorMatch,
+        VectorOutcome,
     },
 };
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use sea_query::{
     Expr, ExprTrait, Iden, JoinType, OnConflict, Order, Query, SelectStatement, UnionType, Value,
 };
-use std::{cell::Cell, collections::BTreeSet, num::NonZeroUsize};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, BTreeSet},
+    num::NonZeroUsize,
+};
 
 pub(super) const SOURCE_KIND: &str = "source";
+const EXTERNAL_EDGE_TYPE: &str = "external";
 const VERTEX_KIND: &str = "vertex";
 const METAVERTEX_KIND: &str = "metavertex";
 const NODE_COLUMNS: [Nodes; 8] = [
@@ -512,8 +518,53 @@ impl StorageRead for CacheStorage {
         Ok(nodes)
     }
 
+    fn nodes_get_provenance_by_kind(&self) -> StorageResult<Vec<ProvenanceOwner>> {
+        let db = self.get_connection()?;
+        let (sql, values) = build_query(
+            Query::select()
+                .columns([Nodes::Uri, Nodes::SourceSnapshot])
+                .from(Nodes::Table)
+                .and_where(Expr::col(Nodes::Kind).ne(SOURCE_KIND))
+                .order_by(Nodes::Uri, Order::Asc),
+        )?;
+        let mut statement = db.prepare(&sql)?;
+        let mut rows = statement.query(params_from_iter(values))?;
+        let mut owners = Vec::new();
+        while let Some(row) = rows.next()? {
+            let uri: String = row.get(0)?;
+            let source_snapshot: Option<String> = row.get(1)?;
+            owners.push(ProvenanceOwner {
+                id: KnowledgeId::parse(&uri)?,
+                source_snapshot: source_snapshot.as_deref().map(TreeOid::parse).transpose()?,
+            });
+        }
+        Ok(owners)
+    }
+
     fn edges_get_by_source_id(&self, source_id: Option<&KnowledgeId>) -> StorageResult<Vec<Edge>> {
         edges_get_by_source_id(self.get_connection()?, source_id)
+    }
+
+    fn edges_get_by_type(&self) -> StorageResult<BTreeMap<KnowledgeId, BTreeSet<SourceUri>>> {
+        let db = self.get_connection()?;
+        let mut resolved = build_resolved_query();
+        resolved.and_where(Expr::col((Edges::Table, Edges::Type)).eq(EXTERNAL_EDGE_TYPE));
+        let mut unresolved = build_unresolved_query();
+        unresolved.and_where(Expr::col(UnresolvedEdges::Type).eq(EXTERNAL_EDGE_TYPE));
+        resolved.union(UnionType::All, unresolved);
+        let (sql, values) = build_query(&resolved)?;
+        let mut statement = db.prepare(&sql)?;
+        let mut rows = statement.query(params_from_iter(values))?;
+        let mut sources_by_id: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let owner: String = row.get(0)?;
+            let source: String = row.get(1)?;
+            sources_by_id
+                .entry(KnowledgeId::parse(&owner)?)
+                .or_default()
+                .insert(SourceUri::parse(&source)?);
+        }
+        Ok(sources_by_id)
     }
 
     fn files_get_by_path(&self, path: &RepoPath) -> StorageResult<Option<FileRow>> {
@@ -1275,7 +1326,7 @@ fn decode_edge(row: &Row<'_>) -> StorageResult<Edge> {
     let source: String = row.get(0)?;
     let target: String = row.get(1)?;
     let edge_type: String = row.get(2)?;
-    let target = if edge_type == "external" {
+    let target = if edge_type == EXTERNAL_EDGE_TYPE {
         EdgeTarget::Source(SourceUri::parse(&target).map_err(|error| {
             StorageError::new_with_cause(
                 StorageErrorKind::InternalError,

@@ -2565,8 +2565,22 @@ mod reading {
             StorageRead::nodes_get_by_uri(self.inner.as_ref(), uri)
         }
 
+        fn nodes_get_provenance_by_kind(
+            &self,
+        ) -> StorageResult<Vec<crate::service::ProvenanceOwner>> {
+            self.inner.nodes_get_provenance_by_kind()
+        }
+
         fn edges_get_by_source_id(&self, source: Option<&KnowledgeId>) -> StorageResult<Vec<Edge>> {
             self.inner.edges_get_by_source_id(source)
+        }
+
+        fn edges_get_by_type(
+            &self,
+        ) -> StorageResult<
+            std::collections::BTreeMap<KnowledgeId, BTreeSet<crate::domain::SourceUri>>,
+        > {
+            self.inner.edges_get_by_type()
         }
 
         fn files_get_by_path(&self, path: &RepoPath) -> StorageResult<Option<FileRow>> {
