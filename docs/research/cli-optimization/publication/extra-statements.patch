@@ -1,0 +1,41 @@
+--- a/src/storage/cache.rs
++++ b/src/storage/cache.rs
+@@ -331,7 +331,8 @@
+                     .and_where(Expr::col(Nodes::Kind).ne(SOURCE_KIND)),
+             )?;
+             let row: Option<i64> = db
+-                .query_row(&sql, params_from_iter(values), |row| row.get(0))
++                .prepare_cached(&sql)?
++                .query_row(params_from_iter(values), |row| row.get(0))
+                 .optional()?;
+             let row = row.ok_or_else(|| {
+                 StorageError::new(StorageErrorKind::NotFound, "knowledge metadata is absent")
+@@ -350,7 +351,8 @@
+                         )
+                     })?,
+             )?;
+-            db.execute(&sql, params_from_iter(values))
++            db.prepare_cached(&sql)
++                .and_then(|mut statement| statement.execute(params_from_iter(values)))
+                 .map_err(map_mutation_error_to_storage_error)?;
+             Ok(())
+         })();
+@@ -1044,14 +1046,16 @@
+             .from_table(Edges::Table)
+             .and_where(Expr::col(Edges::SourceId).eq(source_id)),
+     )?;
+-    db.execute(&sql, params_from_iter(values))
++    db.prepare_cached(&sql)
++        .and_then(|mut statement| statement.execute(params_from_iter(values)))
+         .map_err(map_mutation_error_to_storage_error)?;
+     let (sql, values) = build_query(
+         Query::delete()
+             .from_table(UnresolvedEdges::Table)
+             .and_where(Expr::col(UnresolvedEdges::SourceId).eq(source_id)),
+     )?;
+-    db.execute(&sql, params_from_iter(values))
++    db.prepare_cached(&sql)
++        .and_then(|mut statement| statement.execute(params_from_iter(values)))
+         .map_err(map_mutation_error_to_storage_error)?;
+     Ok(())
+ }

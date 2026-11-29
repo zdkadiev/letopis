@@ -1,0 +1,63 @@
+--- a/src/service/document_refresher.rs
++++ b/src/service/document_refresher.rs
+@@ -93 +93 @@
+-    knowledge: BTreeMap<KnowledgeId, KnowledgeMetadata>,
++    knowledge_by_id: BTreeMap<KnowledgeId, PublishedKnowledge>,
+@@ -98,0 +99,5 @@
++struct PublishedKnowledge {
++    created_at: u64,
++    source_snapshot: Option<TreeOid>,
++}
++
+@@ -735 +740 @@
+-                if !graph.knowledge.contains_key(uri.as_str()) {
++                if !graph.knowledge_by_id.contains_key(uri.as_str()) {
+@@ -882 +887 @@
+-        let knowledge = cache
++        let knowledge_by_id = cache
+@@ -886 +891,7 @@
+-                NodeMetadata::Knowledge(node) => Some((node.id.clone(), node)),
++                NodeMetadata::Knowledge(node) => Some((
++                    node.id,
++                    PublishedKnowledge {
++                        created_at: node.created_at,
++                        source_snapshot: node.source_snapshot,
++                    },
++                )),
+@@ -898 +909 @@
+-            knowledge,
++            knowledge_by_id,
+@@ -932,4 +943,4 @@
+-        self.knowledge
+-            .values()
+-            .filter(|node| !paths.contains(node.id.as_str().split('#').next().unwrap_or_default()))
+-            .filter_map(|node| node.source_snapshot.clone())
++        self.knowledge_by_id
++            .iter()
++            .filter(|(id, _)| !paths.contains(id.as_str().split('#').next().unwrap_or_default()))
++            .filter_map(|(_, node)| node.source_snapshot.clone())
+@@ -948 +959 @@
+-            self.knowledge.remove(id);
++            self.knowledge_by_id.remove(id);
+@@ -952,2 +963,7 @@
+-            self.knowledge
+-                .insert(text.metadata.id.clone(), text.metadata.clone());
++            self.knowledge_by_id.insert(
++                text.metadata.id.clone(),
++                PublishedKnowledge {
++                    created_at: text.metadata.created_at,
++                    source_snapshot: text.metadata.source_snapshot.clone(),
++                },
++            );
+@@ -968 +984 @@
+-        let whole = self.knowledge.get_key_value(path.as_str());
++        let whole = self.knowledge_by_id.get_key_value(path.as_str());
+@@ -971 +987 @@
+-            .knowledge
++            .knowledge_by_id
+@@ -987 +1003 @@
+-            if self.knowledge.contains_key(uri.as_str()) {
++            if self.knowledge_by_id.contains_key(uri.as_str()) {
+@@ -994 +1010 @@
+-                .knowledge
++                .knowledge_by_id
