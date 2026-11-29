@@ -862,7 +862,8 @@ fn file_create_if_absent_by_path(
     let (components, name) = path_get_file_components(path)?;
     let parent = FileParent::directory_get_by_components(filesystem, &components)?
         .ok_or_else(|| FileError::new(FileErrorKind::NotFound))?;
-    if let Some(before) = file_get_entry(&parent.directory, &name)? {
+    // The exclusive link below observes and validates a peer that wins after absence.
+    if let Some(before) = file_get_entry_for_creation(&parent.directory, &name)? {
         file_verify_type(&before, FileType::RegularFile, FileErrorKind::NonRegular)?;
         parent.directory_verify_links(filesystem)?;
         directory_sync(&parent.directory)?;
