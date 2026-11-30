@@ -83,7 +83,7 @@ impl KnowledgeId {
             }
             None => (raw, None),
         };
-        // A canonical ID needs only the allocation for its complete spelling.
+        // A canonical identity needs only the allocation for its complete spelling.
         match normalize_path(path)? {
             Cow::Borrowed(path) => {
                 validate_knowledge_path(path)?;

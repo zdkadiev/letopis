@@ -60,7 +60,7 @@ pub(super) struct CheckObservations<'a> {
     pub(super) storage_read: &'a dyn StorageRead,
     /// Graph-only diagnostics over the same supplied read view.
     pub(super) graph: &'a dyn GraphDiagnostics,
-    /// Source observations with bounded batching for the selected owners.
+    /// Source observations with bounded batching for the selected knowledge elements.
     pub(super) provenance: &'a dyn SourceProvenance,
 }
 
@@ -80,7 +80,7 @@ impl CandidateSelection<'_> {
     ///
     /// # Arguments
     ///
-    /// * `paths` — Optional owner paths; empty selects the complete corpus.
+    /// * `paths` — Optional knowledge paths; empty selects the complete corpus.
     ///
     /// # Errors
     /// Reports document errors for Git, file observation, framing or path failures.
@@ -297,21 +297,21 @@ impl CheckObservations<'_> {
     }
 
     fn find_source_problems(&self, paths: &[RepoPath]) -> CommandResult<Vec<CommandProblem>> {
-        let owners = self
+        let knowledge_provenance = self
             .storage_read
             .nodes_get_provenance_by_kind()
             .map_err(map_storage_error_to_check_corpus_command_error)?;
-        let sources_by_id = self
+        let source_uris_by_source_id = self
             .storage_read
             .edges_get_by_type()
             .map_err(map_storage_error_to_check_corpus_command_error)?;
         let selected: BTreeSet<&str> = paths.iter().map(RepoPath::as_str).collect();
         let mut problems = Vec::new();
-        let mut selected_owners = owners.iter().filter(|owner| {
-            selected.is_empty() || selected.contains(get_owner_path_by_id(&owner.id))
+        let mut selected_knowledge = knowledge_provenance.iter().filter(|knowledge| {
+            selected.is_empty() || selected.contains(get_knowledge_path_by_id(&knowledge.id))
         });
         loop {
-            let batch: Vec<_> = selected_owners
+            let batch: Vec<_> = selected_knowledge
                 .by_ref()
                 .take(PROVENANCE_BATCH_SIZE)
                 .collect();
@@ -320,9 +320,9 @@ impl CheckObservations<'_> {
             }
             let source_sets: Vec<BTreeSet<_>> = batch
                 .iter()
-                .map(|owner| {
-                    sources_by_id
-                        .get(&owner.id)
+                .map(|knowledge| {
+                    source_uris_by_source_id
+                        .get(&knowledge.id)
                         .into_iter()
                         .flatten()
                         .cloned()
@@ -332,8 +332,8 @@ impl CheckObservations<'_> {
             let requests: Vec<_> = batch
                 .iter()
                 .zip(&source_sets)
-                .map(|(owner, sources)| ProvenanceRequest {
-                    source_snapshot: owner.source_snapshot.as_ref(),
+                .map(|(knowledge, sources)| ProvenanceRequest {
+                    source_snapshot: knowledge.source_snapshot.as_ref(),
                     sources,
                 })
                 .collect();
@@ -341,15 +341,15 @@ impl CheckObservations<'_> {
                 .provenance
                 .observe_sources_batch(&requests)
                 .map_err(map_document_error_to_observe_sources_command_error)?;
-            for (owner, observation) in batch.into_iter().zip(observations) {
+            for (knowledge, observation) in batch.into_iter().zip(observations) {
                 problems.extend(
                     observation
                         .issues
                         .iter()
-                        .map(|issue| format_source_problem(&owner.id, issue)),
+                        .map(|issue| format_source_problem(&knowledge.id, issue)),
                 );
                 problems.extend(format_changed_sources_problem(
-                    &owner.id,
+                    &knowledge.id,
                     &observation.changed_sources,
                 ));
             }
@@ -390,7 +390,7 @@ pub(super) fn get_reported_problems(mut problems: Vec<CommandProblem>) -> Vec<Co
     problems
 }
 
-fn format_source_problem(id: &KnowledgeId, issue: &ProvenanceIssue) -> CommandProblem {
+fn format_source_problem(knowledge_id: &KnowledgeId, issue: &ProvenanceIssue) -> CommandProblem {
     let (reason, message, target) = match issue {
         ProvenanceIssue::MissingSnapshot => (
             MISSING_SNAPSHOT,
@@ -414,9 +414,12 @@ fn format_source_problem(id: &KnowledgeId, issue: &ProvenanceIssue) -> CommandPr
         ),
     };
     let mut details = BTreeMap::from([
-        (PATH.into(), Value::from(get_owner_path_by_id(id))),
+        (
+            PATH.into(),
+            Value::from(get_knowledge_path_by_id(knowledge_id)),
+        ),
         (REASON.into(), Value::from(reason)),
-        (ELEMENT_ID.into(), Value::from(id.as_str())),
+        (ELEMENT_ID.into(), Value::from(knowledge_id.as_str())),
     ]);
     if let Some(target) = target {
         details.insert(TARGET.into(), Value::from(target));
@@ -429,7 +432,7 @@ fn format_source_problem(id: &KnowledgeId, issue: &ProvenanceIssue) -> CommandPr
 }
 
 fn format_changed_sources_problem(
-    id: &KnowledgeId,
+    knowledge_id: &KnowledgeId,
     changed_sources: &BTreeSet<SourceUri>,
 ) -> Option<CommandProblem> {
     if changed_sources.is_empty() {
@@ -440,18 +443,22 @@ fn format_changed_sources_problem(
         code: CommandErrorKind::ValidationFailed,
         message: "knowledge source changed",
         details: BTreeMap::from([
-            (PATH.into(), Value::from(get_owner_path_by_id(id))),
+            (
+                PATH.into(),
+                Value::from(get_knowledge_path_by_id(knowledge_id)),
+            ),
             (REASON.into(), Value::from(SOURCE_CHANGED)),
-            (ELEMENT_ID.into(), Value::from(id.as_str())),
+            (ELEMENT_ID.into(), Value::from(knowledge_id.as_str())),
             (TARGETS.into(), Value::from(targets)),
         ]),
     })
 }
 
-pub(super) fn get_owner_path_by_id(id: &KnowledgeId) -> &str {
-    id.as_str()
+pub(super) fn get_knowledge_path_by_id(knowledge_id: &KnowledgeId) -> &str {
+    knowledge_id
+        .as_str()
         .split_once('#')
-        .map_or(id.as_str(), |(path, _)| path)
+        .map_or(knowledge_id.as_str(), |(path, _)| path)
 }
 
 pub(super) fn get_detail_by_key<'a>(problem: &'a CommandProblem, key: &str) -> &'a str {

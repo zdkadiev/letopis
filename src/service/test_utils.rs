@@ -24,11 +24,11 @@ fn nodes_get_by_source_snapshot(&$receiver) -> $crate::service::StorageResult<st
 
 fn nodes_get(&$receiver) -> $crate::service::StorageResult<Vec<$crate::service::StoredNode>> { $crate::service::StorageRead::nodes_get($target) }
 
-fn nodes_get_provenance_by_kind(&$receiver) -> $crate::service::StorageResult<Vec<$crate::service::ProvenanceOwner>> { $crate::service::StorageRead::nodes_get_provenance_by_kind($target) }
+fn nodes_get_provenance_by_kind(&$receiver) -> $crate::service::StorageResult<Vec<$crate::service::KnowledgeProvenance>> { $crate::service::StorageRead::nodes_get_provenance_by_kind($target) }
 
 fn edges_get_by_source_id(&$receiver, source_id: Option<&$crate::domain::KnowledgeId>) -> $crate::service::StorageResult<Vec<$crate::domain::Edge>> { $crate::service::StorageRead::edges_get_by_source_id($target, source_id) }
 
-fn edges_get(&$receiver, visit: &mut dyn FnMut(&$crate::domain::Edge)) -> $crate::service::StorageResult<()> { $crate::service::StorageRead::edges_get($target, visit) }
+fn edges_get(&$receiver, operation: &mut dyn FnMut(&$crate::domain::Edge)) -> $crate::service::StorageResult<()> { $crate::service::StorageRead::edges_get($target, operation) }
 
 fn edges_get_by_type(&$receiver) -> $crate::service::StorageResult<std::collections::BTreeMap<$crate::domain::KnowledgeId, Vec<$crate::domain::SourceUri>>> { $crate::service::StorageRead::edges_get_by_type($target) }
 

@@ -10,78 +10,81 @@ use support::documents::{DocumentRepo, build_external, build_whole};
 
 #[test]
 fn canonical_edge_order_determines_the_first_publication_failure() {
-    // Given: a source-kind owner has a missing knowledge identity and an edge conflicting with z.md.
+    // Given: a source-kind node declares a missing knowledge identity and an edge conflicting with z.md.
     let repo = DocumentRepo::new();
     repo.write("z.md", build_whole(2, "ExistingToken"));
     let mut service = wire_document_refresher(repo.get_root()).unwrap();
-    let before = service.refresh(&[]).unwrap();
+    let initial_outcome = service.refresh(&[]).unwrap();
     let db = Connection::open(repo.get_root().join(".letopis/cache.db")).unwrap();
-    seed_source_owner(&db, &["./z.md", "a.txt"]);
+    seed_edge_source(&db, &["./z.md", "a.txt"]);
 
     // When: the stored spellings sort differently after conversion to canonical identities.
     let error = service.reindex(&[]).unwrap_err();
 
-    // Then: a.txt reports the missing knowledge owner first and the failed rebuild rolls back.
+    // Then: a.txt reports the missing knowledge identity first and the failed rebuild rolls back.
     assert_eq!(error.get_kind(), DocumentErrorKind::InternalError);
-    assert_eq!(repo.get_state().revision, before.revision);
+    assert_eq!(repo.get_state().revision, initial_outcome.revision);
 }
 
 #[test]
 fn canonical_edge_aliases_from_storage_and_new_text_are_published_once() {
-    // Given: stored aliases and a new knowledge owner declare the same canonical source.
+    // Given: stored aliases and a new knowledge element declare the same canonical source.
     let repo = DocumentRepo::new();
     let mut service = wire_document_refresher(repo.get_root()).unwrap();
     service.refresh(&[]).unwrap();
     let db = Connection::open(repo.get_root().join(".letopis/cache.db")).unwrap();
-    seed_source_owner(&db, &["./a.txt", "folder/../a.txt"]);
-    repo.write("owner.md", build_external(2, "a.txt", "NewOwnerToken"));
+    seed_edge_source(&db, &["./a.txt", "folder/../a.txt"]);
+    repo.write(
+        "declarer.md",
+        build_external(2, "a.txt", "NewDeclarerToken"),
+    );
 
-    // When: the new projection gives the existing source owner a knowledge identity.
+    // When: the new projection gives the existing source node a knowledge identity.
     let outcome = service.refresh(&[]).unwrap();
 
     // Then: exactly one resolved declaration is inserted for the canonical target.
     assert_eq!(outcome.files_updated, 1);
-    let edges: i64 = db
+    let edge_count: i64 = db
         .query_row("select count(*) from edges", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(edges, 1);
+    assert_eq!(edge_count, 1);
 }
 
 #[test]
-fn normalized_stored_owner_and_new_knowledge_link_publish_one_canonical_edge() {
-    // Given: a source-kind owner has a resolved knowledge link under an aliased spelling.
+fn normalized_stored_edge_source_and_new_knowledge_link_publish_one_canonical_edge() {
+    // Given: a source-kind node declares a knowledge declaration under an aliased spelling.
     let repo = DocumentRepo::new();
     repo.write("z.md", build_whole(1, "TargetToken"));
     let mut service = wire_document_refresher(repo.get_root()).unwrap();
-    let before = service.refresh(&[]).unwrap();
+    let initial_outcome = service.refresh(&[]).unwrap();
     let db = Connection::open(repo.get_root().join(".letopis/cache.db")).unwrap();
     db.execute(
-        "insert into nodes(uri, kind, created_at) values ('./owner.md', 'source', 1)",
+        "insert into nodes(uri, kind, created_at) values ('./declarer.md', 'source', 1)",
         [],
     )
     .unwrap();
     db.execute(
         "insert into edges(source_id, target_id, type)
-         select owner.id, target.id, 'includes' from nodes owner, nodes target
-         where owner.uri = './owner.md' and target.uri = 'z.md'",
+         select declarer.id, target.id, 'includes' from nodes declarer, nodes target
+         where declarer.uri = './declarer.md' and target.uri = 'z.md'",
         [],
     )
     .unwrap();
     repo.write(
-        "owner.md",
+        "declarer.md",
         build_whole(2, "[target](z.md \"letopis:type=includes;path=z.md\")"),
     );
 
-    // When: the new file declares the same link with the canonical owner spelling.
+    // When: the new file declares the same link with the canonical source spelling.
     let outcome = service.refresh(&[]).unwrap();
 
-    // Then: the canonical owner's link is written once and the publication advances.
-    assert_eq!(outcome.revision, before.revision + 1);
-    let count: i64 = db.query_row(
-        "select count(*) from edges join nodes on nodes.id = edges.source_id where nodes.uri = 'owner.md'",
+    // Then: the canonical source's declaration is written once and the publication advances.
+    assert_eq!(outcome.revision, initial_outcome.revision + 1);
+    let edge_count: i64 = db.query_row(
+        "select count(*) from edges join nodes on nodes.id = edges.source_id where nodes.uri = 'declarer.md'",
         [], |row| row.get(0)
     ).unwrap();
-    assert_eq!(count, 1);
+    assert_eq!(edge_count, 1);
 }
 
 #[test]
@@ -229,17 +232,17 @@ fn reindex_source_capture_error_rolls_back_every_file() {
     assert!(repo.search("ChangedToken").is_empty());
 }
 
-fn seed_source_owner(db: &Connection, targets: &[&str]) {
+fn seed_edge_source(db: &Connection, target_uris: &[&str]) {
     db.execute(
-        "insert into nodes(uri, kind, created_at) values ('owner.md', 'source', 1)",
+        "insert into nodes(uri, kind, created_at) values ('declarer.md', 'source', 1)",
         [],
     )
     .unwrap();
-    let owner = db.last_insert_rowid();
-    for target in targets {
+    let source_id = db.last_insert_rowid();
+    for target_uri in target_uris {
         db.execute(
             "insert into unresolved_edges(source_id, target_uri, type) values (?1, ?2, 'external')",
-            (owner, target),
+            (source_id, target_uri),
         )
         .unwrap();
     }

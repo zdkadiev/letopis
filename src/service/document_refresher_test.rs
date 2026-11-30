@@ -467,7 +467,7 @@ fn skip_body_reads_for_unchanged_non_racy_marked_unmarked_and_invalid_files() {
         });
         service.refresh(&[]).unwrap();
         service.filesystem.reset_counts();
-        let parses = service.markdown.0.get();
+        let parse_count = service.markdown.0.get();
         // When
         let result = service.refresh(&[]).unwrap();
         // Then
@@ -480,7 +480,7 @@ fn skip_body_reads_for_unchanged_non_racy_marked_unmarked_and_invalid_files() {
             ),
             (0, 0)
         );
-        assert_eq!(service.markdown.0.get(), parses);
+        assert_eq!(service.markdown.0.get(), parse_count);
     }
 }
 
@@ -593,7 +593,7 @@ fn stat_only_change_preserves_projection_and_invalid_state_without_parsing() {
             .with_read_tx(|| service.cache.files_get())
             .unwrap();
         let before_fts = get_fts_blocks(dir.path());
-        let parses = service.markdown.0.get();
+        let parse_count = service.markdown.0.get();
         service.filesystem.stat.update(|mut stat| {
             stat.inode += 1;
             stat
@@ -604,7 +604,7 @@ fn stat_only_change_preserves_projection_and_invalid_state_without_parsing() {
         // Then: file state updates without reparsing or replacing the projection.
         assert!(outcome.is_published);
         assert_eq!(outcome.files_updated, 1);
-        assert_eq!(service.markdown.0.get(), parses);
+        assert_eq!(service.markdown.0.get(), parse_count);
         assert_eq!(get_fts_blocks(dir.path()), before_fts);
         assert_eq!(
             service
@@ -916,13 +916,13 @@ mod basis {
         let (_dir, mut service, events) = build_boundary_service(None);
         service.refresh(&[]).unwrap();
         events.borrow_mut().clear();
-        let parses = service.markdown.0.get();
+        let parse_count = service.markdown.0.get();
         // When: full-corpus check requests a verified incremental refresh.
         let outcome = service.refresh_verified(&[]).unwrap();
         // Then: audit runs under lock, with no SQL write or body parse.
         assert_eq!(*events.borrow(), ["lock", "verify"]);
         assert!(!outcome.is_published);
-        assert_eq!(service.markdown.0.get(), parses);
+        assert_eq!(service.markdown.0.get(), parse_count);
     }
 
     #[test]
@@ -1023,7 +1023,7 @@ mod basis {
         let (_dir, mut service, events) = build_boundary_service(None);
         publish_note_with_source_snapshot(&mut service);
         events.borrow_mut().clear();
-        let parses = service.markdown.0.get();
+        let parse_count = service.markdown.0.get();
         let listing_events = Rc::clone(&events);
         service.git = Candidates::new();
         service
@@ -1039,7 +1039,7 @@ mod basis {
         // Then: the SQL write and body parse are skipped while retention still runs.
         assert!(!outcome.is_published);
         assert_eq!(outcome.revision, 1);
-        assert_eq!(service.markdown.0.get(), parses);
+        assert_eq!(service.markdown.0.get(), parse_count);
         assert_eq!(*events.borrow(), ["lock", "retain"]);
     }
 
@@ -1101,7 +1101,7 @@ mod basis {
         assert_eq!(events.borrow().first(), Some(&"lock"));
         // Given
         events.borrow_mut().clear();
-        let parses = service.markdown.0.get();
+        let parse_count = service.markdown.0.get();
         // When
         service.reindex(&[]).unwrap();
         // Then
@@ -1111,7 +1111,7 @@ mod basis {
                 "lock", "read", "read", "observe", "verify", "begin", "read", "commit"
             ]
         );
-        assert!(service.markdown.0.get() > parses);
+        assert!(service.markdown.0.get() > parse_count);
     }
 
     fn publish_note_with_source_snapshot(service: &mut Service) {
@@ -1305,7 +1305,7 @@ mod basis {
             Ok(())
         }
     }
-    use crate::service::cache_test_support::{
+    use crate::service::test_utils::{
         delegate_cache_reads, delegate_cache_writes, delegate_graph_reads,
     };
 
@@ -2541,7 +2541,7 @@ mod reading {
         assert_eq!(service.markdown.0.get(), 0);
     }
 
-    use crate::service::cache_test_support::delegate_cache_writes;
+    use crate::service::test_utils::delegate_cache_writes;
 
     impl crate::service::CacheDatabase for ReadingStorage {
         delegate_cache_writes!(self => self.inner.as_ref());
@@ -2637,7 +2637,7 @@ mod reading {
 
         fn nodes_get_provenance_by_kind(
             &self,
-        ) -> StorageResult<Vec<crate::service::ProvenanceOwner>> {
+        ) -> StorageResult<Vec<crate::service::KnowledgeProvenance>> {
             self.inner.nodes_get_provenance_by_kind()
         }
 
@@ -2645,8 +2645,8 @@ mod reading {
             self.inner.edges_get_by_source_id(source)
         }
 
-        fn edges_get(&self, visit: &mut dyn FnMut(&Edge)) -> StorageResult<()> {
-            self.inner.edges_get(visit)
+        fn edges_get(&self, operation: &mut dyn FnMut(&Edge)) -> StorageResult<()> {
+            self.inner.edges_get(operation)
         }
 
         fn edges_get_by_type(
@@ -2804,13 +2804,13 @@ mod reindex {
                 stat
             });
             service.refresh(&[]).unwrap();
-            let parses = service.markdown.0.get();
+            let parse_count = service.markdown.0.get();
             service.filesystem.reset_counts();
             // When.
             let outcome = service.reindex(&[]).unwrap();
             // Then.
             assert_eq!(outcome.revision, 2);
-            assert!(service.markdown.0.get() > parses);
+            assert!(service.markdown.0.get() > parse_count);
             assert_eq!(service.filesystem.locks.get(), 1);
             assert_eq!(outcome.files_updated, 1);
         }

@@ -20,5 +20,5 @@ pub use validation::{GraphProblem, find_graph_problems};
 pub use value::{BlobOid, ByteSpan, CommitOid, LineRange, TreeOid, ValueError};
 pub(crate) use value::{SHA1_OID_HEX_LEN, SHA256_OID_HEX_LEN};
 
-/// Shared domain spelling for containment; kept out of the public API.
-pub(crate) use graph::INCLUDES_EDGE_TYPE;
+/// Shared domain spelling for system relations; kept out of the public API.
+pub(crate) use graph::{EXTERNAL_EDGE_TYPE, INCLUDES_EDGE_TYPE};

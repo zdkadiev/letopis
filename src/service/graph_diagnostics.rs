@@ -1,5 +1,5 @@
 use super::utils::{
-    ELEMENT_ID, PATH, REASON, TARGET, get_detail_by_key, get_owner_path_by_id, get_sort_key,
+    ELEMENT_ID, PATH, REASON, TARGET, get_detail_by_key, get_knowledge_path_by_id, get_sort_key,
 };
 use super::{
     CacheDatabase, CommandError, CommandErrorKind, CommandProblem, CommandResult, DiagnosticKind,
@@ -62,7 +62,7 @@ impl<C: CacheDatabase> GraphDiagnostics for GraphDiagnosticsService<C> {
                     .filter(|file| !file.valid)
                     .map(format_invalid_file)
                     .collect();
-                for problem in validation.get_problems() {
+                for problem in validation.into_problems() {
                     problems.extend(format_graph_problem(&problem));
                 }
                 let selected: BTreeSet<&str> = paths.iter().map(RepoPath::as_str).collect();
@@ -103,7 +103,7 @@ fn format_graph_problem(problem: &GraphProblem) -> Vec<CommandProblem> {
             code: CommandErrorKind::ValidationFailed,
             message: "knowledge target is missing",
             details: BTreeMap::from([
-                (PATH.into(), Value::from(get_owner_path_by_id(source))),
+                (PATH.into(), Value::from(get_knowledge_path_by_id(source))),
                 (REASON.into(), Value::from("dangling_target")),
                 (ELEMENT_ID.into(), Value::from(source.as_str())),
                 (TARGET.into(), Value::from(target.as_str())),
@@ -118,7 +118,7 @@ fn format_cycle(members: &[KnowledgeId]) -> Vec<CommandProblem> {
     // Domain components are sorted, so the first member of each file is its minimum.
     for member in members {
         representatives
-            .entry(get_owner_path_by_id(member))
+            .entry(get_knowledge_path_by_id(member))
             .or_insert(member);
     }
     representatives

@@ -446,8 +446,11 @@ mod vector_index {
         let state_before = get_vector_state(&connection);
         connection.execute_batch("create trigger fail_rebuild before insert on vector_index_idx begin select raise(abort,'injected native failure'); end").unwrap();
         // When: vector index preparation encounters the injected native failure, then the fault is removed.
-        let reference = super::super::create_reference_database(super::VECTOR_SCHEMA).unwrap();
-        assert!(super::super::vector_index_prepare(&mut connection, &reference).is_err());
+        let reference_connection =
+            super::super::create_reference_database(super::VECTOR_SCHEMA).unwrap();
+        assert!(
+            super::super::vector_index_prepare(&mut connection, &reference_connection).is_err()
+        );
         // Then: rollback unloads the changed native model and preserves the old logical contents.
         assert!(connection.is_autocommit());
         assert_eq!(get_native_mode(&connection), "none");

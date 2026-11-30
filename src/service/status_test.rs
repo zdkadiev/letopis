@@ -812,7 +812,7 @@ fn build_service<'a>(
     }
 }
 
-use crate::service::cache_test_support::{delegate_cache_writes, delegate_graph_reads};
+use crate::service::test_utils::{delegate_cache_writes, delegate_graph_reads};
 
 impl StorageRead for Reads {
     fn nodes_get_by_kind(&self) -> StorageResult<u64> {
@@ -869,7 +869,9 @@ impl StorageRead for Reads {
         StorageRead::nodes_get(&self.inner)
     }
 
-    fn nodes_get_provenance_by_kind(&self) -> StorageResult<Vec<crate::service::ProvenanceOwner>> {
+    fn nodes_get_provenance_by_kind(
+        &self,
+    ) -> StorageResult<Vec<crate::service::KnowledgeProvenance>> {
         self.inner.nodes_get_provenance_by_kind()
     }
 
@@ -877,8 +879,8 @@ impl StorageRead for Reads {
         StorageRead::edges_get_by_source_id(&self.inner, source_id)
     }
 
-    fn edges_get(&self, visit: &mut dyn FnMut(&Edge)) -> StorageResult<()> {
-        self.inner.edges_get(visit)
+    fn edges_get(&self, operation: &mut dyn FnMut(&Edge)) -> StorageResult<()> {
+        self.inner.edges_get(operation)
     }
 
     fn edges_get_by_type(

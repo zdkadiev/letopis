@@ -407,7 +407,7 @@ fn remove_exact_path_without_treating_underscores_or_percent_as_patterns() {
 }
 
 #[test]
-fn removing_anchored_owners_preserves_neighbors_around_the_anchor_separator() {
+fn removing_anchored_knowledge_elements_preserves_neighbors_around_the_anchor_separator() {
     // Given: one anchored file shares a name prefix and a source with two neighboring files.
     let repo = DocumentRepo::new();
     repo.write(
@@ -423,12 +423,12 @@ fn removing_anchored_owners_preserves_neighbors_around_the_anchor_separator() {
     let mut documents = wire_document_refresher(repo.get_root()).unwrap();
     documents.refresh(&[]).unwrap();
 
-    // When: removing the anchored file clears both of its owners.
+    // When: removing the anchored file clears both of its knowledge elements.
     repo.remove("a.md");
     let outcome = documents.refresh(&[]).unwrap();
     let state = repo.get_state();
 
-    // Then: the neighboring files survive, and only the remaining owner's external edge is live.
+    // Then: the neighboring files survive, and only the remaining knowledge element's external edge is live.
     assert_eq!(outcome.files_removed, 1);
     assert_eq!(state.nodes.len(), 3);
     assert_eq!(state.edges.len(), 1);
