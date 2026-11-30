@@ -696,6 +696,8 @@ pub enum ServiceErrorKind {
     Repository,
     /// Initialization setup failed.
     Initialization,
+    /// Source comparison service setup failed.
+    Diff,
     /// Corpus validation service setup failed.
     Check,
     /// Search service setup failed.

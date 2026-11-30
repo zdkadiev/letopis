@@ -20,40 +20,6 @@ use std::{
     time::Duration,
 };
 
-pub use types::ResolvedRevision;
-
-/// Resolves immutable commit identities and verifies their order in local history.
-#[cfg_attr(test, mockall::automock)]
-pub trait GitRevisions {
-    /// Resolves a full commit OID, HEAD or full reference and verifies its root tree.
-    ///
-    /// # Arguments
-    ///
-    /// * `name` — explicit revision in the repository's object format.
-    ///
-    /// # Returns
-    /// The immutable commit and its root tree.
-    ///
-    /// # Errors
-    /// Reports invalid syntax or object type, missing revisions, and corrupt objects.
-    fn revision_get_by_name(&self, name: &str) -> CommandResult<ResolvedRevision>;
-
-    /// Verifies that traversing one or more parents reaches the ancestor.
-    ///
-    /// # Arguments
-    ///
-    /// * `ancestor` — resolved older commit.
-    /// * `descendant` — resolved commit from which to traverse all parent links.
-    ///
-    /// # Errors
-    /// Reports unordered commits, incomplete shallow history or repository damage.
-    fn ancestry_verify_by_commit_oids(
-        &self,
-        ancestor: &CommitOid,
-        descendant: &CommitOid,
-    ) -> CommandResult<()>;
-}
-
 /// Maximum number of already available bindings submitted in one observation batch.
 const PROVENANCE_BATCH_SIZE: usize = 256;
 
@@ -641,17 +607,18 @@ pub trait VectorDatabase {
 }
 
 pub use types::{
-    CapturedFile, CheckReport, ConfigState, Configuration, DiscoveryConfig, DrainOutcome,
-    ElementAddress, ElementLocation, EmbeddingConfig, EmbeddingWork, FileIdentity, FileRow,
-    FileStat, GitIgnoreMode, GraphNeighbor, GraphNodeKey, GraphNodeRef, HeldLock, InspectedElement,
-    Inspection, KnowledgeMetadata, LockName, NeighborCursor, NeighborDirection,
-    NeighborPageRequest, NodeMetadata, ParsedElement, ParsedFile, ProvenanceIssue,
-    ProvenanceObservation, ProvenanceRequest, ProviderKind, QueryEmbedding, QueryEmbeddingRequest,
-    RecheckFilter, RefreshOutcome, SearchFilters, SearchFlag, SearchLink, SearchRequest,
-    SnapshotEntry, SnapshotFile, SnapshotState, SourceAvailability, SourceMetadata,
-    SourceObservation, SourceRevisionComparison, SourceRevisionRequest, StatusReport, StoredNode,
-    StoredVectorKey, TextMatch, TransactionRequirement, Traversal, TraversalDirection,
-    TraversalLink, TraversalMode, TraversalRequest, VectorMatch, VectorOutcome,
+    CapturedFile, CheckReport, ConfigState, Configuration, DiffElement, DiffReport, DiffRequest,
+    DiffSource, DiffSourceState, DiscoveryConfig, DrainOutcome, ElementAddress, ElementLocation,
+    EmbeddingConfig, EmbeddingWork, FileIdentity, FileRow, FileStat, GitIgnoreMode, GraphNeighbor,
+    GraphNodeKey, GraphNodeRef, HeldLock, InspectedElement, Inspection, KnowledgeMetadata,
+    LockName, NeighborCursor, NeighborDirection, NeighborPageRequest, NodeMetadata, ParsedElement,
+    ParsedFile, ProvenanceIssue, ProvenanceObservation, ProvenanceRequest, ProviderKind,
+    QueryEmbedding, QueryEmbeddingRequest, RecheckFilter, RefreshOutcome, ResolvedRevision,
+    SearchFilters, SearchFlag, SearchLink, SearchRequest, SnapshotEntry, SnapshotFile,
+    SnapshotFileContent, SnapshotState, SourceAvailability, SourceMetadata, SourceObservation,
+    SourceRevisionComparison, SourceRevisionRequest, StatusReport, StoredNode, StoredVectorKey,
+    TextMatch, TransactionRequirement, Traversal, TraversalDirection, TraversalLink, TraversalMode,
+    TraversalRequest, VectorMatch, VectorOutcome,
 };
 pub(crate) use types::{
     GENERATED_CONFIG, GENERATED_IGNORE, MAX_DIMENSIONS, MAX_SEARCH_LIMIT, MIN_DIMENSIONS,
@@ -660,6 +627,7 @@ pub(crate) use types::{
 mod background_runner;
 mod check;
 mod configuration;
+mod diff;
 mod document_refresher;
 mod embedding;
 mod graph;
@@ -677,6 +645,7 @@ pub(crate) use background_runner::BackgroundRunnerService;
 pub(crate) use check::CheckService;
 /// Read-only configuration observation over non-creating files and local provider validation.
 pub(crate) use configuration::{ConfigurationService, map_configuration_error_to_command_error};
+pub(crate) use diff::DiffService;
 /// Cache refresh implementation and its caller-owned collaborator bundle.
 pub(crate) use document_refresher::DocumentRefreshService;
 pub(crate) use embedding::EmbeddingService;
@@ -1247,6 +1216,38 @@ pub trait SnapshotVerifier {
     fn tree_verify_by_oid(&self, tree: &TreeOid) -> Result<SnapshotState, SnapshotError>;
 }
 
+/// Resolves immutable commit identities and verifies their order in local history.
+#[cfg_attr(test, mockall::automock)]
+pub trait GitRevisions {
+    /// Resolves a full commit OID, HEAD or full reference and verifies its root tree.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` — explicit revision in the repository's object format.
+    ///
+    /// # Returns
+    /// The immutable commit and its root tree.
+    ///
+    /// # Errors
+    /// Reports invalid syntax or object type, missing revisions, and corrupt objects.
+    fn revision_get_by_name(&self, name: &str) -> CommandResult<ResolvedRevision>;
+
+    /// Verifies that traversing one or more parents reaches the ancestor.
+    ///
+    /// # Arguments
+    ///
+    /// * `ancestor` — resolved older commit.
+    /// * `descendant` — resolved commit from which to traverse all parent links.
+    ///
+    /// # Errors
+    /// Reports unordered commits, incomplete shallow history or repository damage.
+    fn ancestry_verify_by_commit_oids(
+        &self,
+        ancestor: &CommitOid,
+        descendant: &CommitOid,
+    ) -> CommandResult<()>;
+}
+
 /// Synchronous immutable snapshot operations. Creation alone does not retain.
 pub trait GitSnapshots {
     /// Creates a tree from exactly these files.
@@ -1307,6 +1308,26 @@ pub trait GitSnapshots {
         tree: &TreeOid,
         path: &RepoPath,
     ) -> Result<Vec<u8>, SnapshotError>;
+
+    /// Reads the regular file at an exact tree path.
+    ///
+    /// # Arguments
+    ///
+    /// * `tree` — Exact root of the tree to read.
+    /// * `path` — Repository-relative path within that tree.
+    ///
+    /// # Returns
+    ///
+    /// File bytes, absence or a nonregular final entry according to its tree mode.
+    ///
+    /// # Errors
+    ///
+    /// Reports invalid or missing roots, repository policy, integrity and input/output failures.
+    fn file_get_by_tree_oid_and_path(
+        &self,
+        tree: &TreeOid,
+        path: &RepoPath,
+    ) -> Result<SnapshotFileContent, SnapshotError>;
 
     /// Retains the direct ref of one exact root.
     ///
@@ -1436,6 +1457,22 @@ pub trait Embedder {
         &mut self,
         request: QueryEmbeddingRequest<'_>,
     ) -> EmbeddingResult<QueryEmbedding>;
+}
+
+/// Compares local sources referenced by the current published knowledge corpus.
+pub trait SourceDiffer {
+    /// Finds confirmed changes and reports bindings that could not be compared.
+    ///
+    /// # Arguments
+    ///
+    /// * `request` — optional owner and source filters and ordered commit boundaries.
+    ///
+    /// # Returns
+    /// A deterministic report from one publication and one working observation per source path.
+    ///
+    /// # Errors
+    /// Reports invalid boundaries, unknown requested knowledge or revisions, and read failures.
+    fn diff(&mut self, request: &DiffRequest) -> CommandResult<DiffReport>;
 }
 
 /// Application-owned current corpus validation capability.

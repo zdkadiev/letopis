@@ -5,8 +5,8 @@ use super::error::{
 };
 use crate::{
     domain::{
-        BlobOid, CommitOid, Edge, EdgeTarget, EdgeType, Element, ElementKind, KnowledgeId, LineRange,
-        RepoPath, Sha256, SourceUri, TreeOid,
+        BlobOid, CommitOid, Edge, EdgeTarget, EdgeType, Element, ElementKind, KnowledgeId,
+        LineRange, RepoPath, Sha256, SourceHunk, SourceUri, TreeOid,
     },
     utils::JsonValue,
 };
@@ -386,6 +386,83 @@ pub struct CheckReport {
     pub problems: Vec<CommandProblem>,
 }
 
+/// Optional selectors and commit boundaries for a source comparison.
+#[derive(Debug, Default)]
+pub struct DiffRequest {
+    /// Normalized source paths. Empty selects every local path.
+    pub source_paths: BTreeSet<RepoPath>,
+    /// Knowledge owners from the current corpus. Empty selects every owner.
+    pub element_ids: BTreeSet<KnowledgeId>,
+    /// Optional commit name replacing the individual author-declared trees.
+    pub from: Option<String>,
+    /// Optional final commit name replacing current working files.
+    pub to: Option<String>,
+}
+
+/// All confirmed changes and unavailable bindings in one published view.
+#[derive(Debug)]
+pub struct DiffReport {
+    /// Resolved starting commit or `source_snapshot` for individual bases.
+    pub from: String,
+    /// Resolved final commit or `working_tree` for files observed on disk.
+    pub to: String,
+    /// Changed owners in canonical identity order.
+    pub elements: Vec<DiffElement>,
+    /// Unavailable bindings in owner and address order.
+    pub problems: Vec<CommandProblem>,
+}
+
+/// One current knowledge element with confirmed source changes.
+#[derive(Debug)]
+pub struct DiffElement {
+    /// Canonical owner identity.
+    pub element_id: KnowledgeId,
+    /// Repository-relative Markdown file containing the element.
+    pub path: String,
+    /// Inclusive owner coordinates in the current publication.
+    pub lines: LineRange,
+    /// Original basis declared by the owner, including in explicit revision mode.
+    pub source_snapshot: Option<TreeOid>,
+    /// Confirmed changes sorted by canonical source address.
+    pub sources: Vec<DiffSource>,
+}
+
+/// A changed source address, its before and after states, and its hunks.
+#[derive(Debug)]
+pub struct DiffSource {
+    /// Canonical source address, including any bound line range.
+    pub address: SourceUri,
+    /// Observation before the change.
+    pub before: DiffSourceState,
+    /// Observation after the change.
+    pub after: DiffSourceState,
+    /// Changed text inside the binding.
+    pub hunks: Vec<SourceHunk>,
+    /// Whether a complete addressed slice contains a zero byte or invalid UTF-8, so hunk text is omitted.
+    pub is_non_text: bool,
+}
+
+/// Availability or hash of the addressed source bytes in one version.
+#[derive(Debug, serde::Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum DiffSourceState {
+    /// The complete addressed bytes were read.
+    Available {
+        /// Lowercase SHA-256 of the selected byte sequence.
+        hash: String,
+    },
+    /// The path is absent.
+    FileMissing,
+    /// The leaf is a symlink, directory or another nonregular file.
+    NotRegularFile,
+    /// The regular file does not contain all addressed lines.
+    RangeUnavailable,
+    /// The author supplied no source tree.
+    MissingSourceSnapshot,
+    /// The declared tree is missing or of the wrong type or format.
+    SourceSnapshotUnavailable,
+}
+
 /// Metadata observed from one immutable snapshot.
 #[derive(Debug)]
 pub struct Inspection {
@@ -642,6 +719,11 @@ pub enum ProvenanceIssue {
     /// The full local address is absent in either the current file or basis.
     SourceNotFound {
         /// The exact source address, including its inclusive range.
+        source: SourceUri,
+    },
+    /// The addressed path ends at a nonregular entry.
+    NonRegularFile {
+        /// Exact source address including any line range.
         source: SourceUri,
     },
 }
@@ -965,6 +1047,17 @@ pub enum SnapshotState {
     Missing,
     /// The object has a different type or an incompatible repository OID format.
     Invalid,
+}
+
+/// Contents of a path in a verified Git tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SnapshotFileContent {
+    /// Complete bytes of a regular or executable file.
+    Regular(Vec<u8>),
+    /// No entry is reachable at the path.
+    Missing,
+    /// The final entry has a nonregular mode.
+    NonRegular,
 }
 
 /// One captured regular file. The adapter never reads its live path.

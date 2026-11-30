@@ -1129,6 +1129,652 @@
           "revision": 42
         }
       }
+    },
+    {"command": "diff", "kind": "input", "valid": true, "value": {}},
+    {"command": "diff", "kind": "input", "valid": true, "value": {"source_paths": []}},
+    {"command": "diff", "kind": "input", "valid": true, "value": {"element_ids": []}},
+    {"command": "diff", "kind": "input", "valid": true, "value": {"source_paths": [], "element_ids": []}},
+    {"command": "diff", "kind": "input", "valid": true, "value": {"source_paths": [], "element_ids": ["note.md"]}},
+    {"command": "diff", "kind": "input", "valid": true, "value": {"source_paths": ["a.rs"], "element_ids": []}},
+    {
+      "command": "diff",
+      "kind": "input",
+      "valid": true,
+      "value": {"source_paths": ["a.rs", "./a.rs"], "element_ids": ["note.md#code"], "from": "HEAD"}
+    },
+    {"command": "diff", "kind": "input", "valid": true, "value": {"from": "refs/heads/main", "to": "refs/tags/v2"}},
+    {
+      "command": "diff",
+      "kind": "input",
+      "valid": true,
+      "value": {"from": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "to": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+    },
+    {"command": "diff", "kind": "input", "valid": false, "value": {"to": "HEAD"}},
+    {"command": "diff", "kind": "input", "valid": false, "value": {"paths": ["a.rs"]}},
+    {"command": "diff", "kind": "input", "valid": false, "value": {"element_ids": null}},
+    {"command": "diff", "kind": "input", "valid": false, "value": {"source_paths": ["src/*.rs"]}},
+    {"command": "diff", "kind": "input", "valid": false, "value": {"source_paths": ["a.rs#L1-L1"]}},
+    {"command": "diff", "kind": "input", "valid": false, "value": {"source_paths": ["https://x"]}},
+    {"command": "diff", "kind": "input", "valid": false, "value": {"from": "main"}},
+    {"command": "diff", "kind": "input", "valid": false, "value": {"from": "HEAD~1"}},
+    {"command": "diff", "kind": "input", "valid": false, "value": {"from": "A..B"}},
+    {
+      "command": "diff",
+      "kind": "success",
+      "valid": true,
+      "value": {
+        "ok": true,
+        "result": {"comparison": {"from": "source_snapshot", "to": "working_tree"}, "elements": [], "problems": []}
+      }
+    },
+    {
+      "command": "diff",
+      "kind": "success",
+      "valid": true,
+      "value": {
+        "ok": true,
+        "result": {
+          "comparison": {"from": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "to": "working_tree"},
+          "elements": [],
+          "problems": []
+        }
+      }
+    },
+    {
+      "command": "diff",
+      "kind": "success",
+      "valid": true,
+      "value": {
+        "ok": true,
+        "result": {
+          "comparison": {"from": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "to": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+          "elements": [],
+          "problems": []
+        }
+      }
+    },
+    {
+      "command": "diff",
+      "kind": "success",
+      "valid": true,
+      "value": {
+        "ok": true,
+        "result": {
+          "comparison": {"from": "source_snapshot", "to": "working_tree"},
+          "elements": [
+            {
+              "element_id": "note.md",
+              "path": "note.md",
+              "lines": [1, 4],
+              "source_snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sources": [
+                {
+                  "address": "src/a.rs#L2-L2",
+                  "before": {
+                    "state": "available",
+                    "hash": "01d09d19c2139a46aebfb577780d123d7396e97201bc7ead210a2ebff8239dee"
+                  },
+                  "after": {
+                    "state": "available",
+                    "hash": "7aa7a5359173d05b63cfd682e3c38487f3cb4f7f1d60659fe59fab1505977d4c"
+                  },
+                  "hunks": [{"old_line_num": 2, "new_line_num": 2, "old_lines": ["old\n"], "new_lines": ["new\n"]}]
+                }
+              ]
+            }
+          ],
+          "problems": []
+        }
+      }
+    },
+    {
+      "command": "diff",
+      "kind": "success",
+      "valid": true,
+      "value": {
+        "ok": true,
+        "result": {
+          "comparison": {"from": "source_snapshot", "to": "working_tree"},
+          "elements": [],
+          "problems": [
+            {
+              "code": "validation_failed",
+              "message": "knowledge source is unavailable",
+              "details": {
+                "reason": "source_unavailable",
+                "element_id": "note.md",
+                "target": "src/a.rs",
+                "source_snapshot": null,
+                "before": {"state": "missing_source_snapshot"},
+                "after": {"state": "file_missing"}
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "command": "diff",
+      "kind": "success",
+      "valid": true,
+      "value": {
+        "ok": true,
+        "result": {
+          "comparison": {"from": "source_snapshot", "to": "working_tree"},
+          "elements": [
+            {
+              "element_id": "note.md",
+              "path": "note.md",
+              "lines": [1, 4],
+              "source_snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sources": [
+                {
+                  "address": "src/a.rs#L2-L2",
+                  "before": {
+                    "state": "available",
+                    "hash": "01d09d19c2139a46aebfb577780d123d7396e97201bc7ead210a2ebff8239dee"
+                  },
+                  "after": {"state": "range_unavailable"},
+                  "hunks": [{"old_line_num": 2, "new_line_num": 2, "old_lines": ["old\n"], "new_lines": []}]
+                }
+              ]
+            }
+          ],
+          "problems": []
+        }
+      }
+    },
+    {
+      "command": "diff",
+      "kind": "success",
+      "valid": true,
+      "value": {
+        "ok": true,
+        "result": {
+          "comparison": {"from": "source_snapshot", "to": "working_tree"},
+          "elements": [
+            {
+              "element_id": "note.md",
+              "path": "note.md",
+              "lines": [1, 4],
+              "source_snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sources": [
+                {
+                  "address": "src/bin",
+                  "before": {"state": "file_missing"},
+                  "after": {
+                    "state": "available",
+                    "hash": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
+                  },
+                  "hunks": [],
+                  "hunks_omitted": "binary"
+                }
+              ]
+            }
+          ],
+          "problems": []
+        }
+      }
+    },
+    {
+      "command": "diff",
+      "kind": "success",
+      "valid": true,
+      "value": {
+        "ok": true,
+        "result": {
+          "comparison": {"from": "source_snapshot", "to": "working_tree"},
+          "elements": [
+            {
+              "element_id": "note.md",
+              "path": "note.md",
+              "lines": [1, 4],
+              "source_snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sources": [
+                {
+                  "address": "empty",
+                  "before": {
+                    "state": "available",
+                    "hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                  },
+                  "after": {"state": "file_missing"},
+                  "hunks": []
+                }
+              ]
+            }
+          ],
+          "problems": []
+        }
+      }
+    },
+    {
+      "command": "diff",
+      "kind": "success",
+      "valid": false,
+      "value": {
+        "ok": true,
+        "result": {
+          "comparison": {"from": "source_snapshot", "to": "working_tree"},
+          "elements": [
+            {
+              "element_id": "note.md",
+              "path": "note.md",
+              "lines": [1, 4],
+              "source_snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sources": [
+                {
+                  "address": "src/a.rs#L2-L2",
+                  "before": {
+                    "state": "available",
+                    "hash": "01d09d19c2139a46aebfb577780d123d7396e97201bc7ead210a2ebff8239dee"
+                  },
+                  "after": {
+                    "state": "available",
+                    "hash": "7aa7a5359173d05b63cfd682e3c38487f3cb4f7f1d60659fe59fab1505977d4c"
+                  },
+                  "hunks": [{"old_line_num": 2, "new_line_num": 2, "old_lines": ["old\n"], "new_lines": ["new\n"]}],
+                  "extra": false
+                }
+              ]
+            }
+          ],
+          "problems": []
+        }
+      }
+    },
+    {
+      "command": "diff",
+      "kind": "success",
+      "valid": false,
+      "value": {
+        "ok": true,
+        "result": {
+          "comparison": {"from": "source_snapshot", "to": "working_tree"},
+          "elements": [
+            {
+              "element_id": "note.md",
+              "path": "note.md",
+              "lines": [1, 4],
+              "source_snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sources": [
+                {
+                  "address": "src/a.rs#L2-L2",
+                  "before": {
+                    "state": "available",
+                    "hash": "01d09d19c2139a46aebfb577780d123d7396e97201bc7ead210a2ebff8239dee"
+                  },
+                  "after": {"state": "missing_source_snapshot"},
+                  "hunks": [{"old_line_num": 2, "new_line_num": 2, "old_lines": ["old\n"], "new_lines": ["new\n"]}]
+                }
+              ]
+            }
+          ],
+          "problems": []
+        }
+      }
+    },
+    {
+      "command": "diff",
+      "kind": "success",
+      "valid": false,
+      "value": {
+        "ok": true,
+        "result": {
+          "comparison": {"from": "source_snapshot", "to": "working_tree"},
+          "elements": [
+            {
+              "element_id": "note.md",
+              "path": "note.md",
+              "lines": [1, 4],
+              "source_snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sources": [
+                {
+                  "address": "src/a.rs#L2-L2",
+                  "before": {
+                    "state": "file_missing",
+                    "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  },
+                  "after": {
+                    "state": "available",
+                    "hash": "7aa7a5359173d05b63cfd682e3c38487f3cb4f7f1d60659fe59fab1505977d4c"
+                  },
+                  "hunks": [{"old_line_num": 2, "new_line_num": 2, "old_lines": ["old\n"], "new_lines": ["new\n"]}]
+                }
+              ]
+            }
+          ],
+          "problems": []
+        }
+      }
+    },
+    {
+      "command": "diff",
+      "kind": "success",
+      "valid": false,
+      "value": {
+        "ok": true,
+        "result": {
+          "comparison": {"from": "source_snapshot", "to": "working_tree"},
+          "elements": [
+            {
+              "element_id": "note.md",
+              "path": "note.md",
+              "lines": [1, 4],
+              "source_snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sources": [
+                {
+                  "address": "src/a.rs#L2-L2",
+                  "before": {
+                    "state": "available",
+                    "hash": "01d09d19c2139a46aebfb577780d123d7396e97201bc7ead210a2ebff8239dee"
+                  },
+                  "after": {"state": "available"},
+                  "hunks": [{"old_line_num": 2, "new_line_num": 2, "old_lines": ["old\n"], "new_lines": ["new\n"]}]
+                }
+              ]
+            }
+          ],
+          "problems": []
+        }
+      }
+    },
+    {
+      "command": "diff",
+      "kind": "success",
+      "valid": false,
+      "value": {
+        "ok": true,
+        "result": {
+          "comparison": {"from": "source_snapshot", "to": "working_tree"},
+          "elements": [
+            {
+              "element_id": "note.md",
+              "path": "note.md",
+              "lines": [1, 4],
+              "source_snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sources": [
+                {
+                  "address": "src/a.rs#L2-L2",
+                  "before": {
+                    "state": "available",
+                    "hash": "01d09d19c2139a46aebfb577780d123d7396e97201bc7ead210a2ebff8239dee"
+                  },
+                  "after": {
+                    "state": "available",
+                    "hash": "7aa7a5359173d05b63cfd682e3c38487f3cb4f7f1d60659fe59fab1505977d4c"
+                  },
+                  "hunks": [{"old_line_num": 2, "new_line_num": 2, "old_lines": ["old\n"], "new_lines": ["new\n"]}],
+                  "hunks_omitted": "binary"
+                }
+              ]
+            }
+          ],
+          "problems": []
+        }
+      }
+    },
+    {
+      "command": "diff",
+      "kind": "success",
+      "valid": false,
+      "value": {
+        "ok": true,
+        "result": {
+          "comparison": {"from": "source_snapshot", "to": "working_tree"},
+          "elements": [
+            {
+              "element_id": "note.md",
+              "path": "note.md",
+              "lines": [1, 4],
+              "source_snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sources": [
+                {
+                  "address": "src/a.rs#L2-L2",
+                  "before": {
+                    "state": "available",
+                    "hash": "01d09d19c2139a46aebfb577780d123d7396e97201bc7ead210a2ebff8239dee"
+                  },
+                  "after": {
+                    "state": "available",
+                    "hash": "7aa7a5359173d05b63cfd682e3c38487f3cb4f7f1d60659fe59fab1505977d4c"
+                  },
+                  "hunks": [{"old_line_num": 1, "new_line_num": 1, "old_lines": [], "new_lines": []}]
+                }
+              ]
+            }
+          ],
+          "problems": []
+        }
+      }
+    },
+    {
+      "command": "diff",
+      "kind": "success",
+      "valid": false,
+      "value": {
+        "ok": true,
+        "result": {
+          "comparison": {"from": "source_snapshot", "to": "working_tree"},
+          "elements": [
+            {
+              "element_id": "note.md",
+              "path": "note.md",
+              "lines": [1, 4],
+              "source_snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sources": [
+                {
+                  "address": "src/a.rs#L2-L2",
+                  "before": {"state": "file_missing"},
+                  "after": {"state": "file_missing"},
+                  "hunks": [{"old_line_num": 2, "new_line_num": 2, "old_lines": ["old\n"], "new_lines": ["new\n"]}]
+                }
+              ]
+            }
+          ],
+          "problems": []
+        }
+      }
+    },
+    {
+      "command": "diff",
+      "kind": "success",
+      "valid": false,
+      "value": {
+        "ok": true,
+        "result": {
+          "comparison": {"from": "source_snapshot", "to": "working_tree"},
+          "elements": [
+            {
+              "element_id": "note.md",
+              "path": "note.md",
+              "lines": [1, 4],
+              "source_snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sources": [
+                {
+                  "address": "src/a.rs#L2-L2",
+                  "before": {"state": "not_regular_file"},
+                  "after": {
+                    "state": "available",
+                    "hash": "7aa7a5359173d05b63cfd682e3c38487f3cb4f7f1d60659fe59fab1505977d4c"
+                  },
+                  "hunks": [{"old_line_num": 2, "new_line_num": 2, "old_lines": ["old\n"], "new_lines": ["new\n"]}]
+                }
+              ]
+            }
+          ],
+          "problems": []
+        }
+      }
+    },
+    {
+      "command": "diff",
+      "kind": "success",
+      "valid": false,
+      "value": {
+        "ok": true,
+        "result": {
+          "comparison": {"from": "source_snapshot", "to": "working_tree"},
+          "elements": [
+            {
+              "element_id": "note.md",
+              "path": "note.md",
+              "lines": [1, 4],
+              "source_snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "sources": [
+                {
+                  "address": "src/a.rs#L2-L2",
+                  "before": {
+                    "state": "available",
+                    "hash": "01d09d19c2139a46aebfb577780d123d7396e97201bc7ead210a2ebff8239dee"
+                  },
+                  "after": {"state": "file_missing"},
+                  "hunks": [{"old_line_num": 2, "new_line_num": 2, "old_lines": ["old\n"], "new_lines": ["new\n"]}]
+                }
+              ]
+            }
+          ],
+          "problems": []
+        }
+      }
+    },
+    {
+      "command": "diff",
+      "kind": "success",
+      "valid": false,
+      "value": {
+        "ok": true,
+        "result": {
+          "comparison": {"from": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "to": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+          "elements": [],
+          "problems": [
+            {
+              "code": "validation_failed",
+              "message": "knowledge source is unavailable",
+              "details": {
+                "reason": "source_unavailable",
+                "element_id": "note.md",
+                "target": "src/a.rs",
+                "source_snapshot": null,
+                "before": {"state": "missing_source_snapshot"},
+                "after": {"state": "file_missing"}
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "command": "diff",
+      "kind": "success",
+      "valid": false,
+      "value": {
+        "ok": true,
+        "result": {
+          "comparison": {"from": "source_snapshot", "to": "working_tree"},
+          "elements": [],
+          "problems": [
+            {
+              "code": "validation_failed",
+              "message": "knowledge source is unavailable",
+              "details": {
+                "reason": "source_unavailable",
+                "element_id": "note.md",
+                "source_snapshot": null,
+                "before": {"state": "missing_source_snapshot"},
+                "after": {"state": "file_missing"}
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "command": "diff",
+      "kind": "success",
+      "valid": false,
+      "value": {
+        "ok": true,
+        "result": {
+          "comparison": {"from": "source_snapshot", "to": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+          "elements": [],
+          "problems": []
+        }
+      }
+    },
+    {
+      "command": "diff",
+      "kind": "error",
+      "valid": true,
+      "value": {"ok": false, "error": {"code": "invalid_request", "message": "invalid command input", "details": {}}}
+    },
+    {
+      "command": "diff",
+      "kind": "error",
+      "valid": true,
+      "value": {"ok": false, "error": {"code": "not_found", "message": "knowledge element not found", "details": {}}}
+    },
+    {
+      "command": "diff",
+      "kind": "error",
+      "valid": true,
+      "value": {"ok": false, "error": {"code": "not_found", "message": "Git revision not found", "details": {}}}
+    },
+    {
+      "command": "diff",
+      "kind": "error",
+      "valid": true,
+      "value": {
+        "ok": false,
+        "error": {"code": "internal_error", "message": "Git snapshot could not be read", "details": {}}
+      }
+    },
+    {
+      "command": "check",
+      "kind": "success",
+      "valid": true,
+      "value": {
+        "ok": true,
+        "result": {
+          "problems": [
+            {
+              "code": "validation_failed",
+              "message": "knowledge source is not a regular file",
+              "details": {
+                "path": "note.md",
+                "element_id": "note.md",
+                "target": "config/current.toml#L2-L3",
+                "reason": "not_regular_file"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "command": "status",
+      "kind": "success",
+      "valid": true,
+      "value": {
+        "ok": true,
+        "result": {
+          "revision": 7,
+          "embedding_backlog": 3,
+          "embedding_failed": 0,
+          "locks": [],
+          "problems": [
+            {
+              "code": "validation_failed",
+              "message": "knowledge source is not a regular file",
+              "details": {
+                "path": "note.md",
+                "element_id": "note.md",
+                "target": "config/current.toml#L2-L3",
+                "reason": "not_regular_file"
+              }
+            }
+          ]
+        }
+      }
     }
   ]
 }

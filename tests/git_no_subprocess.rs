@@ -128,6 +128,9 @@ fn model_free_commands_use_only_local_library_git() {
             denial.run_successful_command(repo.get_root(), &["check"], "{}"),
             json!({"problems":[]})
         );
+        let diff = denial.run_successful_command(repo.get_root(), &["diff"], r#"{"from":"HEAD"}"#);
+        assert_eq!(diff["comparison"]["to"], "working_tree");
+        assert_eq!(diff["problems"], json!([]));
         let config = denial.run_successful_command(repo.get_root(), &["config"], "{}");
         assert_eq!(config["embedding_model"]["enabled"], false);
         let status = denial.run_successful_command(repo.get_root(), &["status"], "{}");

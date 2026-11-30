@@ -1,8 +1,9 @@
 use super::help::help_get_by_args;
-use crate::domain::{EdgeType, RepoPath, SourceUri, TreeOid};
+use crate::domain::{EdgeType, KnowledgeId, RepoPath, SourceUri, TreeOid, ValueError};
 use crate::service::{
-    CommandError, CommandErrorKind, CommandResult, ElementAddress, MAX_SEARCH_LIMIT, RecheckFilter,
-    SearchFilters, SearchRequest, TraversalDirection, TraversalMode, TraversalRequest,
+    CommandError, CommandErrorKind, CommandResult, DiffRequest, ElementAddress, MAX_SEARCH_LIMIT,
+    RecheckFilter, SearchFilters, SearchRequest, TraversalDirection, TraversalMode,
+    TraversalRequest,
 };
 use serde::{
     Deserialize, Deserializer,
@@ -13,7 +14,7 @@ use std::{collections::BTreeSet, ffi::OsString, io::Read, num::NonZeroUsize};
 
 const INVALID_COMMAND_INPUT_MESSAGE: &str = "invalid command input";
 
-const FOREGROUND_COMMANDS: [&str; 4] = ["search", "traverse", "inspect", "check"];
+const FOREGROUND_COMMANDS: [&str; 5] = ["search", "traverse", "inspect", "check", "diff"];
 
 /// Typed command input after transport validation.
 #[derive(Debug)]
@@ -23,6 +24,7 @@ pub(crate) enum Request {
     Config,
     Index(IndexRequest),
     Check(Vec<RepoPath>),
+    Diff(DiffRequest),
     Inspect(Vec<ElementAddress>),
     Search(SearchRequest),
     Traverse(TraversalRequest),
@@ -51,6 +53,19 @@ pub(crate) struct IndexRequest {
 struct CheckInput {
     #[serde(default)]
     paths: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DiffInput {
+    #[serde(default)]
+    source_paths: Vec<String>,
+    #[serde(default)]
+    element_ids: Vec<String>,
+    #[serde(default, deserialize_with = "non_null_option_deserialize")]
+    from: Option<String>,
+    #[serde(default, deserialize_with = "non_null_option_deserialize")]
+    to: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -194,6 +209,7 @@ pub(crate) fn request_parse(args: &[OsString], input: impl Read) -> CommandResul
             })
             .and_then(|mode| index_request_parse(mode, input)),
         ["check"] => check_request_parse(input),
+        ["diff"] => diff_request_parse(input).map(Request::Diff),
         ["inspect"] => inspection_request_parse(input),
         ["search"] => search_request_parse(input).map(Request::Search),
         ["traverse"] => traversal_request_parse(input).map(Request::Traverse),
@@ -211,6 +227,50 @@ fn index_request_parse(mode: IndexMode, input: impl Read) -> CommandResult<Reque
         mode,
         paths: paths_parse(&dto.paths)?,
     }))
+}
+
+fn diff_request_parse(input: impl Read) -> CommandResult<DiffRequest> {
+    let dto: DiffInput = object_parse(input)?;
+    let mut source_paths = BTreeSet::new();
+    for raw in dto.source_paths {
+        if raw.contains(['*', '?', '[', ']']) {
+            return Err(CommandError::new(
+                CommandErrorKind::InvalidRequest,
+                INVALID_COMMAND_INPUT_MESSAGE,
+            ));
+        }
+        let address = SourceUri::parse(&raw).map_err(map_value_error_to_command_error)?;
+        let local = address
+            .get_local()
+            .filter(|local| local.get_lines().is_none())
+            .ok_or_else(|| {
+                CommandError::new(
+                    CommandErrorKind::InvalidRequest,
+                    INVALID_COMMAND_INPUT_MESSAGE,
+                )
+            })?;
+        source_paths.insert(local.get_path().clone());
+    }
+    let element_ids = dto
+        .element_ids
+        .iter()
+        .map(|raw| KnowledgeId::parse(raw))
+        .collect::<Result<_, _>>()
+        .map_err(map_value_error_to_command_error)?;
+    Ok(DiffRequest {
+        source_paths,
+        element_ids,
+        from: dto.from,
+        to: dto.to,
+    })
+}
+
+fn map_value_error_to_command_error(cause: ValueError) -> CommandError {
+    CommandError::new_with_cause(
+        CommandErrorKind::InvalidRequest,
+        INVALID_COMMAND_INPUT_MESSAGE,
+        cause,
+    )
 }
 
 fn check_request_parse(input: impl Read) -> CommandResult<Request> {

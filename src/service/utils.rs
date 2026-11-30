@@ -411,6 +411,11 @@ fn format_source_problem(metadata: &KnowledgeMetadata, issue: &ProvenanceIssue) 
             "knowledge source snapshot is unavailable",
             Some(snapshot.as_str()),
         ),
+        ProvenanceIssue::NonRegularFile { source } => (
+            "not_regular_file",
+            "knowledge source is not a regular file",
+            Some(source.as_str()),
+        ),
         ProvenanceIssue::SourceNotFound { source } => (
             SOURCE_NOT_FOUND,
             "knowledge source is not found",

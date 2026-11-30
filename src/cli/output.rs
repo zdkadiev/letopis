@@ -1,8 +1,9 @@
 use super::response::{CommandResponse, ResponseResult};
-use crate::domain::{Edge, Sha256};
+use crate::domain::{Edge, Sha256, SourceHunk, TreeOid};
 use crate::service::{
-    CommandErrorKind, CommandProblem, CommandResult, Configuration, EmbeddingConfig, HeldLock,
-    InspectedElement, LockName, ProviderKind, SearchFlag, SearchLink, TraversalLink,
+    CommandErrorKind, CommandProblem, CommandResult, Configuration, DiffElement, DiffSource,
+    DiffSourceState, EmbeddingConfig, HeldLock, InspectedElement, LockName, ProviderKind,
+    SearchFlag, SearchLink, TraversalLink,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -48,6 +49,11 @@ enum ResultBody<'a> {
         problems: Vec<Problem<'a>>,
     },
     Config(Option<ConfigurationOutput<'a>>),
+    Diff {
+        comparison: ComparisonOutput<'a>,
+        elements: Vec<DiffElementOutput<'a>>,
+        problems: Vec<Problem<'a>>,
+    },
     Check {
         problems: Vec<Problem<'a>>,
     },
@@ -63,6 +69,39 @@ enum ResultBody<'a> {
     },
     Drained {},
     Help(&'a str),
+}
+
+#[derive(Serialize)]
+struct ComparisonOutput<'a> {
+    from: &'a str,
+    to: &'a str,
+}
+
+#[derive(Serialize)]
+struct DiffElementOutput<'a> {
+    element_id: &'a str,
+    path: &'a str,
+    lines: [u64; 2],
+    source_snapshot: Option<&'a str>,
+    sources: Vec<DiffSourceOutput<'a>>,
+}
+
+#[derive(Serialize)]
+struct DiffSourceOutput<'a> {
+    address: &'a str,
+    before: &'a DiffSourceState,
+    after: &'a DiffSourceState,
+    hunks: Vec<HunkOutput<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hunks_omitted: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct HunkOutput<'a> {
+    old_line_num: usize,
+    new_line_num: usize,
+    old_lines: &'a [String],
+    new_lines: &'a [String],
 }
 
 #[derive(Serialize)]
@@ -211,6 +250,18 @@ fn result_build(result: &ResponseResult) -> ResultBody<'_> {
         ResponseResult::Config(config) => {
             ResultBody::Config(config.as_ref().map(configuration_build))
         }
+        ResponseResult::Diff(report) => ResultBody::Diff {
+            comparison: ComparisonOutput {
+                from: &report.from,
+                to: &report.to,
+            },
+            elements: report
+                .elements
+                .iter()
+                .map(map_diff_element_to_output)
+                .collect(),
+            problems: report.problems.iter().map(problem_build).collect(),
+        },
         ResponseResult::Check(report) => ResultBody::Check {
             problems: report.problems.iter().map(problem_build).collect(),
         },
@@ -235,6 +286,39 @@ fn result_build(result: &ResponseResult) -> ResultBody<'_> {
                 .map(|edges| edges.iter().map(edge_build).collect()),
         },
         ResponseResult::Drained => ResultBody::Drained {},
+    }
+}
+
+fn map_diff_element_to_output(element: &DiffElement) -> DiffElementOutput<'_> {
+    DiffElementOutput {
+        element_id: element.element_id.as_str(),
+        path: &element.path,
+        lines: [element.lines.get_start(), element.lines.get_end()],
+        source_snapshot: element.source_snapshot.as_ref().map(TreeOid::as_str),
+        sources: element
+            .sources
+            .iter()
+            .map(map_diff_source_to_output)
+            .collect(),
+    }
+}
+
+fn map_diff_source_to_output(source: &DiffSource) -> DiffSourceOutput<'_> {
+    DiffSourceOutput {
+        address: source.address.as_str(),
+        before: &source.before,
+        after: &source.after,
+        hunks: source.hunks.iter().map(map_source_hunk_to_output).collect(),
+        hunks_omitted: source.is_non_text.then_some("binary"),
+    }
+}
+
+fn map_source_hunk_to_output(hunk: &SourceHunk) -> HunkOutput<'_> {
+    HunkOutput {
+        old_line_num: hunk.old_line_num,
+        new_line_num: hunk.new_line_num,
+        old_lines: &hunk.old_lines,
+        new_lines: &hunk.new_lines,
     }
 }
 

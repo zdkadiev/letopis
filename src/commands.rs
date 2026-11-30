@@ -6,16 +6,17 @@ use crate::cli::{
 use crate::domain::RepoPath;
 use crate::git::GitWriteCleanup;
 use crate::service::{
-    BackgroundRunner, Checker, CommandError, CommandErrorKind, CommandResult, DocumentError,
-    DocumentErrorKind, ElementAddress, Initializer, Inspector, Refresher, SearchRequest, Searcher,
-    ServiceError, ServiceErrorKind, TraversalRequest, Traverser,
+    BackgroundRunner, Checker, CommandError, CommandErrorKind, CommandResult, DiffRequest,
+    DocumentError, DocumentErrorKind, ElementAddress, Initializer, Inspector, Refresher,
+    SearchRequest, Searcher, ServiceError, ServiceErrorKind, SourceDiffer, TraversalRequest,
+    Traverser,
 };
 use crate::{
     open_repository_with_cleanup, wire_background_runner, wire_checker_with_repository,
     wire_document_refresher_with_repository, wire_embedding_executor,
     wire_embedding_executor_at_root, wire_initializer, wire_inspector_with_repository,
-    wire_searcher_with_repository, wire_traverser_with_repository, with_configuration_service,
-    with_status_service,
+    wire_searcher_with_repository, wire_source_differ_with_repository,
+    wire_traverser_with_repository, with_configuration_service, with_status_service,
 };
 use std::{
     env,
@@ -36,6 +37,9 @@ pub(crate) fn run_request(
         Request::Config => environment.and_then(|(directory, _)| run_config(&directory)),
         Request::Index(request) => environment.and_then(|(directory, executable)| {
             run_index(&request, &directory, &executable, cleanup)
+        }),
+        Request::Diff(request) => environment.and_then(|(directory, executable)| {
+            run_diff(&request, &directory, &executable, cleanup)
         }),
         Request::Check(paths) => environment.and_then(|(directory, executable)| {
             run_check(&paths, &directory, &executable, cleanup)
@@ -119,6 +123,20 @@ fn run_drain(root: &Path, executable: &Path) -> CommandResult<CommandResponse> {
     let mut background = wire_background_runner(root, executable, Some(&mut tasks))?;
     background.drain()?;
     Ok(CommandResponse::new(ResponseResult::Drained))
+}
+
+fn run_diff(
+    request: &DiffRequest,
+    directory: &Path,
+    executable: &Path,
+    cleanup: Arc<GitWriteCleanup>,
+) -> CommandResult<CommandResponse> {
+    let git = open_repository_with_cleanup(directory, cleanup)?;
+    let root = git.worktree_root_get().to_path_buf();
+    let mut tasks = wire_embedding_executor_at_root(&root)?;
+    let mut background = wire_background_runner(&root, executable, Some(&mut tasks))?;
+    let report = wire_source_differ_with_repository(git)?.diff(request)?;
+    finish_foreground(ResponseResult::Diff(report), &mut background)
 }
 
 fn run_check(
@@ -207,6 +225,7 @@ fn map_service_error_to_command_error(error: ServiceError) -> CommandError {
             CommandErrorKind::InternalError,
             "cannot initialize repository",
         ),
+        ServiceErrorKind::Diff => (CommandErrorKind::InternalError, "cannot open diff service"),
         ServiceErrorKind::Check => (CommandErrorKind::InternalError, "cannot open check service"),
         ServiceErrorKind::Search => (
             CommandErrorKind::InternalError,

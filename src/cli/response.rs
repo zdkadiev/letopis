@@ -1,7 +1,7 @@
 use super::output::response_encode;
 use crate::service::{
-    BackgroundRunner, CheckReport, CommandProblem, CommandResult, Configuration, Inspection,
-    RefreshOutcome, SearchLink, StatusReport, Traversal,
+    BackgroundRunner, CheckReport, CommandProblem, CommandResult, Configuration, DiffReport,
+    Inspection, RefreshOutcome, SearchLink, StatusReport, Traversal,
 };
 use std::{io::Write, sync::Mutex};
 
@@ -17,6 +17,7 @@ pub(crate) enum ResponseResult {
     Config(Option<Configuration>),
     Index(RefreshOutcome),
     Check(CheckReport),
+    Diff(DiffReport),
     Inspect(Inspection),
     Search(Vec<SearchLink>),
     Traverse(Traversal),
@@ -100,14 +101,18 @@ impl ResponseWriter {
     }
 }
 
-/// Starts background work after a successful foreground command.
-/// A start warning is added to the response; a start failure returns an error.
+/// Builds a response after the command has produced its result and checked for background work.
 ///
 /// # Arguments
 ///
-/// * `result` — the successful foreground result to return.
-/// * `background` — the runner started once here; its warning is added to the
-///   response and its error is returned.
+/// * `result` — Result already produced by the command.
+/// * `background` — Runner asked once to start queued embedding work if needed.
+///
+/// # Returns
+/// The command result and any warning reported by the background runner.
+///
+/// # Errors
+/// Propagates a failure from the background runner.
 pub(crate) fn finish_foreground(
     result: ResponseResult,
     background: &mut dyn BackgroundRunner,

@@ -4,7 +4,7 @@ Read for setup, configuration, diagnostics, full audits, rebuilds, or cancellati
 
 ## Source-snapshot audits
 
-Search/traverse/inspect automatically refresh the database from Markdown without
+Search/traverse/inspect/diff automatically refresh the database from Markdown without
 editing Markdown. Routine refresh retains source roots/refs and verifies addressed
 objects; it does not audit unrelated descendants. Run `check` with omitted or empty
 `paths` for a full source-snapshot audit. Any nonempty `paths` selects scoped findings
@@ -128,11 +128,25 @@ The `source_changed` reason identifies a difference in addressed bytes
 between a declared `source_snapshot` and the working tree. Each affected
 element gets one diagnostic with all unique changed addresses in
 `details.targets`. `status` checks the last published bindings.
-`source_not_found` identifies a missing source, `missing_source_snapshot`
+A symbolic link or directory in the declared tree or working copy gives one
+`not_regular_file` finding with the full binding in `details.target`.
+`source_not_found` identifies a missing file or incomplete range, `missing_source_snapshot`
 identifies an absent basis, and `source_snapshot_unavailable` identifies a
 declared basis that cannot be used. The `stale` flag on read results indicates
 that the working copy of the knowledge element could not be matched to its
 indexed projection.
+
+## Compare bound sources
+
+Run `letopis diff` for all bindings or pass `source_paths` (root-relative whole paths) and `element_ids` (current knowledge IDs). Nonempty filters intersect. A removed source path remains selectable. An empty list has the same meaning as omitting that filter. An unknown element ID fails even when its sources would be filtered out.
+
+```sh
+printf '%s\n' '{"element_ids":["docs/index.md#refresh"],"from":"refs/tags/v1","to":"refs/tags/v2"}' | letopis diff
+```
+
+Both explicit bounds identify commits. Use full commit object IDs, `HEAD`, or full local reference names. The first commit must precede the second through any parent chain. Supplying just `from` compares it with working files and requires it to equal or precede the captured `HEAD`. A concurrent change of `HEAD` in that mode requires a retry. With no bounds, each owner supplies its own baseline tree. Current knowledge IDs, bindings and coordinates apply in every mode.
+
+For a text change, read `old_lines` and `new_lines` starting at their absolute `old_line_num` and `new_line_num`. The arrays contain only changed lines within the binding, including their original endings. An empty side gives the original block position. For a binary change use the available side hashes. Empty-file creation or deletion can also have no hunks. For a `source_unavailable` problem, inspect both side states. They distinguish a missing file, a non-regular file and an incomplete line range, as well as an absent or unavailable recorded baseline. Review the claim against the changed source before updating its recorded basis.
 
 ## Mandatory-path upgrade (issue #69)
 

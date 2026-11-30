@@ -5,7 +5,7 @@ const HELP_FLAG: &str = "--help";
 const VERSION_FLAG: &str = "--version";
 
 /// Public commands in display order; `embed --drain` is internal and absent.
-pub(super) const COMMANDS: [CommandHelp; 8] = [
+pub(super) const COMMANDS: [CommandHelp; 9] = [
     CommandHelp {
         name: "init",
         summary: "initialize service state in this repository",
@@ -17,6 +17,12 @@ pub(super) const COMMANDS: [CommandHelp; 8] = [
         summary: "validate the Markdown corpus",
         details: CHECK_DETAILS,
         example: "{}",
+    },
+    CommandHelp {
+        name: "diff",
+        summary: "show source changes affecting current knowledge",
+        details: DIFF_DETAILS,
+        example: r#"{"source_paths":["src/index.rs"],"from":"HEAD"}"#,
     },
     CommandHelp {
         name: "inspect",
@@ -71,11 +77,29 @@ Result:
   {"problems": [{"code", "message", "details"}]}
   Reports up to 100 current findings. An empty array means no findings.
   Changed source bytes produce one source_changed finding per knowledge
-  element with all changed addresses in details.targets.
+  element with all changed addresses in details.targets. A symlink or directory
+  at a bound source path produces details.reason not_regular_file.
   For every request, check refreshes the index cache for the whole corpus.
   Nonempty paths filter findings by owner file and skip the full snapshot
   audit. Empty or omitted paths audit complete source snapshots.
   A report with findings still exits 0. Command failure exits 1.
+"#;
+
+const DIFF_DETAILS: &str = r#"Input (JSON object):
+  source_paths, element_ids  optional arrays; empty or omitted selects all
+  from, to                  optional full commit OID, HEAD or full refs/... name
+  With both revisions, from must be a strict ancestor of to. With from alone,
+  compare HEAD or one of its ancestors to working files. With neither, compare
+  each knowledge element's source_snapshot to the working tree.
+
+Result:
+  {"comparison":{"from","to"},"elements":[{"element_id","path","lines",
+   "source_snapshot","sources":[{"address","before","after","hunks"}]}],
+   "problems":[]}
+  Hunks contain old_line_num, new_line_num, old_lines and new_lines. Whole-file
+  bindings match changed bytes. Line bindings match edits inside the range.
+  Binary changes omit hunk text. Unavailable bindings produce findings (exit 0).
+  A command failure returns one error (exit 1).
 "#;
 
 const INSPECT_DETAILS: &str = r#"Input (JSON object):
@@ -148,7 +172,8 @@ Result:
   files using the last published bindings.
   Reports up to 100 current problems, or an empty array when there are none.
   Changed source bytes produce one source_changed finding per knowledge
-  element with all changed addresses in details.targets.
+  element with all changed addresses in details.targets. A symlink or directory
+  at a bound source path produces details.reason not_regular_file.
 "#;
 
 const CONFIG_DETAILS: &str = r#"Input (JSON object): {} (no fields)
