@@ -17,11 +17,11 @@ const INVALID_INPUT_ENVELOPE: &[u8] =
 fn listener_installation_failure_returns_one_safe_internal_error() {
     // Given: a request body that must never be read.
     let mut output = Vec::new();
-    // When
+    // When: the signal listener installer fails before the request can be read.
     let exit = run_process_cli_with(&[OsString::from("check")], PanicOnRead, &mut output, |_| {
         Err(io::Error::other("SECRET_SIGNAL_FAILURE"))
     });
-    // Then
+    // Then: the process reports one internal error and omits the private cause.
     assert_eq!(exit, 1);
     assert_eq!(output, INTERNAL_ERROR_ENVELOPE);
     assert!(!String::from_utf8_lossy(&output).contains("SECRET_SIGNAL_FAILURE"));
@@ -30,7 +30,7 @@ fn listener_installation_failure_returns_one_safe_internal_error() {
 #[test]
 fn status_config_and_drain_skip_cancellation_registration() {
     for args in [vec!["status"], vec!["config"], vec!["embed", "--drain"]] {
-        // Given
+        // Given: a command that uses default signal handling and an installer that counts calls.
         let installs = Arc::new(AtomicUsize::new(0));
         let mut output = Vec::new();
         let installer = {
@@ -40,10 +40,10 @@ fn status_config_and_drain_skip_cancellation_registration() {
                 Err(io::Error::other("must not install"))
             }
         };
-        // When
+        // When: the command receives an invalid request body.
         let parsed_args = args.iter().map(OsString::from).collect::<Vec<_>>();
         let exit = run_process_cli_with(&parsed_args, &b"null"[..], &mut output, installer);
-        // Then
+        // Then: input is rejected without registering a cancellation listener.
         assert_eq!(exit, 1);
         assert_eq!(installs.load(Ordering::SeqCst), 0);
         assert_eq!(output, INVALID_INPUT_ENVELOPE);

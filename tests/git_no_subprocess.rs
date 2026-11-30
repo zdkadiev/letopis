@@ -128,9 +128,6 @@ fn model_free_commands_use_only_local_library_git() {
             denial.run_successful_command(repo.get_root(), &["check"], "{}"),
             json!({"problems":[]})
         );
-        let diff = denial.run_successful_command(repo.get_root(), &["diff"], r#"{"from":"HEAD"}"#);
-        assert_eq!(diff["comparison"]["to"], "working_tree");
-        assert_eq!(diff["problems"], json!([]));
         let config = denial.run_successful_command(repo.get_root(), &["config"], "{}");
         assert_eq!(config["embedding_model"]["enabled"], false);
         let status = denial.run_successful_command(repo.get_root(), &["status"], "{}");
@@ -173,6 +170,28 @@ fn model_free_commands_use_only_local_library_git() {
             r#"{"query":"Updated","limit":5}"#,
         );
         assert_eq!(refreshed[0]["element_id"], "note.md");
+        denial.assert_no_trap();
+    }
+}
+
+#[test]
+fn diff_uses_only_local_library_git() {
+    for format in FORMATS {
+        // Given: a bound source whose bytes match the latest commit.
+        let repo = TempRepo::new(format);
+        prepare_note(&repo);
+        repo.run_git_successfully(&["commit", "-qm", "add source"], None);
+        let head = repo.get_oid(&["rev-parse", "HEAD"], None);
+        let denial = Denial::new();
+
+        // When: the product compares the latest commit with the worktree.
+        let diff = denial.run_successful_command(repo.get_root(), &["diff"], r#"{"from":"HEAD"}"#);
+
+        // Then: the report is empty and no Git subprocess ran.
+        assert_eq!(
+            diff,
+            json!({"comparison":{"from":head,"to":"working_tree"},"elements":[],"problems":[]})
+        );
         denial.assert_no_trap();
     }
 }

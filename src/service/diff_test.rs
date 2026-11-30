@@ -1,11 +1,12 @@
 use super::DiffService;
 use crate::{
+    domain::{CommitOid, Sha256},
     filesystem::LocalFileSystem,
     git::GitRepository,
     process_test_support::{ObjectFormat, TempRepo},
     service::{
-        CacheDatabase, CommandErrorKind, DiffRequest, FileError, FileErrorKind, FileReader,
-        MockFileReader, MockRefresher, SourceDiffer, TransactionRequirement,
+        CacheDatabase, CommandErrorKind, DiffRequest, DiffSourceState, FileError, FileErrorKind,
+        FileReader, MockFileReader, MockRefresher, SourceDiffer, TransactionRequirement,
     },
     storage::{CacheStorage, open_test_storage},
     utils::SERVICE_DIRECTORY,
@@ -30,7 +31,7 @@ fn one_working_capture_serves_multiple_owners_ranges_and_bases() {
         .withf(|path| path == Path::new("a.txt"))
         .once()
         .returning_st(move |path| filesystem.file_get_by_path(path));
-    service.filesystem = Box::new(files);
+    service.file_reader = Box::new(files);
 
     // When: diff compares each owner to its own declared tree.
     let report = service.diff(&DiffRequest::default()).unwrap();
@@ -72,7 +73,7 @@ fn checkout_movement_during_working_file_capture_invalidates_the_result() {
             moving_repo.run_git_successfully(&["update-ref", "HEAD", "HEAD~1"], None);
             Ok(captured)
         });
-    service.filesystem = Box::new(files);
+    service.file_reader = Box::new(files);
 
     // When: diff compares the original checkout to working files while HEAD moves.
     let error = service
@@ -119,7 +120,7 @@ fn late_file_access_failure_keeps_its_cause_and_releases_the_cache_read() {
                 io::Error::new(io::ErrorKind::PermissionDenied, "private source cause"),
             ))
         });
-    service.filesystem = Box::new(files);
+    service.file_reader = Box::new(files);
 
     // When: the later capture fails after the preceding binding has been compared.
     let error = service.diff(&DiffRequest::default()).unwrap_err();
@@ -170,11 +171,19 @@ fn explicit_revisions_keep_the_resolved_objects_when_a_ref_moves_during_refresh(
         .unwrap();
 
     // Then: both the reported identities and file comparison still use the original commits.
-    assert_eq!(report.from, older);
-    assert_eq!(report.to, newer);
+    assert_eq!(report.from, Some(CommitOid::parse(&older).unwrap()));
+    assert_eq!(report.to, Some(CommitOid::parse(&newer).unwrap()));
     assert!(report.problems.is_empty());
     assert_eq!(report.elements.len(), 1);
-    assert_eq!(report.elements[0].element_id.as_str(), "note.md");
+    let element = &report.elements[0];
+    assert_eq!(element.element_id.as_str(), "note.md");
+    let DiffSourceState::Available { source_hash } = element.sources[0].after else {
+        panic!("the final commit contains the addressed source");
+    };
+    assert_eq!(
+        source_hash,
+        Sha256::parse("66ed1142ab3b2f1cdb29e8b81c9471444a5d9e6fb657a54d089073ab8bd34e27").unwrap()
+    );
 }
 
 fn create_service(root: &Path) -> DiffService<CacheStorage> {
@@ -195,7 +204,7 @@ fn create_service(root: &Path) -> DiffService<CacheStorage> {
         cache,
         revisions: Box::new(git.clone()),
         snapshots: Box::new(git),
-        filesystem: Box::new(LocalFileSystem::new(root).unwrap()),
+        file_reader: Box::new(LocalFileSystem::new(root).unwrap()),
     }
 }
 

@@ -2,9 +2,9 @@ use super::utils::{get_owner_path_by_id, map_document_error_to_command_error};
 use super::{
     CacheDatabase, CommandError, CommandErrorKind, CommandProblem, CommandResult, DiffElement,
     DiffReport, DiffRequest, DiffSource, DiffSourceState, DocumentError, FileErrorKind, FileReader,
-    GitRevisions, KnowledgeMetadata, NodeMetadata, Refresher, ResolvedRevision, SnapshotError,
-    SnapshotFileContent, SnapshotState, SourceDiffer, StorageError, StorageRead, TransactionError,
-    VerifiedGitSnapshots,
+    GitRevisionError, GitRevisions, KnowledgeMetadata, NodeMetadata, Refresher, ResolvedRevision,
+    SnapshotError, SnapshotErrorKind, SnapshotFileContent, SnapshotState, SourceDiffer,
+    StorageError, StorageRead, TransactionError, VerifiedGitSnapshots,
 };
 use crate::domain::{
     CommitOid, Edge, EdgeTarget, KnowledgeId, LocalSource, RepoPath, Sha256, SourceChange,
@@ -13,17 +13,26 @@ use crate::domain::{
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt,
     path::Path,
     rc::Rc,
 };
 
+const CHECKOUT_CHANGED_MESSAGE: &str = "checkout changed during diff; retry";
+const KNOWLEDGE_NOT_FOUND_MESSAGE: &str = "knowledge element not found";
+
 /// Compares current knowledge bindings against pinned Git trees and captured files.
 pub(crate) struct DiffService<C> {
+    /// Publishes the current corpus before its bindings are read.
     pub(crate) refresher: Box<dyn Refresher>,
+    /// Shares the corpus cache with the refresher.
     pub(crate) cache: Rc<C>,
+    /// Resolves commit names and checks ancestry in the local repository.
     pub(crate) revisions: Box<dyn GitRevisions>,
+    /// Verifies and reads the Git trees used as comparison inputs.
     pub(crate) snapshots: Box<dyn VerifiedGitSnapshots>,
-    pub(crate) filesystem: Box<dyn FileReader>,
+    /// Captures source files within the current worktree.
+    pub(crate) file_reader: Box<dyn FileReader>,
 }
 
 struct Comparison {
@@ -50,31 +59,33 @@ struct Findings {
     problems_by_id_and_target: BTreeMap<(KnowledgeId, SourceUri), CommandProblem>,
 }
 
+impl<C> fmt::Debug for DiffService<C> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("DiffService")
+            .finish_non_exhaustive()
+    }
+}
+
 impl<C: CacheDatabase> SourceDiffer for DiffService<C> {
     fn diff(&mut self, request: &DiffRequest) -> CommandResult<DiffReport> {
         let comparison = self.resolve_comparison(request)?;
         self.refresher
             .refresh(&[])
-            .map_err(map_document_error_to_diff_error)?;
+            .map_err(map_refresh_document_error_to_command_error)?;
         let report = self
             .cache
             .with_read_tx(|| self.compare_sources(request, &comparison))
-            .map_err(map_transaction_error_to_diff_error)?;
+            .map_err(map_transaction_error_to_command_error)?;
         if let Some(checkout) = comparison.checkout {
             let current = self
                 .revisions
                 .revision_get_by_name("HEAD")
-                .map_err(|cause| {
-                    CommandError::new_with_cause(
-                        CommandErrorKind::InternalError,
-                        "checkout changed during diff; retry",
-                        cause,
-                    )
-                })?;
+                .map_err(map_checkout_git_revision_error_to_command_error)?;
             if current.commit_oid != checkout {
                 return Err(CommandError::new(
                     CommandErrorKind::InternalError,
-                    "checkout changed during diff; retry",
+                    CHECKOUT_CHANGED_MESSAGE,
                 ));
             }
         }
@@ -97,16 +108,22 @@ impl<C: CacheDatabase> DiffService<C> {
                 checkout: None,
             });
         };
-        let from = self.revisions.revision_get_by_name(name)?;
+        let from = self
+            .revisions
+            .revision_get_by_name(name)
+            .map_err(map_git_revision_error_to_command_error)?;
         let end_name = request.to.as_deref().unwrap_or("HEAD");
         let end = if name == end_name {
             from.clone()
         } else {
-            self.revisions.revision_get_by_name(end_name)?
+            self.revisions
+                .revision_get_by_name(end_name)
+                .map_err(map_git_revision_error_to_command_error)?
         };
         if request.to.is_some() || from.commit_oid != end.commit_oid {
             self.revisions
-                .ancestry_verify_by_commit_oids(&from.commit_oid, &end.commit_oid)?;
+                .ancestry_verify_by_commit_oids(&from.commit_oid, &end.commit_oid)
+                .map_err(map_git_revision_error_to_command_error)?;
         }
         let (to, checkout) = if request.to.is_some() {
             (Some(end), None)
@@ -129,7 +146,7 @@ impl<C: CacheDatabase> DiffService<C> {
         let edges = self
             .cache
             .edges_get_by_source_id(None)
-            .map_err(map_storage_error_to_diff_error)?;
+            .map_err(map_storage_error_to_command_error)?;
         let bindings_by_path = get_bindings_by_path(&owners_by_id, &edges, &request.source_paths);
         let mut findings = Findings::default();
         for (path, bindings) in bindings_by_path {
@@ -139,11 +156,11 @@ impl<C: CacheDatabase> DiffService<C> {
             };
             let mut bindings_by_tree = BTreeMap::new();
             for binding in bindings {
-                let tree = comparison
-                    .from
-                    .as_ref()
-                    .map(|r| &r.tree_oid)
-                    .or(binding.owner.source_snapshot.as_ref());
+                let tree = if let Some(revision) = &comparison.from {
+                    Some(&revision.tree_oid)
+                } else {
+                    binding.owner.source_snapshot.as_ref()
+                };
                 bindings_by_tree
                     .entry(tree)
                     .or_insert_with(Vec::new)
@@ -165,20 +182,20 @@ impl<C: CacheDatabase> DiffService<C> {
         let nodes = if ids.is_empty() {
             storage
                 .nodes_get()
-                .map_err(map_storage_error_to_diff_error)?
+                .map_err(map_storage_error_to_command_error)?
         } else {
             let mut selected = Vec::with_capacity(ids.len());
             for id in ids {
                 let node = storage
                     .nodes_get_by_uri(&EdgeTarget::Knowledge(id.clone()))
-                    .map_err(map_storage_error_to_diff_error)?
+                    .map_err(map_storage_error_to_command_error)?
                     .ok_or_else(|| {
-                        CommandError::new(CommandErrorKind::NotFound, "knowledge element not found")
+                        CommandError::new(CommandErrorKind::NotFound, KNOWLEDGE_NOT_FOUND_MESSAGE)
                     })?;
                 if !matches!(node.metadata, NodeMetadata::Knowledge(_)) {
                     return Err(CommandError::new(
                         CommandErrorKind::NotFound,
-                        "knowledge element not found",
+                        KNOWLEDGE_NOT_FOUND_MESSAGE,
                     ));
                 }
                 selected.push(node);
@@ -207,7 +224,7 @@ impl<C: CacheDatabase> DiffService<C> {
             && self
                 .snapshots
                 .tree_verify_by_oid(tree)
-                .map_err(map_snapshot_error_to_diff_error)?
+                .map_err(map_snapshot_error_to_command_error)?
                 != SnapshotState::Available
         {
             return Ok(SourceFile::UnavailableBasis);
@@ -219,11 +236,11 @@ impl<C: CacheDatabase> DiffService<C> {
         self.snapshots
             .file_get_by_tree_oid_and_path(tree, path)
             .map(SourceFile::Observed)
-            .map_err(map_snapshot_error_to_diff_error)
+            .map_err(map_snapshot_error_to_command_error)
     }
 
     fn get_current_file(&self, path: &RepoPath) -> CommandResult<SourceFile> {
-        let content = match self.filesystem.file_get_by_path(Path::new(path.as_str())) {
+        let content = match self.file_reader.file_get_by_path(Path::new(path.as_str())) {
             Ok(Some(file)) => SnapshotFileContent::Regular(file.bytes),
             Ok(None) => SnapshotFileContent::Missing,
             Err(error) if error.get_kind() == FileErrorKind::NonRegular => {
@@ -310,13 +327,11 @@ impl Findings {
             from: comparison
                 .from
                 .as_ref()
-                .map_or("source_snapshot", |r| r.commit_oid.as_str())
-                .to_owned(),
+                .map(map_resolved_revision_to_commit_oid),
             to: comparison
                 .to
                 .as_ref()
-                .map_or("working_tree", |r| r.commit_oid.as_str())
-                .to_owned(),
+                .map(map_resolved_revision_to_commit_oid),
             elements,
             problems: self.problems_by_id_and_target.into_values().collect(),
         }
@@ -342,7 +357,7 @@ impl SourceFile {
             Self::Observed(SnapshotFileContent::Regular(bytes)) => match source.select_bytes(bytes)
             {
                 Some(slice) => DiffSourceState::Available {
-                    hash: Sha256::digest(slice).to_hex(),
+                    source_hash: Sha256::digest(slice),
                 },
                 None => DiffSourceState::RangeUnavailable,
             },
@@ -402,18 +417,22 @@ fn build_source_problem(
     }
 }
 
-fn map_document_error_to_diff_error(cause: DocumentError) -> CommandError {
+fn map_resolved_revision_to_commit_oid(revision: &ResolvedRevision) -> CommitOid {
+    revision.commit_oid.clone()
+}
+
+fn map_refresh_document_error_to_command_error(cause: DocumentError) -> CommandError {
     map_document_error_to_command_error(cause, "cannot refresh corpus for diff")
 }
 
-fn map_transaction_error_to_diff_error(cause: TransactionError<CommandError>) -> CommandError {
+fn map_transaction_error_to_command_error(cause: TransactionError<CommandError>) -> CommandError {
     match cause {
         TransactionError::Operation(error) => error,
-        TransactionError::Storage(error) => map_storage_error_to_diff_error(error),
+        TransactionError::Storage(error) => map_storage_error_to_command_error(error),
     }
 }
 
-fn map_storage_error_to_diff_error(cause: StorageError) -> CommandError {
+fn map_storage_error_to_command_error(cause: StorageError) -> CommandError {
     CommandError::new_with_cause(
         CommandErrorKind::InternalError,
         "cannot read corpus for diff",
@@ -421,7 +440,42 @@ fn map_storage_error_to_diff_error(cause: StorageError) -> CommandError {
     )
 }
 
-fn map_snapshot_error_to_diff_error(cause: SnapshotError) -> CommandError {
+fn map_checkout_git_revision_error_to_command_error(cause: GitRevisionError) -> CommandError {
+    CommandError::new_with_cause(
+        CommandErrorKind::InternalError,
+        CHECKOUT_CHANGED_MESSAGE,
+        cause,
+    )
+}
+
+fn map_git_revision_error_to_command_error(cause: GitRevisionError) -> CommandError {
+    let kind = match &cause {
+        GitRevisionError::InvalidName
+        | GitRevisionError::InvalidReference
+        | GitRevisionError::NotCommit
+        | GitRevisionError::NotAncestor => CommandErrorKind::InvalidRequest,
+        GitRevisionError::MissingHead | GitRevisionError::MissingReference => {
+            CommandErrorKind::NotFound
+        }
+        GitRevisionError::ShallowHistory => CommandErrorKind::ValidationFailed,
+        GitRevisionError::UnexpectedTagTarget | GitRevisionError::Repository(_) => {
+            CommandErrorKind::InternalError
+        }
+        GitRevisionError::Object(error) => match error.get_kind() {
+            SnapshotErrorKind::NotFound => CommandErrorKind::NotFound,
+            SnapshotErrorKind::InvalidRequest => CommandErrorKind::InvalidRequest,
+            SnapshotErrorKind::InternalError => CommandErrorKind::InternalError,
+        },
+    };
+    let message = if matches!(cause, GitRevisionError::NotAncestor) {
+        "from must be a strict ancestor of to"
+    } else {
+        cause.get_message()
+    };
+    CommandError::new_with_cause(kind, message, cause)
+}
+
+fn map_snapshot_error_to_command_error(cause: SnapshotError) -> CommandError {
     CommandError::new_with_cause(
         CommandErrorKind::InternalError,
         "cannot read Git snapshot for diff",

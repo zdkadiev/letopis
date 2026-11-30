@@ -104,7 +104,7 @@ fn each_note_uses_its_own_basis_and_network_sources_remain_opaque() {
 }
 
 #[test]
-fn unavailable_binding_and_command_failure_have_distinct_shared_envelopes() {
+fn unavailable_bindings_use_shared_finding_envelope() {
     // Given: knowledge with no historical basis points at a missing working file.
     let repo = ReadingRepo::new();
     repo.write(
@@ -122,29 +122,56 @@ fn unavailable_binding_and_command_failure_have_distinct_shared_envelopes() {
             "before":{"state":"missing_source_snapshot"},"after":{"state":"file_missing"},"reason":"source_unavailable"
         }}])
     );
-    // When / Then: invalid boundaries reject even an empty source selection.
-    for (input, code) in [
-        (r#"{"to":"HEAD"}"#, "invalid_request"),
+}
+
+#[test]
+fn invalid_diff_requests_use_shared_error_envelope() {
+    // Given: a Git repository without knowledge files.
+    let repo = ReadingRepo::new();
+
+    // When / Then: invalid requests produce a fixed error even with an empty source selection.
+    for (input, code, message) in [
+        (
+            r#"{"to":"HEAD"}"#,
+            "invalid_request",
+            "diff to requires from",
+        ),
         (
             r#"{"from":"HEAD","to":"HEAD","source_paths":["unused"]}"#,
             "invalid_request",
+            "from must be a strict ancestor of to",
         ),
-        (r#"{"from":"refs/heads/no-such-ref"}"#, "not_found"),
+        (
+            r#"{"from":"refs/heads/no-such-ref"}"#,
+            "not_found",
+            "Git reference is missing",
+        ),
         (
             r#"{"element_ids":["unknown.md"],"source_paths":["unused"]}"#,
             "not_found",
+            "knowledge element not found",
         ),
-        (r#"{"source_paths":null}"#, "invalid_request"),
-        (r#"{"from":null}"#, "invalid_request"),
+        (
+            r#"{"source_paths":null}"#,
+            "invalid_request",
+            "invalid command input",
+        ),
+        (
+            r#"{"from":null}"#,
+            "invalid_request",
+            "invalid command input",
+        ),
         (
             r#"{"source_paths":[],"source_paths":[]}"#,
             "invalid_request",
+            "invalid command input",
         ),
     ] {
         let out = repo.invoke(&["diff"], input.as_bytes());
         assert_eq!(out.status.code(), Some(1), "{input}");
         let value: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(value["error"]["code"], code, "{input}");
+        assert_eq!(value["error"]["message"], message, "{input}");
         assert_eq!(value["ok"], false);
         assert!(value.get("result").is_none());
     }

@@ -1,5 +1,5 @@
 use super::response::{CommandResponse, ResponseResult};
-use crate::domain::{Edge, Sha256, SourceHunk, TreeOid};
+use crate::domain::{CommitOid, Edge, Sha256, SourceHunk, TreeOid};
 use crate::service::{
     CommandErrorKind, CommandProblem, CommandResult, Configuration, DiffElement, DiffSource,
     DiffSourceState, EmbeddingConfig, HeldLock, InspectedElement, LockName, ProviderKind,
@@ -252,13 +252,16 @@ fn result_build(result: &ResponseResult) -> ResultBody<'_> {
         }
         ResponseResult::Diff(report) => ResultBody::Diff {
             comparison: ComparisonOutput {
-                from: &report.from,
-                to: &report.to,
+                from: report
+                    .from
+                    .as_ref()
+                    .map_or("source_snapshot", CommitOid::as_str),
+                to: report.to.as_ref().map_or("working_tree", CommitOid::as_str),
             },
             elements: report
                 .elements
                 .iter()
-                .map(map_diff_element_to_output)
+                .map(map_diff_element_to_diff_element_output)
                 .collect(),
             problems: report.problems.iter().map(problem_build).collect(),
         },
@@ -289,7 +292,7 @@ fn result_build(result: &ResponseResult) -> ResultBody<'_> {
     }
 }
 
-fn map_diff_element_to_output(element: &DiffElement) -> DiffElementOutput<'_> {
+fn map_diff_element_to_diff_element_output(element: &DiffElement) -> DiffElementOutput<'_> {
     DiffElementOutput {
         element_id: element.element_id.as_str(),
         path: &element.path,
@@ -298,22 +301,26 @@ fn map_diff_element_to_output(element: &DiffElement) -> DiffElementOutput<'_> {
         sources: element
             .sources
             .iter()
-            .map(map_diff_source_to_output)
+            .map(map_diff_source_to_diff_source_output)
             .collect(),
     }
 }
 
-fn map_diff_source_to_output(source: &DiffSource) -> DiffSourceOutput<'_> {
+fn map_diff_source_to_diff_source_output(source: &DiffSource) -> DiffSourceOutput<'_> {
     DiffSourceOutput {
         address: source.address.as_str(),
         before: &source.before,
         after: &source.after,
-        hunks: source.hunks.iter().map(map_source_hunk_to_output).collect(),
+        hunks: source
+            .hunks
+            .iter()
+            .map(map_source_hunk_to_hunk_output)
+            .collect(),
         hunks_omitted: source.is_non_text.then_some("binary"),
     }
 }
 
-fn map_source_hunk_to_output(hunk: &SourceHunk) -> HunkOutput<'_> {
+fn map_source_hunk_to_hunk_output(hunk: &SourceHunk) -> HunkOutput<'_> {
     HunkOutput {
         old_line_num: hunk.old_line_num,
         new_line_num: hunk.new_line_num,

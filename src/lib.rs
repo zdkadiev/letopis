@@ -356,7 +356,7 @@ pub fn wire_source_provenance(root: &Path) -> DocumentResult<impl SourceProvenan
 /// Reports discovery, confined filesystem or cache setup failures.
 pub fn wire_source_differ(start_path: &Path) -> ServiceResult<impl SourceDiffer + use<>> {
     let git = GitRepository::open(start_path, &[SERVICE_DIRECTORY])
-        .map_err(map_error_to_service_diff_error)?;
+        .map_err(map_diff_setup_error_to_service_error)?;
     wire_source_differ_with_repository(git)
 }
 
@@ -376,25 +376,25 @@ fn wire_source_differ_with_repository(
     git: GitRepository,
 ) -> ServiceResult<impl SourceDiffer + use<>> {
     let root = git.worktree_root_get();
-    let filesystem = LocalFileSystem::new(root).map_err(map_error_to_service_diff_error)?;
+    let filesystem = LocalFileSystem::new(root).map_err(map_diff_setup_error_to_service_error)?;
     let directory = filesystem
         .directory_create_by_path(Path::new(SERVICE_DIRECTORY))
-        .map_err(map_error_to_service_diff_error)?;
+        .map_err(map_diff_setup_error_to_service_error)?;
     let (_, cache) = open_confined_databases(&root.join(SERVICE_DIRECTORY), &directory)
-        .map_err(map_error_to_service_diff_error)?;
+        .map_err(map_diff_setup_error_to_service_error)?;
     let cache = Rc::new(cache);
     let refresher = wire_document_refresher_with_storage(
         git.clone(),
-        LocalFileSystem::new(root).map_err(map_error_to_service_diff_error)?,
+        LocalFileSystem::new(root).map_err(map_diff_setup_error_to_service_error)?,
         Rc::clone(&cache),
     )
-    .map_err(map_error_to_service_diff_error)?;
+    .map_err(map_diff_setup_error_to_service_error)?;
     Ok(DiffService {
         refresher: Box::new(refresher),
         cache,
         revisions: Box::new(git.clone()),
         snapshots: Box::new(git),
-        filesystem: Box::new(filesystem),
+        file_reader: Box::new(filesystem),
     })
 }
 
@@ -1476,7 +1476,7 @@ fn map_error_to_service_embedding_error<E: std::error::Error + Send + Sync + 'st
 /// # Arguments
 ///
 /// * `cause` — underlying setup failure retained privately.
-fn map_error_to_service_diff_error<E: std::error::Error + Send + Sync + 'static>(
+fn map_diff_setup_error_to_service_error<E: std::error::Error + Send + Sync + 'static>(
     cause: E,
 ) -> ServiceError {
     ServiceError::new_with_cause(ServiceErrorKind::Diff, cause)
