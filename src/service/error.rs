@@ -504,6 +504,76 @@ impl Error for SnapshotError {
     }
 }
 
+/// Failure resolving a Git revision or verifying commit ancestry.
+pub enum GitRevisionError {
+    /// The revision is neither a full commit identifier nor a supported reference.
+    InvalidName,
+    /// A full reference name is syntactically invalid.
+    InvalidReference,
+    /// The resolved object is a valid object of a type other than commit.
+    NotCommit,
+    /// The repository has an unborn `HEAD`.
+    MissingHead,
+    /// The requested reference does not exist.
+    MissingReference,
+    /// The two commits do not satisfy strict ancestry.
+    NotAncestor,
+    /// A shallow history boundary prevents a conclusion about ancestry.
+    ShallowHistory,
+    /// An annotated tag's target type disagrees with its declaration.
+    UnexpectedTagTarget,
+    /// An exact Git object or object-store policy check failed.
+    Object(SnapshotError),
+    /// A Git operation failed, with its underlying cause retained for diagnostics.
+    Repository(Box<dyn Error + Send + Sync>),
+}
+
+impl GitRevisionError {
+    /// Returns the safe diagnostic for this revision failure.
+    ///
+    /// # Returns
+    /// A fixed message without paths or object contents.
+    pub fn get_message(&self) -> &'static str {
+        match self {
+            Self::InvalidName => "expected full commit OID, HEAD or full reference",
+            Self::InvalidReference => "invalid full Git reference",
+            Self::NotCommit => "revision must identify a commit",
+            Self::MissingHead => "HEAD has no commit",
+            Self::MissingReference => "Git reference is missing",
+            Self::NotAncestor => "commits do not satisfy strict ancestry",
+            Self::ShallowHistory => "shallow history prevents ancestry verification",
+            Self::UnexpectedTagTarget => "incorrect Git tag target type",
+            Self::Object(_) => "Git revision object is missing or invalid",
+            Self::Repository(_) => "Git revision data is unavailable or invalid",
+        }
+    }
+}
+
+impl fmt::Debug for GitRevisionError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("GitRevisionError")
+            .field("message", &self.get_message())
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Display for GitRevisionError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.get_message())
+    }
+}
+
+impl Error for GitRevisionError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Object(cause) => Some(cause),
+            Self::Repository(cause) => Some(cause.as_ref()),
+            _ => None,
+        }
+    }
+}
+
 /// Stable application classification for storage failures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StorageErrorKind {

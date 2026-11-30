@@ -20,7 +20,7 @@ use std::{
 
 #[test]
 fn revisions_resolve_tags_and_verify_all_merge_parents_in_both_formats() {
-    use crate::service::{CommandErrorKind, GitRevisions};
+    use crate::service::{GitRevisionError, GitRevisions};
     for format in fixture::FORMATS {
         // Given: a merge of two independent roots sharing the same tree.
         let repo = TempRepo::new(format);
@@ -65,51 +65,59 @@ fn revisions_resolve_tags_and_verify_all_merge_parents_in_both_formats() {
             git.ancestry_verify_by_commit_oids(parent, &merge).unwrap();
         }
         for (a, b) in [(&merge, &merge), (&merge, &left), (&left, &right)] {
-            assert_eq!(
-                git.ancestry_verify_by_commit_oids(a, b)
-                    .unwrap_err()
-                    .get_kind(),
-                CommandErrorKind::InvalidRequest
-            );
+            assert!(matches!(
+                git.ancestry_verify_by_commit_oids(a, b),
+                Err(GitRevisionError::NotAncestor)
+            ));
         }
     }
 }
 
 #[test]
 fn revisions_distinguish_invalid_names_and_types_from_missing_revisions() {
-    use crate::service::{CommandErrorKind, GitRevisions};
-    // Given: an annotated tag referring to a tree and a dangling HEAD.
+    use crate::service::{GitRevisionError, GitRevisions};
+    // Given: an annotated tag referring to a tree and an unborn HEAD.
     let repo = TempRepo::new(ObjectFormat::Sha1);
     let tree = repo.get_oid(&["rev-parse", "HEAD^{tree}"], None);
     repo.run_git_successfully(&["tag", "-a", "tree", "-m", "tree", &tree], None);
     repo.run_git_successfully(&["symbolic-ref", "HEAD", "refs/heads/unborn"], None);
     let git = GitRepository::open(repo.get_root(), &[]).unwrap();
-    // When: resolving malformed revision expressions and non-commit objects.
-    for name in [
-        &tree,
-        "refs/tags/tree",
-        "HEAD~1",
-        &tree[..12],
-        "main",
-        "refs/heads/a..b",
-    ] {
-        assert_eq!(
-            git.revision_get_by_name(name).unwrap_err().get_kind(),
-            CommandErrorKind::InvalidRequest
-        );
+    // When / Then: unsupported revision syntax is distinct from an invalid full reference.
+    for name in ["HEAD~1", &tree[..12], "main"] {
+        assert!(matches!(
+            git.revision_get_by_name(name),
+            Err(GitRevisionError::InvalidName)
+        ));
     }
-    // Then: absent names and an unknown full OID have a distinct classification.
-    for name in ["HEAD", "refs/heads/missing", &"1".repeat(40)] {
-        assert_eq!(
-            git.revision_get_by_name(name).unwrap_err().get_kind(),
-            CommandErrorKind::NotFound
-        );
+    assert!(matches!(
+        git.revision_get_by_name("refs/heads/a..b"),
+        Err(GitRevisionError::InvalidReference)
+    ));
+    // When / Then: an existing object that is not a commit has a distinct failure.
+    for name in [&tree, "refs/tags/tree"] {
+        assert!(matches!(
+            git.revision_get_by_name(name),
+            Err(GitRevisionError::NotCommit)
+        ));
     }
+    // When / Then: an unborn checkout, an unknown reference and an absent object stay distinct.
+    assert!(matches!(
+        git.revision_get_by_name("HEAD"),
+        Err(GitRevisionError::MissingHead)
+    ));
+    assert!(matches!(
+        git.revision_get_by_name("refs/heads/missing"),
+        Err(GitRevisionError::MissingReference)
+    ));
+    let Err(GitRevisionError::Object(error)) = git.revision_get_by_name(&"1".repeat(40)) else {
+        panic!("an unknown identifier must report an object failure");
+    };
+    assert_eq!(error.get_kind(), SnapshotErrorKind::NotFound);
 }
 
 #[test]
 fn ancestry_distinguishes_shallow_boundary_from_broken_parent_object() {
-    use crate::service::{CommandErrorKind, GitRevisions};
+    use crate::service::{GitRevisionError, GitRevisions};
     // Given: three commits with one intermediate parent needed to prove reachability.
     let repo = TempRepo::new(ObjectFormat::Sha1);
     let base = repo.get_oid(&["rev-parse", "HEAD"], None);
@@ -123,20 +131,17 @@ fn ancestry_distinguishes_shallow_boundary_from_broken_parent_object() {
     let shallow = repo.get_root().join(".git/shallow");
     fs::write(&shallow, format!("{parent}\n")).unwrap();
     // Then: the declared truncation is distinct from a damaged object.
-    assert_eq!(
-        git.ancestry_verify_by_commit_oids(&base, &tip)
-            .unwrap_err()
-            .get_kind(),
-        CommandErrorKind::ValidationFailed
-    );
+    assert!(matches!(
+        git.ancestry_verify_by_commit_oids(&base, &tip),
+        Err(GitRevisionError::ShallowHistory)
+    ));
     fs::remove_file(shallow).unwrap();
     repo.replace_loose_object(&parent, &tree);
-    assert_eq!(
-        git.ancestry_verify_by_commit_oids(&base, &tip)
-            .unwrap_err()
-            .get_kind(),
-        CommandErrorKind::InternalError
-    );
+    let Err(GitRevisionError::Object(error)) = git.ancestry_verify_by_commit_oids(&base, &tip)
+    else {
+        panic!("a corrupt parent must be reported as an object failure");
+    };
+    assert_eq!(error.get_kind(), SnapshotErrorKind::InternalError);
 }
 
 #[test]

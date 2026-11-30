@@ -9,8 +9,8 @@ pub use error::{
     CommandError, CommandErrorKind, CommandProblem, CommandResult, Diagnostic, DiagnosticKind,
     DocumentError, DocumentErrorKind, DocumentResult, EmbeddingError, EmbeddingErrorKind,
     EmbeddingFailure, EmbeddingResult, FileError, FileErrorKind, FileResult, GitError, GitResult,
-    ProcessError, ProcessResult, QueryError, ServiceError, ServiceErrorKind, ServiceResult,
-    SnapshotError, SnapshotErrorKind, StorageError, StorageErrorKind, StorageResult,
+    GitRevisionError, ProcessError, ProcessResult, QueryError, ServiceError, ServiceErrorKind,
+    ServiceResult, SnapshotError, SnapshotErrorKind, StorageError, StorageErrorKind, StorageResult,
 };
 use std::{
     collections::BTreeSet,
@@ -1230,7 +1230,7 @@ pub trait GitRevisions {
     ///
     /// # Errors
     /// Reports invalid syntax or object type, missing revisions, and corrupt objects.
-    fn revision_get_by_name(&self, name: &str) -> CommandResult<ResolvedRevision>;
+    fn revision_get_by_name(&self, name: &str) -> Result<ResolvedRevision, GitRevisionError>;
 
     /// Verifies that traversing one or more parents reaches the ancestor.
     ///
@@ -1245,7 +1245,7 @@ pub trait GitRevisions {
         &self,
         ancestor: &CommitOid,
         descendant: &CommitOid,
-    ) -> CommandResult<()>;
+    ) -> Result<(), GitRevisionError>;
 }
 
 /// Synchronous immutable snapshot operations. Creation alone does not retain.
@@ -1463,12 +1463,16 @@ pub trait Embedder {
 pub trait SourceDiffer {
     /// Finds confirmed changes and reports bindings that could not be compared.
     ///
+    /// Refreshes the corpus before reading one publication. When the worktree is a
+    /// boundary, the comparison reads each working source path at most once.
+    /// Remote sources are left opaque and queued embeddings stay available for a drain.
+    ///
     /// # Arguments
     ///
     /// * `request` — optional owner and source filters and ordered commit boundaries.
     ///
     /// # Returns
-    /// A deterministic report from one publication and one working observation per source path.
+    /// A deterministic report containing the resolved commit boundaries and source observations.
     ///
     /// # Errors
     /// Reports invalid boundaries, unknown requested knowledge or revisions, and read failures.

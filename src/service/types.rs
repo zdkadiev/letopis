@@ -10,21 +10,13 @@ use crate::{
     },
     utils::JsonValue,
 };
+use serde::Serializer;
 use serde_json::{Map, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
     num::{NonZeroU32, NonZeroUsize},
 };
-
-/// A resolved commit and its verified root tree.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedRevision {
-    /// Immutable commit identity used to verify ancestry.
-    pub commit_oid: CommitOid,
-    /// Exact root tree used for file reads.
-    pub tree_oid: TreeOid,
-}
 
 /// Default and maximum number of knowledge hits returned by each search channel.
 pub(crate) const MAX_SEARCH_LIMIT: NonZeroUsize = match NonZeroUsize::new(100) {
@@ -399,13 +391,22 @@ pub struct DiffRequest {
     pub to: Option<String>,
 }
 
+/// A resolved commit and its verified root tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedRevision {
+    /// Immutable commit identity used to verify ancestry.
+    pub commit_oid: CommitOid,
+    /// Exact root tree used for file reads.
+    pub tree_oid: TreeOid,
+}
+
 /// All confirmed changes and unavailable bindings in one published view.
 #[derive(Debug)]
 pub struct DiffReport {
-    /// Resolved starting commit or `source_snapshot` for individual bases.
-    pub from: String,
-    /// Resolved final commit or `working_tree` for files observed on disk.
-    pub to: String,
+    /// Resolved starting commit, or `None` to use each owner's declared source tree.
+    pub from: Option<CommitOid>,
+    /// Resolved final commit, or `None` to use the worktree.
+    pub to: Option<CommitOid>,
     /// Changed owners in canonical identity order.
     pub elements: Vec<DiffElement>,
     /// Unavailable bindings in owner and address order.
@@ -448,8 +449,9 @@ pub struct DiffSource {
 pub enum DiffSourceState {
     /// The complete addressed bytes were read.
     Available {
-        /// Lowercase SHA-256 of the selected byte sequence.
-        hash: String,
+        /// SHA-256 of the addressed bytes, encoded in lowercase hexadecimal in X-1.
+        #[serde(rename = "hash", serialize_with = "serialize_source_hash")]
+        source_hash: Sha256,
     },
     /// The path is absent.
     FileMissing,
@@ -461,6 +463,13 @@ pub enum DiffSourceState {
     MissingSourceSnapshot,
     /// The declared tree is missing or of the wrong type or format.
     SourceSnapshotUnavailable,
+}
+
+fn serialize_source_hash<S: Serializer>(
+    source_hash: &Sha256,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&source_hash.to_hex())
 }
 
 /// Metadata observed from one immutable snapshot.
