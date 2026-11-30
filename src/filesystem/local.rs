@@ -163,7 +163,7 @@ impl LocalFileSystem {
         let root_stat = fstat(&root).map_err(file_map_io)?;
         let filesystem = Self {
             root: File::from(root),
-            root_identity: file_build_identity(&root_stat)?,
+            root_identity: file_build_identity(&root_stat),
             #[cfg(test)]
             capture_time: None,
             #[cfg(test)]
@@ -712,7 +712,7 @@ fn file_build_stat(stat: &Stat) -> FileResult<FileStat> {
         size: u64::try_from(stat.st_size).map_err(map_error_to_file_io_error)?,
         mtime_ns,
         inode: stat.st_ino,
-        device: file_build_identity(stat)?.device,
+        device: file_build_identity(stat).device,
     })
 }
 
@@ -737,10 +737,11 @@ fn file_get_identity_by_path(
     filesystem: &LocalFileSystem,
     path: &Path,
 ) -> FileResult<Option<FileIdentity>> {
-    file_get_observation_by_path(filesystem, path, file_verify_identity)?
-        .as_ref()
-        .map(file_build_identity)
-        .transpose()
+    Ok(
+        file_get_observation_by_path(filesystem, path, file_verify_identity)?
+            .as_ref()
+            .map(file_build_identity),
+    )
 }
 
 fn file_is_exist(filesystem: &LocalFileSystem, path: &Path) -> FileResult<bool> {
@@ -1225,7 +1226,7 @@ fn directory_verify_root(filesystem: &LocalFileSystem) -> FileResult<()> {
     // The held descriptor pins the original identity. Opening with
     // DIRECTORY | NOFOLLOW also verifies the type of the named root each time.
     let stat = fstat(current).map_err(file_map_io)?;
-    if file_build_identity(&stat)? != filesystem.root_identity {
+    if file_build_identity(&stat) != filesystem.root_identity {
         return Err(FileError::new(FileErrorKind::Changed));
     }
     Ok(())
@@ -1319,11 +1320,21 @@ fn file_verify_type(stat: &Stat, expected: FileType, kind: FileErrorKind) -> Fil
     Ok(())
 }
 
-fn file_build_identity(stat: &Stat) -> FileResult<FileIdentity> {
-    Ok(FileIdentity {
-        device: u64::try_from(i128::from(stat.st_dev)).map_err(map_error_to_file_io_error)?,
+fn file_build_identity(stat: &Stat) -> FileIdentity {
+    // Darwin device numbers are signed 32-bit and devfs can set the high bit.
+    // Sign extension preserves the device identity and matches `MetadataExt::dev`.
+    #[cfg(target_os = "macos")]
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "Darwin dev_t is signed 32-bit; sign extension matches MetadataExt::dev"
+    )]
+    let device = stat.st_dev as u64;
+    #[cfg(not(target_os = "macos"))]
+    let device = stat.st_dev;
+    FileIdentity {
+        device,
         inode: stat.st_ino,
-    })
+    }
 }
 
 /// Returns the error for opening a leaf already observed as present.
