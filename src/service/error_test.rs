@@ -1,5 +1,76 @@
-use super::{DocumentError, DocumentErrorKind, ProcessError, ServiceError, ServiceErrorKind};
+use super::{
+    CommandError, CommandErrorKind, DocumentError, DocumentErrorKind, ProcessError, ServiceError,
+    ServiceErrorKind,
+};
 use std::{error::Error, io};
+
+const SERVICE_MAPPINGS: [(ServiceErrorKind, CommandErrorKind, &str); 13] = [
+    (
+        ServiceErrorKind::RepositoryRequired,
+        CommandErrorKind::InvalidRequest,
+        "Git repository required",
+    ),
+    (
+        ServiceErrorKind::Repository,
+        CommandErrorKind::InternalError,
+        "cannot locate repository",
+    ),
+    (
+        ServiceErrorKind::Initialization,
+        CommandErrorKind::InternalError,
+        "cannot initialize repository",
+    ),
+    (
+        ServiceErrorKind::Diff,
+        CommandErrorKind::InternalError,
+        "cannot open diff service",
+    ),
+    (
+        ServiceErrorKind::Check,
+        CommandErrorKind::InternalError,
+        "cannot open check service",
+    ),
+    (
+        ServiceErrorKind::Search,
+        CommandErrorKind::InternalError,
+        "cannot open search service",
+    ),
+    (
+        ServiceErrorKind::Traversal,
+        CommandErrorKind::InternalError,
+        "cannot prepare traversal",
+    ),
+    (
+        ServiceErrorKind::Inspection,
+        CommandErrorKind::InternalError,
+        "cannot open inspection service",
+    ),
+    (
+        ServiceErrorKind::Status,
+        CommandErrorKind::InternalError,
+        "cannot open status service",
+    ),
+    (
+        ServiceErrorKind::Configuration,
+        CommandErrorKind::InternalError,
+        "cannot read embedding configuration",
+    ),
+    (
+        ServiceErrorKind::Embedding,
+        CommandErrorKind::InternalError,
+        "cannot open embedding service",
+    ),
+    (
+        ServiceErrorKind::Background,
+        CommandErrorKind::InternalError,
+        "cannot open background root",
+    ),
+    (
+        ServiceErrorKind::Reindex,
+        CommandErrorKind::InternalError,
+        "cannot open corpus reindex service",
+    ),
+];
 
 #[test]
 fn process_error_preserves_its_io_cause_without_exposing_private_payload() {
@@ -62,4 +133,27 @@ fn service_error_keeps_kind_without_exposing_private_cause() {
             .to_string()
             .contains("PRIVATE_SERVICE_CAUSE")
     );
+}
+
+#[test]
+fn maps_each_service_kind_and_keeps_causes_private() {
+    // Given: every service setup kind with one private cause sentinel.
+    // When / Then: public classification/message is stable and the cause stays private.
+    for (service_kind, command_kind, message) in SERVICE_MAPPINGS {
+        let error =
+            ServiceError::new_with_cause(service_kind, io::Error::other("PRIVATE_SERVICE_CAUSE"));
+        let mapped = CommandError::from(error);
+        assert_eq!(mapped.get_kind(), command_kind, "{service_kind:?}");
+        assert_eq!(mapped.get_message(), message, "{service_kind:?}");
+        assert!(!format!("{mapped:?}").contains("PRIVATE_SERVICE_CAUSE"));
+        let source = mapped.source().unwrap();
+        let service = source.downcast_ref::<ServiceError>().unwrap();
+        assert!(
+            service
+                .source()
+                .unwrap()
+                .to_string()
+                .contains("PRIVATE_SERVICE_CAUSE")
+        );
+    }
 }

@@ -1,10 +1,12 @@
-//! Command wiring: builds the services each command needs and runs it.
+//! Runs CLI requests using services from the composition root.
 
 use crate::cli::{
-    CommandResponse, IndexMode, IndexRequest, Request, ResponseResult, build_command_response,
+    CommandResponse, IndexMode, IndexRequest, Request, ResponseResult, ResponseWriter,
+    build_command_response, is_cancellation_handler_required, request_parse, response_write,
 };
 use crate::domain::RepoPath;
 use crate::git::GitWriteCleanup;
+use crate::process::{ProcessInput, SigintListener};
 use crate::service::{
     BackgroundRunner, Checker, CommandError, CommandErrorKind, CommandResult, DiffRequest,
     DocumentError, DocumentErrorKind, ElementAddress, Initializer, Inspector, Refresher,
@@ -20,14 +22,125 @@ use crate::{
 };
 use std::{
     env,
+    ffi::OsString,
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-pub(crate) fn run_request(
-    request: Request,
+/// Runs one CLI request and writes one JSON envelope or plain help text.
+/// The exact forms `--help`, `<command> --help` and `--version` are ordinary
+/// requests that print plain text without reading `input` or touching any service.
+/// Returns 0 only when success output is written in full, otherwise 1.
+/// Check, diff, search, traverse and inspect refresh the corpus through their services.
+/// Index provides incremental, verified and full publication. Index, check, search,
+/// traverse and inspect may start a detached embedding drain after success.
+///
+/// # Arguments
+///
+/// * `args` — process arguments excluding the executable name.
+/// * `input` — reader supplying the command request bytes.
+/// * `output` — writer that receives the single response envelope.
+///
+/// # Returns
+/// The process exit code of the executed request.
+pub fn run_cli(
+    args: impl IntoIterator<Item = OsString>,
+    input: impl Read,
+    output: impl Write,
+) -> u8 {
+    let args = args.into_iter().collect::<Vec<_>>();
+    response_write(
+        output,
+        execute_request(&args, input, Arc::new(GitWriteCleanup::new())),
+    )
+}
+
+/// Runs the executable entry path with `SIGINT` handling for foreground commands.
+///
+/// Registers one listener for the exact `search`, `traverse`, `inspect`, `check`, `diff`
+/// and supported `index` argument forms before stdin or services are used. Other
+/// commands keep their default signal behavior. Terminal stdin and a pipe that
+/// sends no bytes within 250 ms are treated as empty requests. After the first
+/// byte, non-terminal input is read to EOF. A handled `SIGINT` writes one
+/// cancellation envelope through the shared response writer and exits 1.
+///
+/// # Returns
+/// The process exit code of the executed request.
+pub fn run_process_cli() -> u8 {
+    let args = env::args_os().skip(1).collect::<Vec<_>>();
+    let mut output = io::stdout();
+    let input = ProcessInput::new(io::stdin());
+    run_process_cli_with(
+        &args,
+        input,
+        &mut output,
+        SigintListener::signal_listener_install,
+    )
+}
+
+fn run_process_cli_with<F>(
+    args: &[OsString],
+    input: impl Read,
+    output: &mut dyn Write,
+    install: F,
+) -> u8
+where
+    F: FnOnce(Box<dyn FnOnce() + Send>) -> io::Result<SigintListener>,
+{
+    let writer = Arc::new(ResponseWriter::default());
+    let cleanup = Arc::new(GitWriteCleanup::new());
+    let Ok(listener) = install_foreground_listener(args, &writer, Arc::clone(&cleanup), install)
+    else {
+        let error = CommandError::new(
+            CommandErrorKind::InternalError,
+            "cannot install command cancellation",
+        );
+        return writer.response_write(output, Err(error));
+    };
+    let exit = writer.response_write(output, execute_request(args, input, cleanup));
+    drop(listener);
+    exit
+}
+
+/// Installs command cancellation for requests that support it.
+///
+/// # Errors
+/// Returns an error if the signal listener cannot be installed.
+pub(crate) fn install_foreground_listener<F>(
+    args: &[OsString],
+    writer: &Arc<ResponseWriter>,
+    cleanup: Arc<GitWriteCleanup>,
+    install: F,
+) -> io::Result<Option<SigintListener>>
+where
+    F: FnOnce(Box<dyn FnOnce() + Send>) -> io::Result<SigintListener>,
+{
+    if !is_cancellation_handler_required(args) {
+        return Ok(None);
+    }
+    let writer = Arc::clone(writer);
+    let on_interrupt = Box::new(move || {
+        let response = Err(CommandError::new(
+            CommandErrorKind::Cancelled,
+            "command cancelled",
+        ));
+        let mut output = io::stdout();
+        let _ = writer.response_write(&mut output, response);
+        let _ = cleanup.shutdown();
+    });
+    install(on_interrupt).map(Some)
+}
+
+fn execute_request(
+    args: &[OsString],
+    input: impl Read,
     cleanup: Arc<GitWriteCleanup>,
 ) -> CommandResult<CommandResponse> {
+    request_parse(args, input).and_then(|request| run_request(request, cleanup))
+}
+
+fn run_request(request: Request, cleanup: Arc<GitWriteCleanup>) -> CommandResult<CommandResponse> {
     // A failed lookup only fails the commands that need the environment, so help works anywhere.
     let environment = locate_environment();
     match request {
@@ -227,61 +340,6 @@ fn map_document_error_to_command_error(cause: DocumentError) -> CommandError {
         DocumentErrorKind::InternalError => CommandErrorKind::InternalError,
     };
     CommandError::new_with_cause(kind, "cannot rebuild corpus index", cause)
-}
-
-impl From<ServiceError> for CommandError {
-    fn from(error: ServiceError) -> Self {
-        map_service_error_to_command_error(error)
-    }
-}
-
-fn map_service_error_to_command_error(error: ServiceError) -> CommandError {
-    let (kind, message) = match error.get_kind() {
-        ServiceErrorKind::RepositoryRequired => {
-            (CommandErrorKind::InvalidRequest, "Git repository required")
-        }
-        ServiceErrorKind::Repository => {
-            (CommandErrorKind::InternalError, "cannot locate repository")
-        }
-        ServiceErrorKind::Initialization => (
-            CommandErrorKind::InternalError,
-            "cannot initialize repository",
-        ),
-        ServiceErrorKind::Diff => (CommandErrorKind::InternalError, "cannot open diff service"),
-        ServiceErrorKind::Check => (CommandErrorKind::InternalError, "cannot open check service"),
-        ServiceErrorKind::Search => (
-            CommandErrorKind::InternalError,
-            "cannot open search service",
-        ),
-        ServiceErrorKind::Traversal => {
-            (CommandErrorKind::InternalError, "cannot prepare traversal")
-        }
-        ServiceErrorKind::Inspection => (
-            CommandErrorKind::InternalError,
-            "cannot open inspection service",
-        ),
-        ServiceErrorKind::Status => (
-            CommandErrorKind::InternalError,
-            "cannot open status service",
-        ),
-        ServiceErrorKind::Configuration => (
-            CommandErrorKind::InternalError,
-            "cannot read embedding configuration",
-        ),
-        ServiceErrorKind::Embedding => (
-            CommandErrorKind::InternalError,
-            "cannot open embedding service",
-        ),
-        ServiceErrorKind::Background => (
-            CommandErrorKind::InternalError,
-            "cannot open background root",
-        ),
-        ServiceErrorKind::Reindex => (
-            CommandErrorKind::InternalError,
-            "cannot open corpus reindex service",
-        ),
-    };
-    CommandError::new_with_cause(kind, message, error)
 }
 
 #[cfg(test)]
