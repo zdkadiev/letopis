@@ -114,6 +114,10 @@ the claim and its bindings. Treat `source_changed` as a cue to review the claim.
 Record a different tree only when the claim or its evidence requires a different
 version. Verify every local binding against that replacement before saving it.
 
+## Review knowledge after source edits
+
+Run `letopis diff` to find which current knowledge bindings an edit affects. By default each element uses its recorded source tree as the baseline. To review one source since the last commit, pipe `{"from":"HEAD","source_paths":["src/index.rs"]}` into `letopis diff`. Read the changed lines in `result.elements`, then review the listed knowledge at its returned path and lines. Check `result.problems` for bindings whose sources could not be compared. [Comparison modes and side states](references/operations.md#compare-bound-sources)
+
 ## Check edits
 
 ```sh

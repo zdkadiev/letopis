@@ -217,12 +217,12 @@ mod input_tests {
 #[cfg(test)]
 mod transport_tests {
     use crate::cli::output::response_write;
-    use crate::cli::response::{CommandResponse, ResponseResult, finish_foreground};
+    use crate::cli::response::{CommandResponse, ResponseResult, build_command_response};
     use crate::domain::{LineRange, RepoPath, Sha256, TreeOid};
     use crate::run_cli;
     use crate::service::{
         CheckReport, CommandError, CommandErrorKind, CommandProblem, CommandResult,
-        ElementLocation, InspectedElement, Inspection, MockBackgroundRunner, StatusReport,
+        ElementLocation, InspectedElement, Inspection, StatusReport,
     };
     use serde_json::{Value, json};
     use std::collections::BTreeMap;
@@ -230,11 +230,10 @@ mod transport_tests {
 
     #[test]
     fn check_findings_remain_successful() {
-        // Given: a check report with one finding and a quiet background runner.
+        // Given: a check report with one finding.
         let result = ResponseResult::Check(build_report());
-        let mut background = build_background(1, 0);
-        // When: the foreground command finishes.
-        let (exit, value) = render(finish_foreground(result, &mut background));
+        // When: the response is built and rendered.
+        let (exit, value) = render(Ok(build_command_response(result, None)));
         // Then: the finding is part of a successful envelope.
         assert_eq!(exit, 0);
         assert_eq!(
@@ -250,7 +249,7 @@ mod transport_tests {
             embedding_backlog: 2,
             embedding_failed: 1,
             locks: Vec::new(),
-            problems: vec![make_problem()],
+            problems: vec![build_problem()],
         };
         // When: the response is rendered.
         let response = Ok(CommandResponse::new(ResponseResult::Status(report)));
@@ -287,11 +286,11 @@ mod transport_tests {
     }
     #[test]
     fn inspection_renders_only_metadata_and_optional_lines() {
-        // Given: an inspection and a background runner that reports a launch warning.
+        // Given: an inspection and a warning to include in the response.
         let result = ResponseResult::Inspect(build_inspection());
-        let mut background = build_warning_background();
-        // When: the foreground command finishes.
-        let (exit, value) = render(finish_foreground(result, &mut background));
+        let warning = build_problem();
+        // When: the response is built and rendered.
+        let (exit, value) = render(Ok(build_command_response(result, Some(warning))));
         // Then: only metadata is rendered, with the warning attached.
         assert_eq!(exit, 0);
         assert_eq!(value["result"]["snapshot"], "a".repeat(40));
@@ -305,16 +304,6 @@ mod transport_tests {
         );
         assert_eq!(value["warnings"].as_array().unwrap().len(), 1);
         assert!(!value.to_string().contains("private raw knowledge"));
-    }
-    #[test]
-    fn background_readiness_error_remains_failure() {
-        // Given: a successful check result and a background runner that cannot get ready.
-        let result = ResponseResult::Check(build_report());
-        let mut background = build_failing_background();
-        // When: the foreground command finishes.
-        let error = finish_foreground(result, &mut background).unwrap_err();
-        // Then: the readiness failure replaces the success.
-        assert_eq!(error.get_kind(), CommandErrorKind::InternalError);
     }
     #[test]
     fn render_every_catalogue_error_without_causes() {
@@ -431,22 +420,21 @@ mod transport_tests {
     }
     #[test]
     fn clean_check_renders_empty_problems() {
-        // Given: an empty check report and a quiet background runner.
+        // Given: an empty check report.
         let result = ResponseResult::Check(CheckReport { problems: vec![] });
-        let mut background = build_background(1, 0);
-        // When: the foreground command finishes.
-        let (exit, value) = render(finish_foreground(result, &mut background));
+        // When: the response is built and rendered.
+        let (exit, value) = render(Ok(build_command_response(result, None)));
         // Then: the successful envelope contains only the empty problem array.
         assert_eq!(exit, 0);
         assert_eq!(value, json!({"ok":true,"result":{"problems":[]}}));
     }
     #[test]
     fn check_with_background_warning_preserves_findings() {
-        // Given: a check finding and a background runner that returns a warning.
+        // Given: a check finding and a warning to include in the response.
         let result = ResponseResult::Check(build_report());
-        let mut background = build_warning_background();
-        // When: the foreground command finishes.
-        let (exit, value) = render(finish_foreground(result, &mut background));
+        let warning = build_problem();
+        // When: the response is built and rendered.
+        let (exit, value) = render(Ok(build_command_response(result, Some(warning))));
         // Then: the finding and the warning occupy their own fields in the successful envelope.
         let problem =
             json!({"code":"validation_failed","message":"safe finding","details":{"path":"a.md"}});
@@ -477,7 +465,7 @@ mod transport_tests {
     }
     fn build_report() -> CheckReport {
         CheckReport {
-            problems: vec![make_problem()],
+            problems: vec![build_problem()],
         }
     }
     fn build_inspection() -> Inspection {
@@ -503,36 +491,7 @@ mod transport_tests {
             ]),
         }
     }
-    fn build_background(starts: usize, drains: usize) -> MockBackgroundRunner {
-        let mut background = MockBackgroundRunner::new();
-        background
-            .expect_start_if_needed()
-            .times(starts)
-            .returning(|| Ok(None));
-        background.expect_drain().times(drains).returning(|| Ok(()));
-        background
-    }
-    fn build_warning_background() -> MockBackgroundRunner {
-        let mut background = MockBackgroundRunner::new();
-        background
-            .expect_start_if_needed()
-            .times(1)
-            .returning(|| Ok(Some(make_problem())));
-        background.expect_drain().times(0);
-        background
-    }
-    fn build_failing_background() -> MockBackgroundRunner {
-        let mut background = MockBackgroundRunner::new();
-        background.expect_start_if_needed().times(1).returning(|| {
-            Err(CommandError::new(
-                CommandErrorKind::InternalError,
-                "safe background failure",
-            ))
-        });
-        background.expect_drain().times(0);
-        background
-    }
-    fn make_problem() -> CommandProblem {
+    fn build_problem() -> CommandProblem {
         CommandProblem {
             code: CommandErrorKind::ValidationFailed,
             message: "safe finding",
@@ -643,13 +602,12 @@ mod config_tests {
 
 mod search_tests {
     //! Injected transport doubles only; real service behavior lives in binary tests.
-    use crate::cli::{Request, ResponseResult, finish_foreground, request_parse, response_write};
+    use crate::cli::{
+        Request, ResponseResult, build_command_response, request_parse, response_write,
+    };
     use crate::{
         domain::{KnowledgeId, LineRange, RepoPath},
-        service::{
-            CommandErrorKind, CommandResult, MockBackgroundRunner, RecheckFilter, SearchFlag,
-            SearchLink,
-        },
+        service::{CommandErrorKind, CommandResult, RecheckFilter, SearchFlag, SearchLink},
     };
     use serde_json::{Value, json};
     use std::{collections::BTreeSet, ffi::OsString};
@@ -791,7 +749,7 @@ mod search_tests {
 
     #[test]
     fn search_response_renders_links() {
-        // Given: one search link and a quiet background runner.
+        // Given: one search link with a freshness flag.
         let links = vec![SearchLink {
             element_id: KnowledgeId::parse("x.md#a").unwrap(),
             path: RepoPath::parse("x.md").unwrap(),
@@ -799,13 +757,8 @@ mod search_tests {
             revision: 9,
             flags: BTreeSet::from([SearchFlag::Stale]),
         }];
-        let mut background = MockBackgroundRunner::new();
-        background
-            .expect_start_if_needed()
-            .times(1)
-            .returning(|| Ok(None));
-        // When: the foreground command finishes.
-        let response = finish_foreground(ResponseResult::Search(links), &mut background);
+        // When: the response is built and rendered.
+        let response = Ok(build_command_response(ResponseResult::Search(links), None));
         let mut output = Vec::new();
         let exit = response_write(&mut output, response);
         let value: Value = serde_json::from_slice(&output).unwrap();
@@ -861,11 +814,13 @@ mod search_tests {
 
 mod traversal_tests {
     //! Strict traversal transport; graph semantics are exercised through the real binary.
-    use crate::cli::{Request, ResponseResult, finish_foreground, request_parse, response_write};
+    use crate::cli::{
+        Request, ResponseResult, build_command_response, request_parse, response_write,
+    };
     use crate::domain::{Edge, EdgeTarget, EdgeType, KnowledgeId, SourceUri};
     use crate::service::{
         CommandErrorKind, CommandProblem, CommandResult, ElementAddress, ElementLocation,
-        MockBackgroundRunner, Traversal, TraversalDirection, TraversalLink, TraversalMode,
+        Traversal, TraversalDirection, TraversalLink, TraversalMode,
     };
     use serde_json::{Value, json};
     use std::collections::BTreeSet;
@@ -1134,22 +1089,18 @@ mod traversal_tests {
 
     #[test]
     fn traversal_response_preserves_nonfatal_warning() {
-        // Given: an empty traversal and a background runner that cannot launch the drain.
-        let mut background = MockBackgroundRunner::new();
-        background.expect_start_if_needed().times(1).returning(|| {
-            Ok(Some(CommandProblem {
-                code: CommandErrorKind::InternalError,
-                message: "cannot start background embedding drain",
-                details: Default::default(),
-            }))
-        });
-        background.expect_drain().times(0);
+        // Given: an empty traversal and a warning from a failed background launch.
+        let warning = CommandProblem {
+            code: CommandErrorKind::InternalError,
+            message: "cannot start background embedding drain",
+            details: Default::default(),
+        };
         let result = ResponseResult::Traverse(Traversal {
             elements: vec![],
             edges: None,
         });
-        // When: the foreground command finishes.
-        let response = finish_foreground(result, &mut background);
+        // When: the response is assembled with the warning.
+        let response = Ok(build_command_response(result, Some(warning)));
         // Then: the result is still successful and carries the warning.
         assert_eq!(
             render(response),
@@ -1199,8 +1150,8 @@ mod help_tests {
         os::unix::ffi::OsStringExt,
     };
 
-    const COMMAND_NAMES: [&str; 8] = [
-        "init", "check", "inspect", "search", "traverse", "index", "status", "config",
+    const COMMAND_NAMES: [&str; 9] = [
+        "init", "check", "diff", "inspect", "search", "traverse", "index", "status", "config",
     ];
 
     #[test]

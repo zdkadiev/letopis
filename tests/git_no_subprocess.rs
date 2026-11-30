@@ -175,6 +175,28 @@ fn model_free_commands_use_only_local_library_git() {
 }
 
 #[test]
+fn diff_uses_only_local_library_git() {
+    for format in FORMATS {
+        // Given: a bound source whose bytes match the latest commit.
+        let repo = TempRepo::new(format);
+        prepare_note(&repo);
+        repo.run_git_successfully(&["commit", "-qm", "add source"], None);
+        let head = repo.get_oid(&["rev-parse", "HEAD"], None);
+        let denial = Denial::new();
+
+        // When: the product compares the latest commit with the worktree.
+        let diff = denial.run_successful_command(repo.get_root(), &["diff"], r#"{"from":"HEAD"}"#);
+
+        // Then: the report is empty and no Git subprocess ran.
+        assert_eq!(
+            diff,
+            json!({"comparison":{"from":head,"to":"working_tree"},"elements":[],"problems":[]})
+        );
+        denial.assert_no_trap();
+    }
+}
+
+#[test]
 fn error_paths_never_fall_back_to_executable_git() {
     for format in FORMATS {
         // Given: valid product state with one retained reading tree.

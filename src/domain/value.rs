@@ -118,6 +118,34 @@ impl LineRange {
     }
 }
 
+/// A full SHA-1 or SHA-256 Git commit OID; existence/type require a Git adapter.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CommitOid(String);
+
+impl CommitOid {
+    /// Parses exactly 40 or 64 lowercase hexadecimal characters.
+    ///
+    /// # Arguments
+    ///
+    /// * `raw` — the candidate full commit OID text.
+    ///
+    /// # Returns
+    /// The parsed commit identity.
+    ///
+    /// # Errors
+    /// Returns [`ValueError::InvalidOid`] for any other length or for a
+    /// non-lowercase-hexadecimal character. Repository existence is not checked.
+    pub fn parse(raw: &str) -> Result<Self, ValueError> {
+        validate_oid(raw)?;
+        Ok(Self(raw.into()))
+    }
+
+    /// Returns the unmodified full OID.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// A full SHA-1 or SHA-256 Git tree OID; existence/type require a Git adapter.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TreeOid(String);

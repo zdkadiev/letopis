@@ -1,5 +1,5 @@
 use super::{
-    constants::{BLOB_KIND, HASH_CHUNK_BYTES, OBJECT_INTEGRITY_MESSAGE, TREE_KIND},
+    constants::{HASH_CHUNK_BYTES, OBJECT_INTEGRITY_MESSAGE, TREE_KIND},
     error::SafeIo,
     hashing::ObjectHasher,
     validation::tree_bytes_validate,
@@ -192,6 +192,39 @@ impl ObjectReader {
         result
     }
 
+    /// Reads a local object by identity for commit and tag traversal.
+    ///
+    /// # Arguments
+    ///
+    /// * `oid` — Full hexadecimal object ID in the repository's hash format.
+    /// * `missing` — Error classification to use when the object is absent.
+    ///
+    /// # Returns
+    /// The verified object's type and bytes.
+    ///
+    /// # Errors
+    /// Uses the given classification for absence. Read, decoding and hash failures are internal.
+    pub(super) fn revision_object_get_by_oid(
+        &mut self,
+        oid: &str,
+        missing: SnapshotErrorKind,
+    ) -> Result<(gix::objs::Kind, Vec<u8>), SnapshotError> {
+        let kind = self.object_get_verified_kind_by_oid(oid, missing, None)?;
+        Ok((kind, std::mem::take(&mut self.buffer)))
+    }
+
+    /// Verifies a local object's identity and exact Git type.
+    ///
+    /// # Arguments
+    ///
+    /// * `oid` — Full hexadecimal object ID in the repository's hash format.
+    /// * `expected` — Required Git object type.
+    /// * `missing` — Error classification to use when the object is absent.
+    /// * `wrong_type` — Error classification to use if the object's type differs.
+    ///
+    /// # Errors
+    /// Uses the given classifications for absence or an unexpected type.
+    /// Read, decoding and hash failures are internal.
     fn object_verify_by_oid(
         &mut self,
         oid: &str,
@@ -199,6 +232,30 @@ impl ObjectReader {
         missing: SnapshotErrorKind,
         wrong_type: SnapshotErrorKind,
     ) -> Result<(), SnapshotError> {
+        self.object_get_verified_kind_by_oid(oid, missing, Some((expected, wrong_type)))?;
+        Ok(())
+    }
+
+    /// Reads local object bytes into the reader's buffer and verifies their identity.
+    ///
+    /// # Arguments
+    ///
+    /// * `oid` — Full lowercase hexadecimal object ID in the repository's hash format.
+    /// * `missing` — Error classification to use when the object is absent.
+    /// * `expected` — Optional required Git type and classification for a type mismatch.
+    ///
+    /// # Returns
+    /// The Git object type after verifying the object hash against `oid`.
+    ///
+    /// # Errors
+    /// Uses the caller's classifications for absence or an unexpected type.
+    /// Read, decoding and hash failures are internal.
+    fn object_get_verified_kind_by_oid(
+        &mut self,
+        oid: &str,
+        missing: SnapshotErrorKind,
+        expected: Option<(&str, SnapshotErrorKind)>,
+    ) -> Result<gix::objs::Kind, SnapshotError> {
         if oid.len() != self.oid_len
             || !oid
                 .bytes()
@@ -222,14 +279,10 @@ impl ObjectReader {
         let kind = std::str::from_utf8(object.kind.as_bytes()).map_err(|_| {
             SnapshotError::new(SnapshotErrorKind::InternalError, OBJECT_INTEGRITY_MESSAGE)
         })?;
-        if kind != expected {
+        if let Some((expected, wrong_type)) = expected
+            && kind != expected
+        {
             return Err(SnapshotError::new(wrong_type, "unexpected Git object type"));
-        }
-        if kind != BLOB_KIND && kind != TREE_KIND {
-            return Err(SnapshotError::new(
-                SnapshotErrorKind::InternalError,
-                OBJECT_INTEGRITY_MESSAGE,
-            ));
         }
         let mut hash = ObjectHasher::new(self.oid_len, kind, object.data.len() as u64)?;
         for chunk in object.data.chunks(HASH_CHUNK_BYTES) {
@@ -241,7 +294,7 @@ impl ObjectReader {
                 OBJECT_INTEGRITY_MESSAGE,
             ));
         }
-        Ok(())
+        Ok(object.kind)
     }
 }
 

@@ -1,9 +1,9 @@
-use super::utils::map_file_result_to_document_result;
+use super::utils::map_file_error_to_document_path_changed_error;
 use super::{
-    DocumentError, DocumentErrorKind, DocumentResult, FileReader, ProvenanceIssue,
+    DocumentError, DocumentErrorKind, DocumentResult, FileErrorKind, FileReader, ProvenanceIssue,
     ProvenanceObservation, ProvenanceRequest, SearchFlag, SnapshotError, SnapshotErrorKind,
-    SnapshotRefsUpdater, SnapshotState, SourceProvenance, SourceRevisionComparison,
-    SourceRevisionRequest, VerifiedGitSnapshots,
+    SnapshotFileContent, SnapshotRefsUpdater, SnapshotState, SourceProvenance,
+    SourceRevisionComparison, SourceRevisionRequest, VerifiedGitSnapshots,
 };
 use crate::domain::{
     LocalSource, RepoPath, Sha256, SourceUri, TreeOid, map_line_ranges_to_byte_ranges,
@@ -30,7 +30,15 @@ struct SnapshotObservations<'service, 'request, F> {
     provenance: &'service ProvenanceService<F>,
     snapshot_read_plan: Option<SnapshotReadPlan<'request>>,
     available_snapshots: BTreeSet<TreeOid>,
-    source_hashes_by_tree_and_source: BTreeMap<(TreeOid, SourceUri), Option<Sha256>>,
+    source_hashes_by_tree_and_source_uri: BTreeMap<(TreeOid, SourceUri), SourceHash>,
+}
+
+/// Result of hashing the addressed bytes of a source file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SourceHash {
+    Available(Sha256),
+    Missing,
+    NonRegular,
 }
 
 /// Groups of borrowed source addresses whose roots and cached results fit the call budget.
@@ -104,12 +112,16 @@ impl<F: FileReader> SourceProvenance for ProvenanceService<F> {
         if request.source.get_local().is_none() {
             return Ok(SourceRevisionComparison::Unfetched);
         }
-        let source_hash = self.get_source_hash_by_tree_and_source(basis, request.source)?;
+        let source_hash = self.get_source_hash_by_tree_and_source_uri(basis, request.source)?;
         let requested_source_hash =
-            self.get_source_hash_by_tree_and_source(request.revision, request.source)?;
+            self.get_source_hash_by_tree_and_source_uri(request.revision, request.source)?;
         Ok(match (source_hash, requested_source_hash) {
-            (Some(left), Some(right)) if left == right => SourceRevisionComparison::Equal,
-            (Some(_), Some(_)) => SourceRevisionComparison::Different,
+            (SourceHash::Available(left), SourceHash::Available(right)) if left == right => {
+                SourceRevisionComparison::Equal
+            }
+            (SourceHash::Available(_), SourceHash::Available(_)) => {
+                SourceRevisionComparison::Different
+            }
             _ => SourceRevisionComparison::SourceNotFound,
         })
     }
@@ -164,23 +176,26 @@ impl<F: FileReader> ProvenanceService<F> {
         }
     }
 
-    fn get_source_hash_by_tree_and_source(
+    fn get_source_hash_by_tree_and_source_uri(
         &self,
         tree: &TreeOid,
-        source: &SourceUri,
-    ) -> Result<Option<Sha256>, SnapshotError> {
-        let Some(local) = source.get_local() else {
-            return Ok(None);
+        source_uri: &SourceUri,
+    ) -> Result<SourceHash, SnapshotError> {
+        let Some(local) = source_uri.get_local() else {
+            return Ok(SourceHash::Missing);
         };
-        let bytes = match self
-            .git
-            .blob_get_by_tree_oid_and_path(tree, local.get_path())
-        {
-            Ok(bytes) => bytes,
-            Err(error) if error.get_kind() == SnapshotErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        Ok(local.select_bytes(&bytes).map(Sha256::digest))
+        Ok(
+            match self
+                .git
+                .file_get_by_tree_oid_and_path(tree, local.get_path())?
+            {
+                SnapshotFileContent::Regular(bytes) => {
+                    hash_source_bytes(local.select_bytes(&bytes))
+                }
+                SnapshotFileContent::Missing => SourceHash::Missing,
+                SnapshotFileContent::NonRegular => SourceHash::NonRegular,
+            },
+        )
     }
 
     /// Gets all planned line range hashes from one verified snapshot file read.
@@ -188,36 +203,38 @@ impl<F: FileReader> ProvenanceService<F> {
     /// # Arguments
     ///
     /// * `tree` — Root of the planned group.
-    /// * `sources` — Nonempty, unique local sources sharing the group's path.
+    /// * `source_uris` — Nonempty, unique local source addresses sharing the group's path.
     ///
     /// # Returns
-    /// No outer value for a missing blob, otherwise one optional hash per line range.
+    /// No outer value for a missing path, otherwise one hash or unavailability reason per address.
     ///
     /// # Errors
     /// Propagates object integrity, repository policy, object type and input or output
     /// failures other than a missing blob.
-    fn get_source_hashes_by_tree_and_sources(
+    fn get_source_hashes_by_tree_and_source_uris(
         &self,
         tree: &TreeOid,
-        sources: &[&SourceUri],
-    ) -> Result<Option<Vec<Option<Sha256>>>, SnapshotError> {
+        source_uris: &[&SourceUri],
+    ) -> Result<Option<Vec<SourceHash>>, SnapshotError> {
         #[expect(
             clippy::expect_used,
             reason = "SnapshotReadPlan groups contain at least one local source"
         )]
-        let local = sources
+        let local = source_uris
             .first()
             .and_then(|source| source.get_local())
             .expect("planned local group");
         let bytes = match self
             .git
-            .blob_get_by_tree_oid_and_path(tree, local.get_path())
+            .file_get_by_tree_oid_and_path(tree, local.get_path())?
         {
-            Ok(bytes) => bytes,
-            Err(error) if error.get_kind() == SnapshotErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
+            SnapshotFileContent::Regular(bytes) => bytes,
+            SnapshotFileContent::Missing => return Ok(None),
+            SnapshotFileContent::NonRegular => {
+                return Ok(Some(vec![SourceHash::NonRegular; source_uris.len()]));
+            }
         };
-        let line_ranges: Vec<_> = sources
+        let line_ranges: Vec<_> = source_uris
             .iter()
             .filter_map(|source| source.get_local())
             .map(LocalSource::get_lines)
@@ -226,26 +243,29 @@ impl<F: FileReader> ProvenanceService<F> {
         let mut hashes = Vec::with_capacity(byte_ranges.len());
         for byte_range in byte_ranges {
             let bytes = byte_range.and_then(|range| bytes.get(range));
-            hashes.push(bytes.map(Sha256::digest));
+            hashes.push(hash_source_bytes(bytes));
         }
         Ok(Some(hashes))
     }
 
-    fn get_current_source_hash_by_source(
+    fn get_current_source_hash_by_source_uri(
         &self,
-        source: &SourceUri,
-    ) -> DocumentResult<Option<Sha256>> {
-        let Some(local) = source.get_local() else {
-            return Ok(None);
+        source_uri: &SourceUri,
+    ) -> DocumentResult<SourceHash> {
+        let Some(local) = source_uri.get_local() else {
+            return Ok(SourceHash::Missing);
         };
-        let captured = map_file_result_to_document_result(
-            self.filesystem
-                .file_get_by_path(Path::new(local.get_path().as_str())),
-        )?;
-        Ok(captured
-            .as_ref()
-            .and_then(|file| local.select_bytes(&file.bytes))
-            .map(Sha256::digest))
+        match self
+            .filesystem
+            .file_get_by_path(Path::new(local.get_path().as_str()))
+        {
+            Ok(Some(file)) => Ok(hash_source_bytes(local.select_bytes(&file.bytes))),
+            Ok(None) => Ok(SourceHash::Missing),
+            Err(error) if error.get_kind() == FileErrorKind::NonRegular => {
+                Ok(SourceHash::NonRegular)
+            }
+            Err(error) => Err(map_file_error_to_document_path_changed_error(error)),
+        }
     }
 }
 
@@ -264,7 +284,7 @@ impl<'service, 'request, F: FileReader> SnapshotObservations<'service, 'request,
             provenance,
             snapshot_read_plan,
             available_snapshots: BTreeSet::new(),
-            source_hashes_by_tree_and_source: BTreeMap::new(),
+            source_hashes_by_tree_and_source_uri: BTreeMap::new(),
         }
     }
 
@@ -293,13 +313,28 @@ impl<'service, 'request, F: FileReader> SnapshotObservations<'service, 'request,
                 continue;
             }
             let source_hash = basis
-                .map(|tree| self.get_source_hash_by_tree_and_source(tree, source))
+                .map(|tree| self.get_source_hash_by_tree_and_source_uri(tree, source))
                 .transpose()?;
-            let current_source_hash = self.provenance.get_current_source_hash_by_source(source)?;
-            if current_source_hash.is_none() || source_hash == Some(None) {
-                observation.issues.insert(ProvenanceIssue::SourceNotFound {
+            let current_source_hash = self
+                .provenance
+                .get_current_source_hash_by_source_uri(source)?;
+            let issue = if current_source_hash == SourceHash::NonRegular
+                || source_hash == Some(SourceHash::NonRegular)
+            {
+                Some(ProvenanceIssue::NonRegularFile {
                     source: source.clone(),
-                });
+                })
+            } else if current_source_hash == SourceHash::Missing
+                || source_hash == Some(SourceHash::Missing)
+            {
+                Some(ProvenanceIssue::SourceNotFound {
+                    source: source.clone(),
+                })
+            } else {
+                None
+            };
+            if let Some(issue) = issue {
+                observation.issues.insert(issue);
                 observation.flags.insert(SearchFlag::SourceNotFound);
             } else if source_hash.is_some_and(|hash| hash != current_source_hash) {
                 observation.flags.insert(SearchFlag::SourceChanged);
@@ -324,20 +359,20 @@ impl<'service, 'request, F: FileReader> SnapshotObservations<'service, 'request,
         Ok(state)
     }
 
-    fn get_source_hash_by_tree_and_source(
+    fn get_source_hash_by_tree_and_source_uri(
         &mut self,
         tree: &TreeOid,
-        source: &SourceUri,
-    ) -> DocumentResult<Option<Sha256>> {
-        let key = (tree.clone(), source.clone());
-        if let Some(hash) = self.source_hashes_by_tree_and_source.get(&key) {
+        source_uri: &SourceUri,
+    ) -> DocumentResult<SourceHash> {
+        let key = (tree.clone(), source_uri.clone());
+        if let Some(hash) = self.source_hashes_by_tree_and_source_uri.get(&key) {
             return Ok(*hash);
         }
         if let Some(group) = self
             .snapshot_read_plan
             .as_ref()
             .and_then(|snapshot_read_plan| {
-                let local = source.get_local()?;
+                let local = source_uri.get_local()?;
                 snapshot_read_plan
                     .sources_by_tree_and_path
                     .get(&(tree, local.get_path()))
@@ -345,38 +380,39 @@ impl<'service, 'request, F: FileReader> SnapshotObservations<'service, 'request,
         {
             let hashes = self
                 .provenance
-                .get_source_hashes_by_tree_and_sources(tree, group)
+                .get_source_hashes_by_tree_and_source_uris(tree, group)
                 .map_err(map_error_to_source_provenance_document_error)?;
             if let Some(hashes) = hashes {
-                for (source, hash) in group.iter().zip(hashes) {
+                for (source_uri, hash) in group.iter().zip(hashes) {
                     // Earlier exact absence survives a later successful group recovery.
-                    self.source_hashes_by_tree_and_source
-                        .entry((tree.clone(), (*source).clone()))
+                    self.source_hashes_by_tree_and_source_uri
+                        .entry((tree.clone(), (*source_uri).clone()))
                         .or_insert(hash);
                 }
                 return Ok(self
-                    .source_hashes_by_tree_and_source
+                    .source_hashes_by_tree_and_source_uri
                     .get(&key)
                     .copied()
-                    .flatten());
+                    .unwrap_or(SourceHash::Missing));
             }
             if self.is_capacity_available() {
-                self.source_hashes_by_tree_and_source.insert(key, None);
+                self.source_hashes_by_tree_and_source_uri
+                    .insert(key, SourceHash::Missing);
             }
-            return Ok(None);
+            return Ok(SourceHash::Missing);
         }
         let hash = self
             .provenance
-            .get_source_hash_by_tree_and_source(tree, source)
+            .get_source_hash_by_tree_and_source_uri(tree, source_uri)
             .map_err(map_error_to_source_provenance_document_error)?;
         if self.is_capacity_available() {
-            self.source_hashes_by_tree_and_source.insert(key, hash);
+            self.source_hashes_by_tree_and_source_uri.insert(key, hash);
         }
         Ok(hash)
     }
 
     fn is_capacity_available(&self) -> bool {
-        self.available_snapshots.len() + self.source_hashes_by_tree_and_source.len()
+        self.available_snapshots.len() + self.source_hashes_by_tree_and_source_uri.len()
             < SNAPSHOT_ENTRY_LIMIT
     }
 }
@@ -425,6 +461,13 @@ impl<'request> SnapshotReadPlan<'request> {
         Some(Self {
             sources_by_tree_and_path,
         })
+    }
+}
+
+fn hash_source_bytes(source_bytes: Option<&[u8]>) -> SourceHash {
+    match source_bytes {
+        Some(source_bytes) => SourceHash::Available(Sha256::digest(source_bytes)),
+        None => SourceHash::Missing,
     }
 }
 

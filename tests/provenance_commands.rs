@@ -8,6 +8,36 @@ use support::{
     reading::ReadingRepo,
 };
 
+#[cfg(unix)]
+#[test]
+fn check_and_status_identify_nonregular_source_entries_on_either_side() {
+    // Given: both versions have links, absent bytes and a regular executable.
+    let repo = ReadingRepo::new();
+    write_nonregular_sources_fixture(&repo);
+
+    // When: check refreshes one owner and status observes that same publication.
+    let checked = invoke(&repo, "check", br#"{"paths":["note.md"]}"#);
+    let status = invoke(&repo, "status", b"{}");
+
+    // Then: both commands distinguish nonregular entries from missing addressed bytes.
+    let problems = checked["result"]["problems"].as_array().unwrap();
+    assert_eq!(status["result"]["problems"], checked["result"]["problems"]);
+    assert_eq!(problems.len(), 7);
+    for target in ["both", "dangling", "directory", "history", "live#L1-L1"] {
+        assert!(problems.contains(&json!({"code":"validation_failed",
+            "message":"knowledge source is not a regular file","details":{"reason":"not_regular_file",
+            "target":target,"path":"note.md","element_id":"note.md"}})), "{problems:?}");
+    }
+    for target in ["missing", "short#L2-L3"] {
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem["details"]["target"] == target
+                    && problem["details"]["reason"] == "source_not_found")
+        );
+    }
+}
+
 #[test]
 fn check_and_status_report_changed_elements_alongside_existing_problems() {
     // Given: a corpus with changed bytes, an absent source, two unusable bases and invalid markup.
@@ -397,6 +427,80 @@ fn shared_ranges_keep_public_results_and_author_basis_across_live_edits() {
     ] {
         assert_eq!(fs::read(repo.get_root().join(path)).unwrap(), bytes);
     }
+}
+
+#[cfg(unix)]
+fn write_nonregular_sources_fixture(repo: &ReadingRepo) {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let root = repo.get_root();
+    for name in ["live", "dangling", "directory", "run", "short", "missing"] {
+        repo.write(name, b"one line\n");
+    }
+    fs::set_permissions(root.join("run"), fs::Permissions::from_mode(0o755)).unwrap();
+    symlink("run", root.join("history")).unwrap();
+    symlink("run", root.join("both")).unwrap();
+    let entries = [
+        "live",
+        "dangling",
+        "directory",
+        "run",
+        "short",
+        "missing",
+        "history",
+        "both",
+    ];
+    let basis = create_index_tree(root, &entries);
+    for name in ["live", "dangling", "directory", "history", "missing"] {
+        fs::remove_file(root.join(name)).unwrap();
+    }
+    symlink("run", root.join("live")).unwrap();
+    symlink("absent", root.join("dangling")).unwrap();
+    fs::create_dir(root.join("directory")).unwrap();
+    repo.write("history", b"regular file");
+    repo.write(
+        "note.md",
+        build_note(
+            Some(&basis),
+            &[
+                "both",
+                "dangling",
+                "directory",
+                "history",
+                "live#L1-L1",
+                "missing",
+                "run",
+                "short#L2-L3",
+            ],
+            "needle",
+        )
+        .as_bytes(),
+    );
+}
+
+#[cfg(unix)]
+fn create_index_tree(root: &std::path::Path, entries: &[&str]) -> TreeOid {
+    use std::process::Command;
+
+    let mut add = Command::new("git");
+    support::git::isolate_command(&mut add);
+    assert!(
+        add.args(["add", "--"])
+            .args(entries)
+            .current_dir(root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut write_tree = Command::new("git");
+    support::git::isolate_command(&mut write_tree);
+    let tree = write_tree
+        .arg("write-tree")
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(tree.status.success());
+    TreeOid::parse(std::str::from_utf8(&tree.stdout).unwrap().trim()).unwrap()
 }
 
 fn write_source_findings_fixture(repo: &ReadingRepo) {

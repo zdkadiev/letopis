@@ -120,7 +120,7 @@ Search returns references to knowledge files and sections:
 }
 ```
 
-The agent uses the returned paths and line ranges to read selected Markdown passages into its context. The line range and revision above are illustrative. As the agent edits Markdown, the next search, check, traverse, or inspect refreshes the index automatically.
+The agent uses the returned paths and line ranges to read selected Markdown passages into its context. The line range and revision above are illustrative. As the agent edits Markdown, the next search, check, diff, traverse, or inspect refreshes the index automatically.
 
 ## Knowledge format
 
@@ -174,6 +174,7 @@ Commands work from the repository root **or any subdirectory**. Paths and elemen
 | Command | What the agent uses it for |
 | --- | --- |
 | `init` | Set up Letopis in a project. |
+| `diff` | Find knowledge affected by edits to its bound sources and read the changed lines. |
 | `check` | Find invalid knowledge, broken links, and source-basis problems. |
 | `search` | Find relevant knowledge and items that need review. |
 | `traverse` | Follow related concepts, collections, and source links. |
@@ -227,7 +228,21 @@ Output for valid knowledge:
 
 Both `check` and `status` report up to 100 sorted, deduplicated findings in `result.problems`. An empty array means no findings. Clients reading the previous `check` field `result.errors` must switch to `result.problems`. A completed report exits `0` with `ok:true` even when it contains findings. A command failure exits `1` with `ok:false` and a top-level `error`.
 
-Each finding contains `code`, `message`, and `details`. A `source_changed` finding uses `code: "validation_failed"` and lists all unique changed addresses for one knowledge element in `details.targets`. Letopis compares the addressed whole file or inclusive line range in the declared `source_snapshot` with the corresponding bytes in the working tree. `status` uses the last published bindings. Missing sources and snapshot problems have their own `details.reason` values: `source_not_found`, `missing_source_snapshot`, and `source_snapshot_unavailable`. The `stale` flag on read results indicates that the working copy of the knowledge element could not be matched to its indexed projection.
+Each finding contains `code`, `message`, and `details`. A `source_changed` finding uses `code: "validation_failed"` and lists all unique changed addresses for one knowledge element in `details.targets`. Letopis compares the addressed whole file or inclusive line range in the declared `source_snapshot` with the corresponding bytes in the working tree. `status` uses the last published bindings. Missing sources and snapshot problems have their own `details.reason` values: `source_not_found`, `missing_source_snapshot`, and `source_snapshot_unavailable`. A symbolic link, directory or other non-regular source in either version gives one `not_regular_file` finding per binding. Its `details.target` retains the full source address. The `stale` flag on read results indicates that the working copy of the knowledge element could not be matched to its indexed projection.
+
+### Review affected knowledge with `diff`
+
+Run `letopis diff` to compare every local source binding in the refreshed corpus with its owner's recorded `source_snapshot`. This also finds committed source changes when the working tree is clean. To review edits to one file since the current commit, run:
+
+```sh
+printf '%s\n' '{"source_paths":["src/index.rs"],"from":"HEAD"}' | letopis diff
+```
+
+To review a particular knowledge element across releases, send `{"element_ids":["docs/index.md#refresh"],"from":"refs/tags/v1","to":"refs/tags/v2"}`. The two filters intersect. Empty lists select all candidates for that filter. Supply source paths relative to the repository root, including paths of removed files. An unknown requested knowledge ID fails the entire request.
+
+Explicit versions accept a full commit object ID, `HEAD` or a full local reference. With both versions, `from` must be a strict ancestor of `to`. With only `from`, it must equal or precede the checkout's `HEAD`. The result records resolved commit IDs and uses `source_snapshot` or `working_tree` for implicit boundaries.
+
+Read `result.elements[].sources[]` for confirmed changes. A whole-file binding includes creation and deletion. A line binding includes edits that touch its old or new inclusive range. An insertion above the range that only shifts its lines is skipped. Each source gives the before and after states, SHA-256 hashes for available addressed bytes, and clipped hunks with absolute line numbers and original line endings. Changed binary regions have `hunks_omitted:"binary"`. A binding whose change cannot be determined appears in `result.problems` with reason `source_unavailable` and both side states. Both arrays may be empty.
 
 ### Find knowledge: `search`
 
@@ -338,7 +353,7 @@ Input: `{}`. Returns the current configuration without changing it, or `{"ok":tr
 <details>
 <summary><strong>Cancel a running command</strong></summary>
 
-Send Ctrl-C (SIGINT) to your own running `search`, `traverse`, `inspect`, `check`, or `index` command. Cancellation returns the `cancelled` error shown above and exit status `1`. Work already published may remain; inspect status or retry. Background embedding work may finish independently.
+Send Ctrl-C (SIGINT) to your own running `search`, `traverse`, `inspect`, `check`, `diff`, or `index` command. Cancellation returns the `cancelled` error shown above and exit status `1`. Work already published may remain; inspect status or retry. Background embedding work may finish independently.
 
 </details>
 
@@ -368,7 +383,7 @@ child can be re-included. `.git` and `.letopis` components always stay excluded.
 An absent ignore file means no additional exclusions; `init` does not create it.
 Git itself does not read this file.
 
-The next `check`, `search`, `traverse`, `inspect` or `index` refresh applies the
+The next `check`, `diff`, `search`, `traverse`, `inspect` or `index` refresh applies the
 settings and removes excluded owners from the index. Scoped indexing changes only
 selected owners. Surviving external source bindings remain readable even when the
 source path is excluded from knowledge discovery. `config`, `status`, `init` and

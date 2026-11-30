@@ -1,6 +1,7 @@
 use super::{LineRange, RepoPath, ValueError};
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::OnceLock;
 
 /// A canonical local source address or an opaque absolute HTTP/HTTPS address.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -122,6 +123,262 @@ impl LocalSource {
             lines: fragment.map(parse_line_range).transpose()?,
         })
     }
+}
+
+/// Comparison of two file versions reusable across bindings of the same path.
+#[derive(Debug)]
+pub struct SourceDiff<'a> {
+    before: Option<&'a [u8]>,
+    after: Option<&'a [u8]>,
+    line_changes: OnceLock<LineChanges<'a>>,
+}
+
+#[derive(Debug)]
+struct LineChanges<'a> {
+    old_lines: Vec<&'a [u8]>,
+    new_lines: Vec<&'a [u8]>,
+    changes: Vec<ChangedLines>,
+}
+
+/// Result of selecting changes within a local source binding.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SourceChange {
+    /// Both addressed slices exist and the binding has no confirmed change.
+    Unchanged,
+    /// At least one slice is unavailable and no change can be confirmed.
+    Unavailable,
+    /// The binding changed and a complete addressed slice contains a zero byte or invalid UTF-8.
+    NonText,
+    /// The binding changed, with zero hunks for an empty file creation or deletion.
+    Text(Vec<SourceHunk>),
+}
+
+/// Changed text clipped to the complete addressed slices of a binding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceHunk {
+    /// One-based first old line, or the block position on an empty side.
+    pub old_line_num: usize,
+    /// One-based first new line, or the block position on an empty side.
+    pub new_line_num: usize,
+    /// Removed lines with their original endings.
+    pub old_lines: Vec<String>,
+    /// Inserted lines with their original endings.
+    pub new_lines: Vec<String>,
+}
+
+#[derive(Debug)]
+struct ChangedLines {
+    old: Range<usize>,
+    new: Range<usize>,
+}
+
+impl<'a> SourceDiff<'a> {
+    /// Compares two versions of a regular file using exact line bytes.
+    ///
+    /// # Arguments
+    ///
+    /// * `before` - complete old file, or an absent file.
+    /// * `after` - complete new file, or an absent file.
+    ///
+    /// # Returns
+    /// A comparison that computes line changes when a binding first needs them.
+    pub fn new(before: Option<&'a [u8]>, after: Option<&'a [u8]>) -> Self {
+        Self {
+            before,
+            after,
+            line_changes: OnceLock::new(),
+        }
+    }
+
+    /// Selects changed lines that intersect a complete side of the binding.
+    ///
+    /// # Arguments
+    ///
+    /// * `source` - whole-file or inclusive line address within the compared file.
+    ///
+    /// # Returns
+    /// Clipped text changes, a confirmed non-text change, or the state of an unchanged or unavailable binding.
+    pub fn get_change(&self, source: &LocalSource) -> SourceChange {
+        let before = self.before.and_then(|bytes| source.select_bytes(bytes));
+        let after = self.after.and_then(|bytes| source.select_bytes(bytes));
+        if before.is_some() && before == after {
+            return SourceChange::Unchanged;
+        }
+        if before.is_none() && after.is_none() {
+            return SourceChange::Unavailable;
+        }
+        let is_non_text = [before, after]
+            .into_iter()
+            .flatten()
+            .any(|bytes| bytes.contains(&0) || std::str::from_utf8(bytes).is_err());
+        if source.lines.is_none() && is_non_text {
+            return SourceChange::NonText;
+        }
+        let line_changes = self.line_changes.get_or_init(|| {
+            LineChanges::new(
+                self.before.unwrap_or_default(),
+                self.after.unwrap_or_default(),
+            )
+        });
+        let mut hunks = Vec::new();
+        for change in &line_changes.changes {
+            let old = clip_lines(&change.old, source.lines, before.is_some());
+            let new = clip_lines(&change.new, source.lines, after.is_some());
+            if old.is_empty() && new.is_empty() {
+                continue;
+            }
+            if is_non_text {
+                return SourceChange::NonText;
+            }
+            hunks.push(SourceHunk {
+                old_line_num: old.start + 1,
+                new_line_num: new.start + 1,
+                old_lines: line_changes.old_lines[old]
+                    .iter()
+                    .map(map_line_to_string)
+                    .collect(),
+                new_lines: line_changes.new_lines[new]
+                    .iter()
+                    .map(map_line_to_string)
+                    .collect(),
+            });
+        }
+        if !hunks.is_empty()
+            || (source.lines.is_none() && self.before.is_some() != self.after.is_some())
+        {
+            return SourceChange::Text(hunks);
+        }
+        if before.is_some() && after.is_some() {
+            SourceChange::Unchanged
+        } else {
+            SourceChange::Unavailable
+        }
+    }
+}
+
+impl<'a> LineChanges<'a> {
+    fn new(before: &'a [u8], after: &'a [u8]) -> Self {
+        let old_lines: Vec<_> = before.split_inclusive(|b| *b == b'\n').collect();
+        let new_lines: Vec<_> = after.split_inclusive(|b| *b == b'\n').collect();
+        let prefix = old_lines
+            .iter()
+            .zip(&new_lines)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let suffix = old_lines[prefix..]
+            .iter()
+            .rev()
+            .zip(new_lines[prefix..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let old_end = old_lines.len() - suffix;
+        let new_end = new_lines.len() - suffix;
+        let mut line_changes = Self {
+            old_lines,
+            new_lines,
+            changes: Vec::new(),
+        };
+        line_changes.collect_changes(prefix..old_end, prefix..new_end);
+        line_changes
+    }
+
+    fn collect_changes(&mut self, mut old: Range<usize>, mut new: Range<usize>) {
+        while !old.is_empty()
+            && !new.is_empty()
+            && self.old_lines[old.start] == self.new_lines[new.start]
+        {
+            old.start += 1;
+            new.start += 1;
+        }
+        if old.is_empty() || new.is_empty() {
+            self.add_change(old, new);
+            return;
+        }
+        if old.len() == 1 {
+            if let Some(index) = self.new_lines[new.clone()]
+                .iter()
+                .position(|line| *line == self.old_lines[old.start])
+            {
+                self.add_change(old.start..old.start, new.start..new.start + index);
+                self.add_change(old.end..old.end, new.start + index + 1..new.end);
+            } else {
+                self.add_change(old, new);
+            }
+            return;
+        }
+        let middle = old.start + old.len() / 2;
+        let split =
+            new.start + get_line_split(&self.old_lines[old.clone()], &self.new_lines[new.clone()]);
+        self.collect_changes(old.start..middle, new.start..split);
+        self.collect_changes(middle..old.end, split..new.end);
+    }
+
+    fn add_change(&mut self, old: Range<usize>, new: Range<usize>) {
+        if old.is_empty() && new.is_empty() {
+            return;
+        }
+        if let Some(previous) = self.changes.last_mut()
+            && previous.old.end == old.start
+            && previous.new.end == new.start
+        {
+            previous.old.end = old.end;
+            previous.new.end = new.end;
+            return;
+        }
+        self.changes.push(ChangedLines { old, new });
+    }
+}
+
+// Each cell tracks where its preferred shortest path first reaches the middle row.
+// Propagating this column alongside the suffix score keeps tie-breaking exact with linear memory.
+fn get_line_split(old: &[&[u8]], new: &[&[u8]]) -> usize {
+    let middle = old.len() / 2;
+    let mut scores = vec![0; new.len() + 1];
+    let mut crossings: Vec<_> = (0..=new.len()).collect();
+    for row in (0..old.len()).rev() {
+        let mut diagonal_score = 0;
+        let mut diagonal_crossing = new.len();
+        for column in (0..new.len()).rev() {
+            let below_score = scores[column];
+            let below_crossing = crossings[column];
+            let (score, crossing) = if old[row] == new[column] {
+                (diagonal_score + 1, diagonal_crossing)
+            } else if below_score >= scores[column + 1] {
+                (below_score, below_crossing)
+            } else {
+                (scores[column + 1], crossings[column + 1])
+            };
+            scores[column] = score;
+            if row < middle {
+                crossings[column] = crossing;
+            }
+            diagonal_score = below_score;
+            diagonal_crossing = below_crossing;
+        }
+    }
+    crossings[0]
+}
+
+fn clip_lines(block: &Range<usize>, lines: Option<LineRange>, is_available: bool) -> Range<usize> {
+    if is_available {
+        let Some(lines) = lines else {
+            return block.clone();
+        };
+        let start = block
+            .start
+            .max(usize::try_from(lines.get_start() - 1).unwrap_or(usize::MAX));
+        let end = block
+            .end
+            .min(usize::try_from(lines.get_end()).unwrap_or(usize::MAX));
+        if start < end {
+            return start..end;
+        }
+    }
+    block.start..block.start
+}
+
+fn map_line_to_string(line: &&[u8]) -> String {
+    String::from_utf8_lossy(line).into_owned()
 }
 
 /// Converts inclusive line ranges into byte ranges in the supplied file contents.

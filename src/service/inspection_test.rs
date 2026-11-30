@@ -8,7 +8,7 @@ use crate::{
     service::{
         CapturedFile, CommandErrorKind, DocumentResult, ElementAddress, FileStat, GitSnapshots,
         GitWorktreeListing, Inspector, RefreshOutcome, Refresher, SnapshotEntry, SnapshotError,
-        SnapshotErrorKind, SnapshotFile,
+        SnapshotErrorKind, SnapshotFile, SnapshotFileContent,
     },
 };
 use std::{cell::RefCell, rc::Rc};
@@ -462,6 +462,14 @@ impl GitSnapshots for RecordingGit {
             .borrow_mut()
             .push(format!("read blob {}", path.as_str()));
         Ok(MARKED_SOURCE.to_vec())
+    }
+
+    fn file_get_by_tree_oid_and_path(
+        &self,
+        _: &TreeOid,
+        _: &RepoPath,
+    ) -> Result<SnapshotFileContent, SnapshotError> {
+        panic!("inspection uses captured blobs")
     }
 
     fn tree_sync_by_oid(&self, tree: &TreeOid) -> Result<(), SnapshotError> {
