@@ -8,7 +8,7 @@ use super::{
     SourceAvailability, SourceProvenance, SourceReader, StorageRead, TransactionError, Traversal,
     TraversalLink, TraversalMode, TraversalRequest, Traverser, utils::is_current_knowledge,
 };
-use crate::domain::{EdgeTarget, EdgeType, Graph, RepoPath, SourceUri};
+use crate::domain::{EXTERNAL_EDGE_TYPE, EdgeTarget, EdgeType, Graph, RepoPath, SourceUri};
 use std::path::Path;
 use std::{collections::BTreeSet, fmt, num::NonZeroUsize, rc::Rc};
 
@@ -197,9 +197,9 @@ impl<F: FileReader, C: GraphRead> LinkObservations<'_, F, C> {
             .nodes_get_by_uri(&id)
             .map_err(map_error_to_traversal_command_error)?
             .ok_or_else(build_invalid_traversal_index_error)?;
-        let types = BTreeSet::from([
-            EdgeType::parse("external").map_err(map_error_to_traversal_command_error)?
-        ]);
+        let types =
+            BTreeSet::from([EdgeType::parse(EXTERNAL_EDGE_TYPE)
+                .map_err(map_error_to_traversal_command_error)?]);
         let mut after = None;
         let mut flags = BTreeSet::new();
         loop {

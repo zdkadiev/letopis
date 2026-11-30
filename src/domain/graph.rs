@@ -1,6 +1,9 @@
 use super::{ByteSpan, KnowledgeId, LineRange, Sha256, SourceUri, TreeOid, ValueError};
 use std::collections::BTreeSet;
 
+/// The system relation that binds a declaration to an external source address.
+pub(crate) const EXTERNAL_EDGE_TYPE: &str = "external";
+
 /// The system relation that defines knowledge containment.
 pub(crate) const INCLUDES_EDGE_TYPE: &str = "includes";
 
@@ -91,7 +94,7 @@ impl Edge {
         if source.as_str() == target.as_str() {
             return Err(ValueError::SelfLoop);
         }
-        if (edge_type.as_str() == "external") != matches!(target, EdgeTarget::Source(_)) {
+        if (edge_type.as_str() == EXTERNAL_EDGE_TYPE) != matches!(target, EdgeTarget::Source(_)) {
             return Err(ValueError::InvalidTarget);
         }
         Ok(Self {

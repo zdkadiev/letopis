@@ -1,0 +1,13 @@
+command,usable_stacks,inclusive_user_cpu_pct,exclusive_user_cpu_pct,function,profile_sha256
+status,1625,51.20,0.00,<letopis::service::provenance::ProvenanceService<F> as letopis::service::SourceProvenance>::observe_sources_batch,2f3c9fed299fe55fdace7b49b39647a8e1e8dd95f6761aa9e0e87fb96b6ecf33
+status,1625,37.78,0.00,<letopis::service::graph_diagnostics::GraphDiagnosticsService<C> as letopis::service::GraphDiagnostics>::find_problems,2f3c9fed299fe55fdace7b49b39647a8e1e8dd95f6761aa9e0e87fb96b6ecf33
+status,1625,24.31,0.49,letopis::storage::cache::edges_get_by_source_id,2f3c9fed299fe55fdace7b49b39647a8e1e8dd95f6761aa9e0e87fb96b6ecf33
+status,1625,8.25,6.52,letopis::filesystem::local::directory_verify_root,2f3c9fed299fe55fdace7b49b39647a8e1e8dd95f6761aa9e0e87fb96b6ecf33
+status,1625,7.57,1.29,letopis::domain::identity::KnowledgeId::parse,2f3c9fed299fe55fdace7b49b39647a8e1e8dd95f6761aa9e0e87fb96b6ecf33
+status,1625,13.54,0.00,letopis::git::reader::ObjectReader::tree_bytes_get_by_oid,2f3c9fed299fe55fdace7b49b39647a8e1e8dd95f6761aa9e0e87fb96b6ecf33
+check,1736,50.52,0.00,<letopis::service::provenance::ProvenanceService<F> as letopis::service::SourceProvenance>::observe_sources_batch,84fc568eb5261af50aacf282a670651f24cae545784e7de9df736d9d8312152d
+check,1736,36.00,0.00,<letopis::service::graph_diagnostics::GraphDiagnosticsService<C> as letopis::service::GraphDiagnostics>::find_problems,84fc568eb5261af50aacf282a670651f24cae545784e7de9df736d9d8312152d
+check,1736,23.96,0.58,letopis::storage::cache::edges_get_by_source_id,84fc568eb5261af50aacf282a670651f24cae545784e7de9df736d9d8312152d
+check,1736,8.81,6.85,letopis::filesystem::local::directory_verify_root,84fc568eb5261af50aacf282a670651f24cae545784e7de9df736d9d8312152d
+check,1736,6.05,0.63,letopis::domain::identity::KnowledgeId::parse,84fc568eb5261af50aacf282a670651f24cae545784e7de9df736d9d8312152d
+check,1736,12.85,0.00,letopis::git::reader::ObjectReader::tree_bytes_get_by_oid,84fc568eb5261af50aacf282a670651f24cae545784e7de9df736d9d8312152d

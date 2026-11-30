@@ -675,3 +675,82 @@ preserve confinement/identity/audit/transaction/durability guarantees, add
 mutation-checked correctness tests and run `make verify` for Rust changes.
 
 [Validation results and limits](../../docs/research/Letopis%20comprehensive%20performance%20profiling.md#limitations-and-validation "letopis:type=external;path=docs/research/Letopis comprehensive performance profiling.md")
+
+## November 2026 CLI optimization campaign {#cli-optimization-2026-11}
+<!-- letopis: {"created_at":1796076020,"source_snapshot":"2c3133c1950f762cfdf0866abd827977e8200c7d"} -->
+
+The November 2026 performance branch measured initialized synthetic corpora
+with embeddings disabled and fresh CLI processes. The 60, 10k and 100k
+compare runs use five alternating pairs and report paired medians; the 100k
+first-publication, full-index and one-file-edit observations are single runs.
+Release builds ran on one Apple M1 Pro, Arch Linux aarch64, Rust 1.95.0, with
+CPU affinity; host load, CPU frequency and filesystem cache were not otherwise
+controlled. These results are a separate campaign and are not pooled with the
+earlier sections.
+
+| Knowledge elements | Command | Baseline | Optimized | Median reduction |
+|---:|---|---:|---:|---:|
+| 60 | search | 17.5 ms | 16.1 ms | 7.1% |
+| 60 | status | 11.9 ms | 11.0 ms | 6.5% |
+| 60 | check | 19.1 ms | 16.5 ms | 16.3% |
+| 10,000 | search | 34.7 ms | 24.3 ms | 29.1% |
+| 10,000 | status | 414.0 ms | 268.0 ms | 35.4% |
+| 10,000 | check | 437.6 ms | 286.7 ms | 34.9% |
+| 100,000 | search | 194.7 ms | 103.3 ms | 47.3% |
+| 100,000 | status | 4.379 s | 2.851 s | 35.0% |
+| 100,000 | check | 4.601 s | 3.027 s | 34.4% |
+
+At 100k, peak RSS fell from 295.9 to 66.2 MiB for status and from 297.2 to
+67.1 MiB for check. CPU time for the same size fell from 185.1 to 93.2 ms
+for search, 4.265 to 2.798 s for status, and 4.465 to 2.948 s for check.
+Single 100k observations measured first search 222.79→21.54 s, full index
+332.74→30.65 s, and search after a one-file edit 43.51→1.30 s. The
+publication-study baseline already included the first two redundant root-check
+removals; the first-publication figures compare different host-load windows.
+
+**Publication and refresh.** Refresh observes the working tree once under the
+index lock when snapshots must be retained, looks up source-conflict knowledge
+IDs in exact ordered maps, limits membership reads to the file ID and its
+anchors, groups outgoing declarations by source ID and replaces a changed
+source's old declarations in one operation. Node and edge writes reuse
+prepared statements; a contentless FTS row is replaced in one statement;
+vector preparation reuses the native schema reference. Canonical edge order
+and uniqueness are restored before reconciliation.
+
+**Diagnostics.** Check and status read knowledge identities with their source
+snapshots separately from external bindings, validate declarations in one
+pass, stream each decoded edge into the graph validator, and build sorted
+source sets for one batch of at most 256 identities. Graph validation still
+reads every node, edge and file inside the pinned read transaction, and live
+sources remain freshly observed.
+
+**Search.** Search observes the working tree once under the index lock, sorts
+the distinct snapshot roots that SQLite returns unordered in Rust, and reuses
+the native vector schema reference.
+
+**Filesystem.** The filesystem pins the root device and inode in the held
+descriptor and removes the immediate repeated root check after directory-link
+verification; no-follow opens and replacement checks remain.
+
+The staged 100k diagnostics measurements separate the mechanisms. Reading
+only identity/snapshot pairs and external bindings supplied 19.4% and 19.1%
+wall reduction for status and check. Releasing full node metadata before edge
+reads and validating declarations in one pass added 1.6% and 1.0%. Streaming
+each decoded edge into the validator changed wall time by −0.5% (status) and
++0.3% (check), but cut peak RSS from 173.0 to 129.0 MiB and from 173.9 to
+130.3 MiB. Building source sets for one 256-identity batch cost 1.2–1.4% wall
+and cut another roughly 60 MiB. The four diagnostics changes together changed
+100k status from 4.025 to 3.188 s (20.6%) and check from 4.154 to 3.305 s
+(20.4%).
+
+[CLI optimization results](../../docs/research/cli-optimization/README.md "letopis:type=external;path=docs/research/cli-optimization/README.md")
+[Diagnostics staged measurements](../../docs/research/cli-optimization/diagnostics/README.md "letopis:type=external;path=docs/research/cli-optimization/diagnostics/README.md")
+[Publication report](../../docs/research/cli-optimization/publication/report.md "letopis:type=external;path=docs/research/cli-optimization/publication/report.md")
+[Search report](../../docs/research/cli-optimization/search/report.md "letopis:type=external;path=docs/research/cli-optimization/search/report.md")
+[Graph diagnostics](../../src/service/graph_diagnostics.rs "letopis:type=external;path=src/service/graph_diagnostics.rs")
+[Graph validation](../../src/domain/validation.rs "letopis:type=external;path=src/domain/validation.rs")
+[Document refresher](../../src/service/document_refresher.rs "letopis:type=external;path=src/service/document_refresher.rs")
+[Storage edge reads](../../src/storage/cache.rs "letopis:type=external;path=src/storage/cache.rs")
+
+[Earlier measured latencies](#measurements "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#measurements")
+[Earlier optimization mechanisms](#optimizations "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#optimizations")

@@ -53,6 +53,7 @@ Keep the DDD boundary explicit: entities and value objects own domain data, loca
 A name must state what the value is or what the operation does, readable on its own. Keep one name for one concept, never use a plural noun for one object (`files` for one filesystem, `storage` for one database), and never reuse one word for two different kinds of value in the same scope. Prefer standard programming and computer-science terms over invented or domain metaphors.
 
 - Name each value for what it contains, using its origin only as a qualifier. Use `source_hash` for the hash of addressed source bytes, `knowledge_hash` for the hash of knowledge text, `snapshot` for a Git tree, `current` for working-copy data, `source_address` for a source address and `line_range` for a line range. Do not substitute vague or invented labels such as `historical` or `selector` for these concepts. Apply this consistently to types, functions, parameters, variables and comments.
+- Do not use a bare relational or placeholder label (`owner`, `item`, `entry`, `record`, `value`, `data`, `input`, `arg`, `key`) as the complete name of a function, parameter, struct field, local variable or constant. Add the concrete entity, identity or schema term: `edges_by_source_id`, not `edges_by_owner`; `source_knowledge_id`, not `owner_id`; `reference_connection`, not `reference`. A role label is acceptable only when an external API or schema column fixes it, or when no other value in the same scope could be confused with it.
 
 ### Types, modules and files
 

@@ -1,0 +1,163 @@
+build,command,scope,operation,count
+baseline,check,whole_trace,close,95579
+baseline,check,whole_trace,execve,1
+baseline,check,whole_trace,faccessat,5
+baseline,check,whole_trace,fchmod,5
+baseline,check,whole_trace,fcntl,11020
+baseline,check,whole_trace,flock,2
+baseline,check,whole_trace,fstat,157237
+baseline,check,whole_trace,fsync,5
+baseline,check,whole_trace,ftruncate,3
+baseline,check,whole_trace,getcwd,6
+baseline,check,whole_trace,getdents64,12
+baseline,check,whole_trace,ioctl,1
+baseline,check,whole_trace,lseek,10013
+baseline,check,whole_trace,mkdirat,1
+baseline,check,whole_trace,mmap,721
+baseline,check,whole_trace,newfstatat,73977
+baseline,check,whole_trace,openat,84660
+baseline,check,whole_trace,ppoll,2
+baseline,check,whole_trace,pread64,8365
+baseline,check,whole_trace,pwrite64,2010
+baseline,check,whole_trace,read,20034
+baseline,check,whole_trace,readlinkat,45
+baseline,check,whole_trace,statx,11656
+baseline,check,whole_trace,unlinkat,8
+baseline,check,whole_trace,write,3
+baseline,check,capture_calls,ancestor close,10000
+baseline,check,capture_calls,ancestor fstat,10000
+baseline,check,capture_calls,ancestor newfstatat,40000
+baseline,check,capture_calls,ancestor openat,10000
+baseline,check,capture_calls,leaf close,10000
+baseline,check,capture_calls,leaf fstat,20000
+baseline,check,capture_calls,leaf lseek,10000
+baseline,check,capture_calls,leaf newfstatat,30000
+baseline,check,capture_calls,leaf openat,10000
+baseline,check,capture_calls,leaf read,20000
+baseline,check,capture_calls,leaf statx,10000
+baseline,check,capture_calls,root close,70000
+baseline,check,capture_calls,root fcntl,10000
+baseline,check,capture_calls,root fstat,120000
+baseline,check,capture_calls,root openat,60000
+baseline,check,live,capture_count,10000
+baseline,check,live,read_bytes,60000000
+baseline,status,whole_trace,close,90811
+baseline,status,whole_trace,execve,1
+baseline,status,whole_trace,faccessat,5
+baseline,status,whole_trace,fcntl,10104
+baseline,status,whole_trace,flock,2
+baseline,status,whole_trace,fstat,150347
+baseline,status,whole_trace,ftruncate,2
+baseline,status,whole_trace,getcwd,5
+baseline,status,whole_trace,getdents64,6
+baseline,status,whole_trace,ioctl,1
+baseline,status,whole_trace,lseek,10005
+baseline,status,whole_trace,mmap,613
+baseline,status,whole_trace,newfstatat,70116
+baseline,status,whole_trace,openat,80775
+baseline,status,whole_trace,ppoll,2
+baseline,status,whole_trace,pread64,8184
+baseline,status,whole_trace,pwrite64,2010
+baseline,status,whole_trace,read,20019
+baseline,status,whole_trace,readlinkat,36
+baseline,status,whole_trace,statx,11410
+baseline,status,whole_trace,unlinkat,2
+baseline,status,whole_trace,write,1
+baseline,status,capture_calls,ancestor close,10000
+baseline,status,capture_calls,ancestor fstat,10000
+baseline,status,capture_calls,ancestor newfstatat,40000
+baseline,status,capture_calls,ancestor openat,10000
+baseline,status,capture_calls,leaf close,10000
+baseline,status,capture_calls,leaf fstat,20000
+baseline,status,capture_calls,leaf lseek,10000
+baseline,status,capture_calls,leaf newfstatat,30000
+baseline,status,capture_calls,leaf openat,10000
+baseline,status,capture_calls,leaf read,20000
+baseline,status,capture_calls,leaf statx,10000
+baseline,status,capture_calls,root close,70000
+baseline,status,capture_calls,root fcntl,10000
+baseline,status,capture_calls,root fstat,120000
+baseline,status,capture_calls,root openat,60000
+baseline,status,live,capture_count,10000
+baseline,status,live,read_bytes,60000000
+candidate,check,whole_trace,close,75069
+candidate,check,whole_trace,execve,1
+candidate,check,whole_trace,faccessat,5
+candidate,check,whole_trace,fchmod,5
+candidate,check,whole_trace,fcntl,11020
+candidate,check,whole_trace,flock,2
+candidate,check,whole_trace,fstat,116217
+candidate,check,whole_trace,fsync,5
+candidate,check,whole_trace,ftruncate,3
+candidate,check,whole_trace,getcwd,6
+candidate,check,whole_trace,getdents64,12
+candidate,check,whole_trace,ioctl,1
+candidate,check,whole_trace,lseek,10013
+candidate,check,whole_trace,mkdirat,1
+candidate,check,whole_trace,mmap,721
+candidate,check,whole_trace,newfstatat,73977
+candidate,check,whole_trace,openat,64150
+candidate,check,whole_trace,ppoll,2
+candidate,check,whole_trace,pread64,8365
+candidate,check,whole_trace,pwrite64,2010
+candidate,check,whole_trace,read,20034
+candidate,check,whole_trace,readlinkat,45
+candidate,check,whole_trace,statx,11656
+candidate,check,whole_trace,unlinkat,8
+candidate,check,whole_trace,write,3
+candidate,check,capture_calls,ancestor close,10000
+candidate,check,capture_calls,ancestor fstat,10000
+candidate,check,capture_calls,ancestor newfstatat,40000
+candidate,check,capture_calls,ancestor openat,10000
+candidate,check,capture_calls,leaf close,10000
+candidate,check,capture_calls,leaf fstat,20000
+candidate,check,capture_calls,leaf lseek,10000
+candidate,check,capture_calls,leaf newfstatat,30000
+candidate,check,capture_calls,leaf openat,10000
+candidate,check,capture_calls,leaf read,20000
+candidate,check,capture_calls,leaf statx,10000
+candidate,check,capture_calls,root close,50000
+candidate,check,capture_calls,root fcntl,10000
+candidate,check,capture_calls,root fstat,80000
+candidate,check,capture_calls,root openat,40000
+candidate,check,live,capture_count,10000
+candidate,check,live,read_bytes,60000000
+candidate,status,whole_trace,close,70781
+candidate,status,whole_trace,execve,1
+candidate,status,whole_trace,faccessat,5
+candidate,status,whole_trace,fcntl,10104
+candidate,status,whole_trace,flock,2
+candidate,status,whole_trace,fstat,110287
+candidate,status,whole_trace,ftruncate,2
+candidate,status,whole_trace,getcwd,5
+candidate,status,whole_trace,getdents64,6
+candidate,status,whole_trace,ioctl,1
+candidate,status,whole_trace,lseek,10005
+candidate,status,whole_trace,mmap,613
+candidate,status,whole_trace,newfstatat,70116
+candidate,status,whole_trace,openat,60745
+candidate,status,whole_trace,ppoll,2
+candidate,status,whole_trace,pread64,8184
+candidate,status,whole_trace,pwrite64,2010
+candidate,status,whole_trace,read,20019
+candidate,status,whole_trace,readlinkat,36
+candidate,status,whole_trace,statx,11410
+candidate,status,whole_trace,unlinkat,2
+candidate,status,whole_trace,write,1
+candidate,status,capture_calls,ancestor close,10000
+candidate,status,capture_calls,ancestor fstat,10000
+candidate,status,capture_calls,ancestor newfstatat,40000
+candidate,status,capture_calls,ancestor openat,10000
+candidate,status,capture_calls,leaf close,10000
+candidate,status,capture_calls,leaf fstat,20000
+candidate,status,capture_calls,leaf lseek,10000
+candidate,status,capture_calls,leaf newfstatat,30000
+candidate,status,capture_calls,leaf openat,10000
+candidate,status,capture_calls,leaf read,20000
+candidate,status,capture_calls,leaf statx,10000
+candidate,status,capture_calls,root close,50000
+candidate,status,capture_calls,root fcntl,10000
+candidate,status,capture_calls,root fstat,80000
+candidate,status,capture_calls,root openat,40000
+candidate,status,live,capture_count,10000
+candidate,status,live,read_bytes,60000000
