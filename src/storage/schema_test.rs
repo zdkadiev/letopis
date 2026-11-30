@@ -51,6 +51,7 @@ fn accepts_keyword_case_without_ignoring_literal_case() {
         &mut connection,
         "create table t(value text check(value='A'))",
         1,
+        None,
     )
     .unwrap();
 
@@ -73,10 +74,11 @@ fn accepts_keyword_case_without_ignoring_literal_case() {
         .unwrap();
     // When / Then: changing a literal remains an incompatible schema.
     assert!(
-        super::bootstrap_schema(
+        bootstrap_schema(
             &mut distinct,
             "create table t(value text check(value='a')); pragma user_version=1",
-            1
+            1,
+            None
         )
         .is_err()
     );
@@ -122,7 +124,7 @@ fn waiting_initializer_rechecks_committed_schema_for_both_databases() {
         (CACHE_SCHEMA, CACHE_SCHEMA_VERSION),
         (VECTOR_SCHEMA, VECTOR_SCHEMA_VERSION),
     ] {
-        // Given a first initializer holding an uncommitted real schema.
+        // Given: a first initializer holding an uncommitted real schema.
         let root = TempDir::new().unwrap();
         let path = root.path().join("database");
         let mut owner = open_database(&path).unwrap();
@@ -141,7 +143,7 @@ fn waiting_initializer_rechecks_committed_schema_for_both_databases() {
                 contended.send(()).unwrap();
                 released.recv_timeout(Duration::from_secs(20)).unwrap();
             })));
-            bootstrap_schema(&mut waiter, sql, version)
+            bootstrap_schema(&mut waiter, sql, version, None)
         });
         // When: the waiter has observed no schema, then failed to take ownership.
         observed.recv_timeout(Duration::from_secs(20)).unwrap();
@@ -444,7 +446,11 @@ mod vector_index {
         let state_before = get_vector_state(&connection);
         connection.execute_batch("create trigger fail_rebuild before insert on vector_index_idx begin select raise(abort,'injected native failure'); end").unwrap();
         // When: vector index preparation encounters the injected native failure, then the fault is removed.
-        assert!(super::super::vector_index_prepare(&mut connection).is_err());
+        let reference_connection =
+            super::super::create_reference_database(super::VECTOR_SCHEMA).unwrap();
+        assert!(
+            super::super::vector_index_prepare(&mut connection, &reference_connection).is_err()
+        );
         // Then: rollback unloads the changed native model and preserves the old logical contents.
         assert!(connection.is_autocommit());
         assert_eq!(get_native_mode(&connection), "none");

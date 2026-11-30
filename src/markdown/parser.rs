@@ -1,7 +1,7 @@
 use super::{Diagnostic, DiagnosticKind};
 use crate::domain::{
-    Anchor, ByteSpan, Edge, EdgeTarget, EdgeType, Element, ElementMetadata, KnowledgeId, LineRange,
-    RepoPath, Sha256, SourceUri, TreeOid, ValueError,
+    Anchor, ByteSpan, EXTERNAL_EDGE_TYPE, Edge, EdgeTarget, EdgeType, Element, ElementMetadata,
+    KnowledgeId, LineRange, RepoPath, Sha256, SourceUri, TreeOid, ValueError,
 };
 use crate::service::{MarkdownCodec, ParsedElement, ParsedFile};
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
@@ -387,7 +387,7 @@ fn edge_build(
 ) -> Result<Edge, Diagnostic> {
     let (edge_type, address) =
         link_title_parse(title).map_err(|kind| Diagnostic::new_at(kind, range.clone()))?;
-    let target = if edge_type.as_str() == "external" {
+    let target = if edge_type.as_str() == EXTERNAL_EDGE_TYPE {
         SourceUri::parse(address).map(EdgeTarget::Source)
     } else {
         KnowledgeId::parse(address).map(EdgeTarget::Knowledge)

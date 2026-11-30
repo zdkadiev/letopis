@@ -1,4 +1,4 @@
-use super::utils::{get_owner_path_by_id, map_document_error_to_command_error};
+use super::utils::{get_knowledge_path_by_id, map_document_error_to_command_error};
 use super::{
     CacheDatabase, CommandError, CommandErrorKind, CommandProblem, CommandResult, DiffElement,
     DiffReport, DiffRequest, DiffSource, DiffSourceState, DocumentError, FileErrorKind, FileReader,
@@ -307,7 +307,7 @@ impl Findings {
             .entry(owner.id.clone())
             .or_insert_with(|| DiffElement {
                 element_id: owner.id.clone(),
-                path: get_owner_path_by_id(&owner.id).to_owned(),
+                path: get_knowledge_path_by_id(&owner.id).to_owned(),
                 lines: owner.lines,
                 source_snapshot: owner.source_snapshot.clone(),
                 sources: Vec::new(),

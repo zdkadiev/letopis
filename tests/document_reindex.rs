@@ -1,11 +1,91 @@
 mod support;
 use letopis::{
     domain::Sha256,
-    service::{NodeMetadata, Refresher},
+    service::{DocumentErrorKind, NodeMetadata, Refresher},
     wire_document_refresher,
 };
+use rusqlite::Connection;
 use std::{fs, os::unix::fs::symlink};
 use support::documents::{DocumentRepo, build_external, build_whole};
+
+#[test]
+fn canonical_edge_order_determines_the_first_publication_failure() {
+    // Given: a source-kind node declares a missing knowledge identity and an edge conflicting with z.md.
+    let repo = DocumentRepo::new();
+    repo.write("z.md", build_whole(2, "ExistingToken"));
+    let mut service = wire_document_refresher(repo.get_root()).unwrap();
+    let initial_outcome = service.refresh(&[]).unwrap();
+    let db = Connection::open(repo.get_root().join(".letopis/cache.db")).unwrap();
+    seed_edge_source(&db, &["./z.md", "a.txt"]);
+
+    // When: the stored spellings sort differently after conversion to canonical identities.
+    let error = service.reindex(&[]).unwrap_err();
+
+    // Then: a.txt reports the missing knowledge identity first and the failed rebuild rolls back.
+    assert_eq!(error.get_kind(), DocumentErrorKind::InternalError);
+    assert_eq!(repo.get_state().revision, initial_outcome.revision);
+}
+
+#[test]
+fn canonical_edge_aliases_from_storage_and_new_text_are_published_once() {
+    // Given: stored aliases and a new knowledge element declare the same canonical source.
+    let repo = DocumentRepo::new();
+    let mut service = wire_document_refresher(repo.get_root()).unwrap();
+    service.refresh(&[]).unwrap();
+    let db = Connection::open(repo.get_root().join(".letopis/cache.db")).unwrap();
+    seed_edge_source(&db, &["./a.txt", "folder/../a.txt"]);
+    repo.write(
+        "declarer.md",
+        build_external(2, "a.txt", "NewDeclarerToken"),
+    );
+
+    // When: the new projection gives the existing source node a knowledge identity.
+    let outcome = service.refresh(&[]).unwrap();
+
+    // Then: exactly one resolved declaration is inserted for the canonical target.
+    assert_eq!(outcome.files_updated, 1);
+    let edge_count: i64 = db
+        .query_row("select count(*) from edges", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(edge_count, 1);
+}
+
+#[test]
+fn normalized_stored_edge_source_and_new_knowledge_link_publish_one_canonical_edge() {
+    // Given: a source-kind node declares a knowledge declaration under an aliased spelling.
+    let repo = DocumentRepo::new();
+    repo.write("z.md", build_whole(1, "TargetToken"));
+    let mut service = wire_document_refresher(repo.get_root()).unwrap();
+    let initial_outcome = service.refresh(&[]).unwrap();
+    let db = Connection::open(repo.get_root().join(".letopis/cache.db")).unwrap();
+    db.execute(
+        "insert into nodes(uri, kind, created_at) values ('./declarer.md', 'source', 1)",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "insert into edges(source_id, target_id, type)
+         select declarer.id, target.id, 'includes' from nodes declarer, nodes target
+         where declarer.uri = './declarer.md' and target.uri = 'z.md'",
+        [],
+    )
+    .unwrap();
+    repo.write(
+        "declarer.md",
+        build_whole(2, "[target](z.md \"letopis:type=includes;path=z.md\")"),
+    );
+
+    // When: the new file declares the same link with the canonical source spelling.
+    let outcome = service.refresh(&[]).unwrap();
+
+    // Then: the canonical source's declaration is written once and the publication advances.
+    assert_eq!(outcome.revision, initial_outcome.revision + 1);
+    let edge_count: i64 = db.query_row(
+        "select count(*) from edges join nodes on nodes.id = edges.source_id where nodes.uri = 'declarer.md'",
+        [], |row| row.get(0)
+    ).unwrap();
+    assert_eq!(edge_count, 1);
+}
 
 #[test]
 fn reindex_preserves_invalid_owner_and_publishes_other_file() {
@@ -150,4 +230,20 @@ fn reindex_source_capture_error_rolls_back_every_file() {
     assert_eq!(repo.search("AlphaToken"), ["a.md"]);
     assert_eq!(repo.search("BravoToken"), ["b.md"]);
     assert!(repo.search("ChangedToken").is_empty());
+}
+
+fn seed_edge_source(db: &Connection, target_uris: &[&str]) {
+    db.execute(
+        "insert into nodes(uri, kind, created_at) values ('declarer.md', 'source', 1)",
+        [],
+    )
+    .unwrap();
+    let source_id = db.last_insert_rowid();
+    for target_uri in target_uris {
+        db.execute(
+            "insert into unresolved_edges(source_id, target_uri, type) values (?1, ?2, 'external')",
+            (source_id, target_uri),
+        )
+        .unwrap();
+    }
 }

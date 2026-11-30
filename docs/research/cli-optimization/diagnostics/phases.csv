@@ -1,0 +1,13 @@
+command,phase,elapsed_s_in_phase_group,vm_hwm_kib,vm_rss_kib
+status,nodes,0.225244,71472,71472
+status,edges,0.880372,70816,39440
+status,graph,0.909594,70816,37984
+status,owners,0.059547,70816,37984
+status,bindings,0.186610,132192,132192
+status,provenance,2.207077,132560,132560
+check,nodes,0.229836,72608,72608
+check,edges,0.877039,71840,41088
+check,graph,0.904212,71840,39152
+check,owners,0.058832,71840,39152
+check,bindings,0.192235,133296,133296
+check,provenance,2.240698,133536,133536

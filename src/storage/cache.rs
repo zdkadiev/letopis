@@ -12,22 +12,27 @@ use super::{
 };
 use crate::{
     domain::{
-        Edge, EdgeTarget, EdgeType, ElementKind, INCLUDES_EDGE_TYPE, KnowledgeId, LineRange,
-        RepoPath, Sha256, SourceUri, TreeOid, ValueError,
+        EXTERNAL_EDGE_TYPE, Edge, EdgeTarget, EdgeType, ElementKind, INCLUDES_EDGE_TYPE,
+        KnowledgeId, LineRange, RepoPath, Sha256, SourceUri, TreeOid, ValueError,
     },
     service::{
         CacheDatabase, ElementAddress, EmbeddingFailure, EmbeddingWork, FileRow, GraphNeighbor,
-        GraphNodeKey, GraphNodeRef, GraphRead, KnowledgeMetadata, NEIGHBOR_PAGE_QUANTUM,
-        NeighborDirection, NeighborPageRequest, NodeMetadata, QueryError, SourceMetadata,
-        StorageError, StorageErrorKind, StorageRead, StorageResult, StoredNode, TextMatch,
-        TransactionError, TransactionRequirement, TraversalMode, VectorMatch, VectorOutcome,
+        GraphNodeKey, GraphNodeRef, GraphRead, KnowledgeMetadata, KnowledgeProvenance,
+        NEIGHBOR_PAGE_QUANTUM, NeighborDirection, NeighborPageRequest, NodeMetadata, QueryError,
+        SourceMetadata, StorageError, StorageErrorKind, StorageRead, StorageResult, StoredNode,
+        TextMatch, TransactionError, TransactionRequirement, TraversalMode, VectorMatch,
+        VectorOutcome,
     },
 };
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use sea_query::{
     Expr, ExprTrait, Iden, JoinType, OnConflict, Order, Query, SelectStatement, UnionType, Value,
 };
-use std::{cell::Cell, collections::BTreeSet, num::NonZeroUsize};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, BTreeSet},
+    num::NonZeroUsize,
+};
 
 pub(super) const SOURCE_KIND: &str = "source";
 const VERTEX_KIND: &str = "vertex";
@@ -296,7 +301,10 @@ impl CacheDatabase for CacheStorage {
                 .returning_col(Nodes::Id)
                 .to_owned();
             let (sql, values) = build_query(&query)?;
-            db.query_row(&sql, params_from_iter(values), |row| row.get(0))
+            db.prepare_cached(&sql)
+                .and_then(|mut statement| {
+                    statement.query_row(params_from_iter(values), |row| row.get(0))
+                })
                 .map_err(map_mutation_error_to_storage_error)
         })();
         self.record(result)
@@ -334,14 +342,8 @@ impl CacheDatabase for CacheStorage {
                 StorageError::new(StorageErrorKind::NotFound, "knowledge metadata is absent")
             })?;
             let (sql, values) = build_query(
-                Query::delete()
-                    .from_table(TextIndex::Table)
-                    .and_where(Expr::col(TextIndex::Rowid).eq(row)),
-            )?;
-            db.execute(&sql, params_from_iter(values))
-                .map_err(map_mutation_error_to_storage_error)?;
-            let (sql, values) = build_query(
                 Query::insert()
+                    .replace()
                     .into_table(TextIndex::Table)
                     .columns([TextIndex::Rowid, TextIndex::Text])
                     .values([Expr::val(row), Expr::val(text)])
@@ -512,8 +514,61 @@ impl StorageRead for CacheStorage {
         Ok(nodes)
     }
 
+    fn nodes_get_provenance_by_kind(&self) -> StorageResult<Vec<KnowledgeProvenance>> {
+        let db = self.get_connection()?;
+        let (sql, values) = build_query(
+            Query::select()
+                .columns([Nodes::Uri, Nodes::SourceSnapshot])
+                .from(Nodes::Table)
+                .and_where(Expr::col(Nodes::Kind).ne(SOURCE_KIND))
+                .order_by(Nodes::Uri, Order::Asc),
+        )?;
+        let mut statement = db.prepare(&sql)?;
+        let mut rows = statement.query(params_from_iter(values))?;
+        let mut knowledge_provenance = Vec::new();
+        while let Some(row) = rows.next()? {
+            let uri: String = row.get(0)?;
+            let source_snapshot: Option<String> = row.get(1)?;
+            knowledge_provenance.push(KnowledgeProvenance {
+                id: KnowledgeId::parse(&uri)?,
+                source_snapshot: source_snapshot.as_deref().map(TreeOid::parse).transpose()?,
+            });
+        }
+        Ok(knowledge_provenance)
+    }
+
     fn edges_get_by_source_id(&self, source_id: Option<&KnowledgeId>) -> StorageResult<Vec<Edge>> {
-        edges_get_by_source_id(self.get_connection()?, source_id)
+        let mut edges = Vec::new();
+        edges_get_by_source_id(self.get_connection()?, source_id, &mut |edge| {
+            edges.push(edge);
+        })?;
+        Ok(edges)
+    }
+
+    fn edges_get(&self, operation: &mut dyn FnMut(&Edge)) -> StorageResult<()> {
+        edges_get_by_source_id(self.get_connection()?, None, &mut |edge| operation(&edge))
+    }
+
+    fn edges_get_by_type(&self) -> StorageResult<BTreeMap<KnowledgeId, Vec<SourceUri>>> {
+        let db = self.get_connection()?;
+        let mut resolved = build_resolved_query();
+        resolved.and_where(Expr::col((Edges::Table, Edges::Type)).eq(EXTERNAL_EDGE_TYPE));
+        let mut unresolved = build_unresolved_query();
+        unresolved.and_where(Expr::col(UnresolvedEdges::Type).eq(EXTERNAL_EDGE_TYPE));
+        resolved.union(UnionType::All, unresolved);
+        let (sql, values) = build_query(&resolved)?;
+        let mut statement = db.prepare(&sql)?;
+        let mut rows = statement.query(params_from_iter(values))?;
+        let mut source_uris_by_source_id: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let source_id: String = row.get(0)?;
+            let source_uri: String = row.get(1)?;
+            source_uris_by_source_id
+                .entry(KnowledgeId::parse(&source_id)?)
+                .or_insert_with(|| Vec::with_capacity(1))
+                .push(SourceUri::parse(&source_uri)?);
+        }
+        Ok(source_uris_by_source_id)
     }
 
     fn files_get_by_path(&self, path: &RepoPath) -> StorageResult<Option<FileRow>> {
@@ -985,24 +1040,27 @@ fn insert_edge(db: &Connection, edge: &Edge) -> StorageResult<()> {
             })?;
     }
     let (sql, values) = build_query(&query)?;
-    db.execute(&sql, params_from_iter(values))
+    db.prepare_cached(&sql)
+        .and_then(|mut statement| statement.execute(params_from_iter(values)))
         .map_err(map_mutation_error_to_storage_error)?;
     Ok(())
 }
 
-/// Returns resolved and unresolved declarations ordered by source URI, target URI and type.
+/// Visits resolved and unresolved declarations ordered by source URI, target URI and type.
 ///
 /// # Arguments
 ///
 /// * `db` — the read connection holding an active scope.
 /// * `source_id` — the optional source filter; `None` returns declarations from every source.
+/// * `operation` — Operation receiving each decoded declaration in order.
 ///
 /// # Errors
 /// Reports query failures or invalid persisted domain values.
 fn edges_get_by_source_id(
     db: &Connection,
     source_id: Option<&KnowledgeId>,
-) -> StorageResult<Vec<Edge>> {
+    operation: &mut dyn FnMut(Edge),
+) -> StorageResult<()> {
     let mut resolved = build_resolved_query();
     let mut unresolved = build_unresolved_query();
     if let Some(source_id) = source_id {
@@ -1021,11 +1079,10 @@ fn edges_get_by_source_id(
     let (sql, values) = build_query(&resolved)?;
     let mut statement = db.prepare(&sql)?;
     let mut rows = statement.query(params_from_iter(values))?;
-    let mut edges = Vec::new();
     while let Some(row) = rows.next()? {
-        edges.push(decode_edge(row)?);
+        operation(decode_edge(row)?);
     }
-    Ok(edges)
+    Ok(())
 }
 
 /// Removes both declaration representations owned by a source; unknown owners are a no-op.
@@ -1212,7 +1269,9 @@ fn verify_no_duplicate(
         .to_owned();
     let (sql, values) =
         build_query(Query::select().expr(Expr::exists(resolved).or(Expr::exists(unresolved))))?;
-    let is_duplicate: bool = db.query_row(&sql, params_from_iter(values), |row| row.get(0))?;
+    let is_duplicate: bool = db
+        .prepare_cached(&sql)?
+        .query_row(params_from_iter(values), |row| row.get(0))?;
     if is_duplicate {
         return Err(StorageError::new(
             StorageErrorKind::InvalidRequest,
@@ -1275,7 +1334,7 @@ fn decode_edge(row: &Row<'_>) -> StorageResult<Edge> {
     let source: String = row.get(0)?;
     let target: String = row.get(1)?;
     let edge_type: String = row.get(2)?;
-    let target = if edge_type == "external" {
+    let target = if edge_type == EXTERNAL_EDGE_TYPE {
         EdgeTarget::Source(SourceUri::parse(&target).map_err(|error| {
             StorageError::new_with_cause(
                 StorageErrorKind::InternalError,
@@ -1369,7 +1428,8 @@ fn nodes_get_id_by_uri(db: &Connection, uri: &str) -> StorageResult<Option<i64>>
             .from(Nodes::Table)
             .and_where(Expr::col(Nodes::Uri).eq(uri)),
     )?;
-    db.query_row(&sql, params_from_iter(values), |row| row.get(0))
+    db.prepare_cached(&sql)?
+        .query_row(params_from_iter(values), |row| row.get(0))
         .optional()
         .map_err(StorageError::from)
 }
@@ -1471,7 +1531,6 @@ fn nodes_get_by_source_snapshot() -> SelectStatement {
         .column(Nodes::SourceSnapshot)
         .from(Nodes::Table)
         .and_where(Expr::col(Nodes::SourceSnapshot).is_not_null())
-        .order_by(Nodes::SourceSnapshot, Order::Asc)
         .to_owned()
 }
 

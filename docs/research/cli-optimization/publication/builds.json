@@ -1,0 +1,67 @@
+{
+  "base": {
+    "sha256": "c04c45b9f701d40a17f86b09f5890248390fe21b1a619cd5f26069ef2c6f2da2",
+    "bytes": 11671784,
+    "commit": "9ec20620d62d7a9ac6b770fe7b0a0064e7117731"
+  },
+  "cached": {
+    "sha256": "1793220c2f337b817b9b347d13fd8f787d65bfdbfef5adeb1d9299fab8bb01ca",
+    "bytes": 11683448,
+    "commit": "d1633269e83249174a3b9cf928f5e77db4ce7bcf"
+  },
+  "compact": {
+    "sha256": "b08707f5f54c95c831641f9af183023601cc444d832bc925f312cf518925e6a6",
+    "bytes": 11684976,
+    "variant": "d163326 plus compact-metadata.patch"
+  },
+  "count-base": {
+    "sha256": "da6707008da5a9f34397b4a47517e0f1b9c3d041b7448c3ef2ad815b88db8d6c",
+    "bytes": 11670360,
+    "variant": "9ec2062 plus count-work.py"
+  },
+  "count-ranges": {
+    "sha256": "05e42f9e03b2faf0b0f49351b839bbfda138f1ac5ebfc9b5f0ffd1aff644811e",
+    "bytes": 11679216,
+    "variant": "a33f1b2 plus count-work.py"
+  },
+  "fts": {
+    "sha256": "15d7a7d93cc9c15943240bdc054838c45ce2f8d0a9061ac53e70fe6759ba5c07",
+    "bytes": 11686216,
+    "commit": "57ae7b27ece1e9eb99276d57c80c92253288dad3"
+  },
+  "fts-cache": {
+    "sha256": "21c8400dda767148e51a8b7e13ff7bb8536f7f6d3453d644139990a1195b5f18",
+    "bytes": 11684800,
+    "variant": "57ae7b2 plus extra-statements.patch"
+  },
+  "lookup": {
+    "sha256": "8ad918f0f507b80fe844eea04bd1673a2974ac70f0740a5f3f73f919209d74b5",
+    "bytes": 11668320,
+    "commit": "0982266f936df88147a34d9d6120685ec0084c53"
+  },
+  "owner": {
+    "sha256": "893820f56417338d132e123d6d6b0cdbe2ba8af0bc5fafdd25ddf1f9624f4fe6",
+    "bytes": 11674736,
+    "variant": "preview of bd4b11d before extracting the shared source URI filter"
+  },
+  "owner-final": {
+    "sha256": "0075517e509c932db6296625f4980d07da1def59823694b219d839dd2cd50916",
+    "bytes": 11669904,
+    "commit": "bd4b11d2d11e6a44e10cf4aab86535ee33a67f32"
+  },
+  "ranges": {
+    "sha256": "1f21a2143925583bbe0955466fa29d46d56fc8e759df50d289ab938ed7508507",
+    "bytes": 11673136,
+    "commit": "a33f1b2a48a99d8ff56a370c26300f8150457cbb"
+  },
+  "sparse": {
+    "sha256": "16306965acbbc8dda04f10f482abbc89429debe7b92be37fe3e7b3763f5fd5b6",
+    "bytes": 11684672,
+    "commit": "710b188f04d5228dc010b1e3bed5a49f9b2643a5"
+  },
+  "canonical": {
+    "sha256": "cbcc150f9be862264386cfc604cfdc6a00a2cccf33e65698f884dc85efbaea80",
+    "bytes": 11684120,
+    "commit": "2758295c0dcb28d0ea8d09a2a5e445865425583e"
+  }
+}

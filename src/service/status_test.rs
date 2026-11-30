@@ -812,7 +812,7 @@ fn build_service<'a>(
     }
 }
 
-use crate::service::cache_test_support::{delegate_cache_writes, delegate_graph_reads};
+use crate::service::test_utils::{delegate_cache_writes, delegate_graph_reads};
 
 impl StorageRead for Reads {
     fn nodes_get_by_kind(&self) -> StorageResult<u64> {
@@ -869,8 +869,24 @@ impl StorageRead for Reads {
         StorageRead::nodes_get(&self.inner)
     }
 
+    fn nodes_get_provenance_by_kind(
+        &self,
+    ) -> StorageResult<Vec<crate::service::KnowledgeProvenance>> {
+        self.inner.nodes_get_provenance_by_kind()
+    }
+
     fn edges_get_by_source_id(&self, source_id: Option<&KnowledgeId>) -> StorageResult<Vec<Edge>> {
         StorageRead::edges_get_by_source_id(&self.inner, source_id)
+    }
+
+    fn edges_get(&self, operation: &mut dyn FnMut(&Edge)) -> StorageResult<()> {
+        self.inner.edges_get(operation)
+    }
+
+    fn edges_get_by_type(
+        &self,
+    ) -> StorageResult<std::collections::BTreeMap<KnowledgeId, Vec<crate::domain::SourceUri>>> {
+        self.inner.edges_get_by_type()
     }
 
     fn files_get_by_path(&self, path: &RepoPath) -> StorageResult<Option<FileRow>> {

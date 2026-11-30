@@ -14,6 +14,7 @@ use crate::domain::{
     Edge, EdgeTarget, KnowledgeId, RepoPath, Sha256, SourceUri, TreeOid, derive_element_kind,
 };
 use crate::utils::INDEX_LOCK_PATH;
+use std::ops::Bound::{Included, Unbounded};
 use std::path::Path;
 use std::{fmt, rc::Rc};
 
@@ -89,10 +90,15 @@ struct FileProjection<'a> {
 }
 
 struct EffectiveGraph {
-    knowledge: BTreeMap<KnowledgeId, KnowledgeMetadata>,
-    edges: BTreeSet<Edge>,
+    knowledge_by_id: BTreeMap<KnowledgeId, PublishedKnowledgeMetadata>,
+    edges_by_source_id: BTreeMap<KnowledgeId, Vec<Edge>>,
     touched_sources: BTreeSet<SourceUri>,
-    changed_owners: BTreeSet<KnowledgeId>,
+    changed_source_ids: BTreeSet<KnowledgeId>,
+}
+
+struct PublishedKnowledgeMetadata {
+    created_at: u64,
+    source_snapshot: Option<TreeOid>,
 }
 
 #[derive(Clone, Copy)]
@@ -169,7 +175,19 @@ impl<
 {
     fn refresh(&mut self, paths: &[RepoPath]) -> DocumentResult<RefreshOutcome> {
         let preliminary = self.get_file_state()?;
-        if preliminary.revision != 0 {
+        let lock_path = Path::new(INDEX_LOCK_PATH);
+        // Retention always needs the lock. A failed or contended speculative attempt
+        // falls back to normal discovery, then a fresh blocking acquisition below.
+        // This preserves discovery errors before any wait or authoritative lock error.
+        let lock = if preliminary.revision != 0 && !preliminary.source_snapshots.is_empty() {
+            self.filesystem
+                .lock_try_acquire_by_path(lock_path)
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        if preliminary.revision != 0 && lock.is_none() {
             let delta = self.detect_changes(&preliminary, PublicationMode::Incremental, paths)?;
             if delta.is_empty() && preliminary.source_snapshots.is_empty() {
                 #[cfg(test)]
@@ -184,10 +202,13 @@ impl<
         #[cfg(test)]
         reach_checkpoint("detected");
         drop(preliminary);
-        let _lock = self
-            .filesystem
-            .lock_acquire_by_path(Path::new(INDEX_LOCK_PATH))
-            .map_err(map_file_error_to_document_error)?;
+        let _lock = match lock {
+            Some(lock) => lock,
+            None => self
+                .filesystem
+                .lock_acquire_by_path(lock_path)
+                .map_err(map_file_error_to_document_error)?,
+        };
         #[cfg(test)]
         reach_checkpoint("locked");
         self.publish_current(
@@ -392,6 +413,7 @@ impl<
                     graph.apply(&prepared);
                     outcome = publication.publish_projection(prepared, outcome)?;
                 }
+                graph.canonicalize_edges();
                 publication.reconcile_sources(&graph)?;
                 publication.publish_edges(&graph)?;
                 self.verify_excluded_candidates(&excluded, paths)?;
@@ -641,10 +663,8 @@ impl BasisPreflight {
                 .edges
                 .iter()
                 .filter(|edge| edge.get_source() == &id)
-                .filter_map(|edge| match edge.get_target() {
-                    EdgeTarget::Source(uri) => Some(uri.clone()),
-                    EdgeTarget::Knowledge(_) => None,
-                })
+                .filter_map(get_source_target_uri)
+                .cloned()
                 .collect();
             self.bases.push(PreparedBasis {
                 source_snapshot,
@@ -729,15 +749,13 @@ impl<F: FileReader + FileLocker, M: MarkdownCodec, P, C: CacheDatabase>
     /// # Errors
     /// Reports conflicting source addresses, unsafe captures and storage write failures.
     fn reconcile_sources(&self, graph: &EffectiveGraph) -> DocumentResult<()> {
-        let references = graph.collect_source_references()?;
-        let mut paths: BTreeMap<RepoPath, Vec<(SourceUri, u64)>> = BTreeMap::new();
+        let created_at_by_source_uri = graph.collect_created_at_by_source_uri()?;
+        let mut sources_by_path: BTreeMap<RepoPath, Vec<(SourceUri, u64)>> = BTreeMap::new();
         for uri in &graph.touched_sources {
-            if !references.contains_key(uri)
-                && !graph.knowledge.keys().any(|id| id.as_str() == uri.as_str())
-            {
-                self.cache.delete_node(&EdgeTarget::Source(uri.clone()))?;
-            }
-            let Some(&created_at) = references.get(uri) else {
+            let Some(&created_at) = created_at_by_source_uri.get(uri) else {
+                if !graph.knowledge_by_id.contains_key(uri.as_str()) {
+                    self.cache.delete_node(&EdgeTarget::Source(uri.clone()))?;
+                }
                 continue;
             };
             let Some(local) = uri.get_local() else {
@@ -750,12 +768,12 @@ impl<F: FileReader + FileLocker, M: MarkdownCodec, P, C: CacheDatabase>
                     }))?;
                 continue;
             };
-            paths
+            sources_by_path
                 .entry(local.get_path().clone())
                 .or_default()
                 .push((uri.clone(), created_at));
         }
-        for (path, sources) in paths {
+        for (path, sources) in sources_by_path {
             self.publish_source_group(&path, sources)?;
         }
         Ok(())
@@ -790,20 +808,25 @@ impl<F: FileReader + FileLocker, M: MarkdownCodec, P, C: CacheDatabase>
 }
 
 impl<F, M, P, C: CacheDatabase> DocumentPublication<'_, F, M, P, C> {
-    /// Writes final edges for changed owners after all nodes and sources exist.
+    /// Writes final edges for changed source IDs after all nodes and sources exist.
     ///
-    /// Unchanged owners keep their edges for storage to reconcile at commit.
+    /// Unchanged source IDs keep their edges for storage to reconcile at commit.
     ///
     /// # Arguments
     ///
-    /// * `graph` — Effective graph with the final edges and the owners changed by this
+    /// * `graph` — Effective graph with the final edges and the source IDs changed by this
     ///   publication.
     ///
     /// # Errors
     /// Reports write failures, leaving the caller's transaction unpublished.
     fn publish_edges(&self, graph: &EffectiveGraph) -> DocumentResult<()> {
-        for edge in &graph.edges {
-            if graph.changed_owners.contains(edge.get_source()) {
+        for source_id in &graph.changed_source_ids {
+            for edge in graph
+                .edges_by_source_id
+                .get(source_id)
+                .into_iter()
+                .flatten()
+            {
                 self.cache
                     .edges_save_by_source_id_and_target_id_and_type(edge)?;
             }
@@ -882,19 +905,40 @@ impl PreparedProjection {
 
 impl EffectiveGraph {
     fn from_storage(cache: &dyn StorageRead) -> DocumentResult<Self> {
-        let knowledge = cache
+        let knowledge_by_id: BTreeMap<_, _> = cache
             .nodes_get()?
             .into_iter()
             .filter_map(|row| match row.metadata {
-                NodeMetadata::Knowledge(node) => Some((node.id.clone(), node)),
+                NodeMetadata::Knowledge(node) => Some((
+                    node.id,
+                    PublishedKnowledgeMetadata {
+                        created_at: node.created_at,
+                        source_snapshot: node.source_snapshot,
+                    },
+                )),
                 NodeMetadata::Source(_) => None,
             })
             .collect();
+        let mut edges_by_source_id: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for edge in cache.edges_get_by_source_id(None)? {
+            // Stored knowledge-target declarations stay in SQL for unchanged source IDs.
+            // A replaced source ID clears its old declarations before publishing its new ones.
+            if matches!(edge.get_target(), EdgeTarget::Knowledge(_))
+                && knowledge_by_id.contains_key(edge.get_source())
+            {
+                continue;
+            }
+
+            edges_by_source_id
+                .entry(edge.get_source().clone())
+                .or_default()
+                .push(edge);
+        }
         Ok(Self {
-            knowledge,
-            edges: cache.edges_get_by_source_id(None)?.into_iter().collect(),
+            knowledge_by_id,
+            edges_by_source_id,
             touched_sources: BTreeSet::new(),
-            changed_owners: BTreeSet::new(),
+            changed_source_ids: BTreeSet::new(),
         })
     }
 
@@ -906,25 +950,13 @@ impl EffectiveGraph {
     ///
     /// * `paths` — Refresh selection whose declared sources are marked.
     fn mark_sources_by_paths(&mut self, paths: &[RepoPath]) {
-        self.touched_sources
-            .extend(self.edges.iter().filter_map(|edge| {
-                match edge.get_target() {
-                    EdgeTarget::Source(uri)
-                        if is_selected_path(
-                            edge.get_source()
-                                .as_str()
-                                .split('#')
-                                .next()
-                                .unwrap_or_default()
-                                .as_bytes(),
-                            paths,
-                        ) =>
-                    {
-                        Some(uri.clone())
-                    }
-                    EdgeTarget::Source(_) | EdgeTarget::Knowledge(_) => None,
-                }
-            }));
+        for (source_id, edges) in &self.edges_by_source_id {
+            let knowledge_path = source_id.as_str().split('#').next().unwrap_or_default();
+            if is_selected_path(knowledge_path.as_bytes(), paths) {
+                self.touched_sources
+                    .extend(edges.iter().filter_map(get_source_target_uri).cloned());
+            }
+        }
     }
 
     /// Returns every declared snapshot root in the current knowledge graph.
@@ -934,76 +966,111 @@ impl EffectiveGraph {
     /// * `excluded` — Paths whose knowledge must not contribute snapshot roots.
     fn get_source_snapshots_by_excluded_paths(
         &self,
-        excluded: &BTreeSet<RepoPath>,
+        excluded_paths: &BTreeSet<RepoPath>,
     ) -> BTreeSet<TreeOid> {
-        let paths: BTreeSet<_> = excluded.iter().map(RepoPath::as_str).collect();
-        self.knowledge
-            .values()
-            .filter(|node| !paths.contains(node.id.as_str().split('#').next().unwrap_or_default()))
-            .filter_map(|node| node.source_snapshot.clone())
+        let excluded_path_names: BTreeSet<_> =
+            excluded_paths.iter().map(RepoPath::as_str).collect();
+        self.knowledge_by_id
+            .iter()
+            .filter(|(id, _)| {
+                !excluded_path_names.contains(id.as_str().split('#').next().unwrap_or_default())
+            })
+            .filter_map(|(_, published_knowledge)| published_knowledge.source_snapshot.clone())
             .collect()
     }
 
     fn apply(&mut self, prepared: &PreparedProjection) {
-        self.changed_owners.extend(prepared.cleared.iter().cloned());
-        self.edges.retain(|edge| {
-            if prepared.cleared.contains(edge.get_source()) {
-                if let EdgeTarget::Source(uri) = edge.get_target() {
-                    self.touched_sources.insert(uri.clone());
-                }
-                false
-            } else {
-                true
+        self.changed_source_ids
+            .extend(prepared.cleared.iter().cloned());
+        for source_id in &prepared.cleared {
+            if let Some(edges) = self.edges_by_source_id.remove(source_id) {
+                self.touched_sources
+                    .extend(edges.iter().filter_map(get_source_target_uri).cloned());
             }
-        });
+        }
         for id in &prepared.removed {
-            self.knowledge.remove(id);
+            self.knowledge_by_id.remove(id);
         }
         for text in &prepared.search {
-            self.changed_owners.insert(text.metadata.id.clone());
-            self.knowledge
-                .insert(text.metadata.id.clone(), text.metadata.clone());
+            self.changed_source_ids.insert(text.metadata.id.clone());
+            self.knowledge_by_id.insert(
+                text.metadata.id.clone(),
+                PublishedKnowledgeMetadata {
+                    created_at: text.metadata.created_at,
+                    source_snapshot: text.metadata.source_snapshot.clone(),
+                },
+            );
         }
         for edge in &prepared.edges {
             if let EdgeTarget::Source(uri) = edge.get_target() {
                 self.touched_sources.insert(uri.clone());
             }
-            self.edges.insert(edge.clone());
+            self.edges_by_source_id
+                .entry(edge.get_source().clone())
+                .or_default()
+                .push(edge.clone());
+        }
+    }
+
+    fn canonicalize_edges(&mut self) {
+        // SQLite orders stored spellings. Parsing aliases can change their order and
+        // make a stored declaration equal to one introduced by the current projection.
+        for edges in self.edges_by_source_id.values_mut() {
+            edges.sort_unstable();
+            edges.dedup();
         }
     }
 
     fn get_file_ids_by_path(&self, path: &RepoPath) -> Vec<KnowledgeId> {
-        self.knowledge
-            .keys()
-            .filter(|id| id.as_str().split('#').next() == Some(path.as_str()))
+        // Punctuation in another filename can sort between the whole file and its anchors.
+        let whole_file_id = self
+            .knowledge_by_id
+            .get_key_value(path.as_str())
+            .map(|(id, _)| id);
+        let prefix = format!("{}#", path.as_str());
+        let anchored_ids = self
+            .knowledge_by_id
+            .range::<str, _>((Included(prefix.as_str()), Unbounded))
+            .take_while(|(id, _)| id.as_str().starts_with(&prefix))
+            .map(|(id, _)| id);
+        whole_file_id
+            .into_iter()
+            .chain(anchored_ids)
             .cloned()
             .collect()
     }
 
-    fn collect_source_references(&self) -> DocumentResult<BTreeMap<SourceUri, u64>> {
-        let mut references = BTreeMap::new();
-        for edge in &self.edges {
+    fn collect_created_at_by_source_uri(&self) -> DocumentResult<BTreeMap<SourceUri, u64>> {
+        let mut created_at_by_source_uri = BTreeMap::new();
+        for edge in self.edges_by_source_id.values().flatten() {
             let EdgeTarget::Source(uri) = edge.get_target() else {
                 continue;
             };
-            if self.knowledge.keys().any(|id| id.as_str() == uri.as_str()) {
+            if self.knowledge_by_id.contains_key(uri.as_str()) {
                 return Err(DocumentError::new(
                     DocumentErrorKind::InvalidRequest,
                     "source address conflicts with a knowledge element",
                 ));
             }
-            let knowledge = self
-                .knowledge
+            let published_knowledge = self
+                .knowledge_by_id
                 .get(edge.get_source())
                 .ok_or_else(build_documents_changed_error)?;
-            references
+            created_at_by_source_uri
                 .entry(uri.clone())
                 .and_modify(|created: &mut u64| {
-                    *created = (*created).min(knowledge.created_at);
+                    *created = (*created).min(published_knowledge.created_at);
                 })
-                .or_insert(knowledge.created_at);
+                .or_insert(published_knowledge.created_at);
         }
-        Ok(references)
+        Ok(created_at_by_source_uri)
+    }
+}
+
+fn get_source_target_uri(edge: &Edge) -> Option<&SourceUri> {
+    match edge.get_target() {
+        EdgeTarget::Source(uri) => Some(uri),
+        EdgeTarget::Knowledge(_) => None,
     }
 }
 

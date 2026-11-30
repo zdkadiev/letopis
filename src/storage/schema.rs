@@ -24,12 +24,18 @@ enum SqlText {
 }
 
 pub(crate) fn bootstrap_cache(connection: &mut Connection) -> StorageResult<()> {
-    bootstrap_schema(connection, CACHE_SCHEMA, CACHE_SCHEMA_VERSION)
+    bootstrap_schema(connection, CACHE_SCHEMA, CACHE_SCHEMA_VERSION, None)
 }
 
 pub(crate) fn bootstrap_vectors(connection: &mut Connection) -> StorageResult<()> {
-    bootstrap_schema(connection, VECTOR_SCHEMA, VECTOR_SCHEMA_VERSION)?;
-    vector_index_prepare(connection)
+    let reference_connection = create_reference_database(VECTOR_SCHEMA)?;
+    bootstrap_schema(
+        connection,
+        VECTOR_SCHEMA,
+        VECTOR_SCHEMA_VERSION,
+        Some(&reference_connection),
+    )?;
+    vector_index_prepare(connection, &reference_connection)
 }
 
 /// Prepare the exact flat cosine representation for writable databases.
@@ -41,14 +47,24 @@ pub(crate) fn bootstrap_vectors(connection: &mut Connection) -> StorageResult<()
 /// # Arguments
 ///
 /// * `connection` — the database connection whose vector index is prepared.
+/// * `reference_connection` — connection to the in-memory database created from the
+///   canonical vector schema.
 ///
 /// # Errors
 /// Returns a storage error when the bounded wait for storage contention expires or the atomic
 /// rebuild is unsuccessful.
-fn vector_index_prepare(connection: &mut Connection) -> StorageResult<()> {
+fn vector_index_prepare(
+    connection: &mut Connection,
+    reference_connection: &Connection,
+) -> StorageResult<()> {
+    let flat_model: Vec<u8> = reference_connection.query_row(
+        "select val from vector_index_model where id=1",
+        [],
+        |row| row.get(0),
+    )?;
     let is_flat = wait_for_storage_contention(|| {
         let read = connection.transaction()?;
-        let is_flat = is_flat_index(&read)?;
+        let is_flat = is_flat_index(&read, &flat_model)?;
         read.commit()?;
         Ok(is_flat)
     })?;
@@ -60,12 +76,12 @@ fn vector_index_prepare(connection: &mut Connection) -> StorageResult<()> {
     wait_for_storage_contention(|| {
         let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
         // Recheck after acquiring the writer; another opener may already have rebuilt it.
-        if !is_flat_index(&transaction)? {
+        if !is_flat_index(&transaction, &flat_model)? {
             transaction.execute(
                 "insert into vector_index(cmd,arg) values('rebuild','{index:\"flat\",distance:\"cos\"}')",
                 [],
             )?;
-            if !is_flat_index(&transaction)? {
+            if !is_flat_index(&transaction, &flat_model)? {
                 return Err(StorageError::new(
                     StorageErrorKind::InternalError,
                     "invalid stored vector model",
@@ -84,28 +100,21 @@ fn vector_index_prepare(connection: &mut Connection) -> StorageResult<()> {
 /// # Arguments
 ///
 /// * `connection` — the database connection whose stored vector model is read.
+/// * `flat_model` — bytes generated from the canonical vector schema.
 ///
 /// # Errors
-/// Returns a storage error when the reference schema or either model query fails.
-fn is_flat_index(connection: &Connection) -> StorageResult<bool> {
-    // Creating the schema in memory makes the native module write its own model header, which
-    // yields the exact bytes to compare against.
-    let reference = Connection::open_in_memory()?;
-    reference.execute_batch(include_str!("vectors.sql"))?;
-    let reference_model: Vec<u8> =
-        reference.query_row("select val from vector_index_model where id=1", [], |row| {
-            row.get(0)
-        })?;
+/// Returns a storage error if reading the persisted native model fails.
+fn is_flat_index(connection: &Connection, flat_model: &[u8]) -> StorageResult<bool> {
     let stored_model: Option<Vec<u8>> = connection
         .query_row("select val from vector_index_model where id=1", [], |row| {
             row.get(0)
         })
         .optional()?;
-    Ok(stored_model.as_deref() == Some(reference_model.as_slice()))
+    Ok(stored_model.as_deref() == Some(flat_model))
 }
 
 pub(crate) fn validate_cache(connection: &Connection) -> StorageResult<()> {
-    if !is_schema_present(connection, "main", CACHE_SCHEMA, CACHE_SCHEMA_VERSION)? {
+    if !is_schema_present(connection, "main", CACHE_SCHEMA, CACHE_SCHEMA_VERSION, None)? {
         return Err(StorageError::new(
             StorageErrorKind::InternalError,
             "incompatible storage database schema",
@@ -115,7 +124,13 @@ pub(crate) fn validate_cache(connection: &Connection) -> StorageResult<()> {
 }
 
 pub(crate) fn validate_vector_database(connection: &Connection) -> StorageResult<()> {
-    if !is_schema_present(connection, "main", VECTOR_SCHEMA, VECTOR_SCHEMA_VERSION)? {
+    if !is_schema_present(
+        connection,
+        "main",
+        VECTOR_SCHEMA,
+        VECTOR_SCHEMA_VERSION,
+        None,
+    )? {
         return Err(StorageError::new(
             StorageErrorKind::InternalError,
             "incompatible storage database schema",
@@ -125,7 +140,13 @@ pub(crate) fn validate_vector_database(connection: &Connection) -> StorageResult
 }
 
 pub(crate) fn validate_vectors(connection: &Connection) -> StorageResult<()> {
-    if !is_schema_present(connection, "vec", VECTOR_SCHEMA, VECTOR_SCHEMA_VERSION)? {
+    if !is_schema_present(
+        connection,
+        "vec",
+        VECTOR_SCHEMA,
+        VECTOR_SCHEMA_VERSION,
+        None,
+    )? {
         return Err(StorageError::new(
             StorageErrorKind::InternalError,
             "incompatible storage database schema",
@@ -150,31 +171,40 @@ fn bootstrap_schema(
     connection: &mut Connection,
     sql: &str,
     expected_version: i64,
+    reference_connection: Option<&Connection>,
 ) -> StorageResult<()> {
     // Pin version and definitions to one read view without requesting a writer.
-    let initialized = wait_for_storage_contention(|| {
+    let is_initialized = wait_for_storage_contention(|| {
         let read = connection.transaction()?;
-        let initialized = is_schema_present(&read, "main", sql, expected_version)?;
+        let is_initialized =
+            is_schema_present(&read, "main", sql, expected_version, reference_connection)?;
         read.commit()?;
-        Ok(initialized)
+        Ok(is_initialized)
     })?;
-    if initialized {
+    if is_initialized {
         return Ok(());
     }
-    initialize_schema(connection, sql, expected_version)
+    initialize_schema(connection, sql, expected_version, reference_connection)
 }
 
 fn initialize_schema(
     connection: &Connection,
     sql: &str,
     expected_version: i64,
+    reference_connection: Option<&Connection>,
 ) -> StorageResult<()> {
     // The whole attempt is repeatable: a failed commit rolls back, and another
     // initializer may have published the schema before the next attempt.
     wait_for_storage_contention(|| {
         let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
         // A competing initializer may have committed while this connection waited.
-        if !is_schema_present(&transaction, "main", sql, expected_version)? {
+        if !is_schema_present(
+            &transaction,
+            "main",
+            sql,
+            expected_version,
+            reference_connection,
+        )? {
             transaction.execute_batch(sql)?;
             transaction.pragma_update(None, USER_VERSION_PRAGMA, expected_version)?;
         }
@@ -187,6 +217,7 @@ fn is_schema_present(
     schema: &str,
     sql: &str,
     expected_version: i64,
+    reference_connection: Option<&Connection>,
 ) -> StorageResult<bool> {
     let version: i64 =
         connection.query_row(&format!("pragma {schema}.user_version"), [], |row| {
@@ -196,10 +227,13 @@ fn is_schema_present(
     match version {
         0 if definitions.is_empty() => Ok(false),
         version if version == expected_version => {
-            register_vec1()?;
-            let reference = Connection::open_in_memory()?;
-            reference.execute_batch(sql)?;
-            if definitions != sqlite_schema_get_by_schema(&reference, "main")? {
+            let expected = match reference_connection {
+                Some(reference_connection) => {
+                    sqlite_schema_get_by_schema(reference_connection, "main")?
+                }
+                None => sqlite_schema_get_by_schema(&create_reference_database(sql)?, "main")?,
+            };
+            if definitions != expected {
                 return Err(StorageError::new(
                     StorageErrorKind::InternalError,
                     "incompatible storage database schema",
@@ -212,6 +246,13 @@ fn is_schema_present(
             "incompatible storage database schema",
         )),
     }
+}
+
+fn create_reference_database(sql: &str) -> StorageResult<Connection> {
+    register_vec1()?;
+    let reference_connection = Connection::open_in_memory()?;
+    reference_connection.execute_batch(sql)?;
+    Ok(reference_connection)
 }
 
 fn sqlite_schema_get_by_schema(

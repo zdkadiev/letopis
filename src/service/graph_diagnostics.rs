@@ -1,11 +1,11 @@
 use super::utils::{
-    ELEMENT_ID, PATH, REASON, TARGET, get_detail_by_key, get_owner_path_by_id, get_sort_key,
+    ELEMENT_ID, PATH, REASON, TARGET, get_detail_by_key, get_knowledge_path_by_id, get_sort_key,
 };
 use super::{
     CacheDatabase, CommandError, CommandErrorKind, CommandProblem, CommandResult, DiagnosticKind,
     FileRow, GraphDiagnostics, NodeMetadata, TransactionError,
 };
-use crate::domain::{GraphProblem, KnowledgeId, RepoPath, find_graph_problems};
+use crate::domain::{GraphProblem, GraphValidation, KnowledgeId, RepoPath};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,14 +42,6 @@ impl<C: CacheDatabase> GraphDiagnostics for GraphDiagnosticsService<C> {
                     .cache
                     .nodes_get()
                     .map_err(map_error_to_graph_diagnostics_command_error)?;
-                let edges = self
-                    .cache
-                    .edges_get_by_source_id(None)
-                    .map_err(map_error_to_graph_diagnostics_command_error)?;
-                let files = self
-                    .cache
-                    .files_get()
-                    .map_err(map_error_to_graph_diagnostics_command_error)?;
                 let knowledge: BTreeSet<KnowledgeId> = nodes
                     .into_iter()
                     .filter_map(|node| match node.metadata {
@@ -57,13 +49,20 @@ impl<C: CacheDatabase> GraphDiagnostics for GraphDiagnosticsService<C> {
                         NodeMetadata::Source(_) => None,
                     })
                     .collect();
-                let edges = edges.into_iter().collect();
+                let mut validation = GraphValidation::new(&knowledge);
+                self.cache
+                    .edges_get(&mut |edge| validation.inspect_edge(edge))
+                    .map_err(map_error_to_graph_diagnostics_command_error)?;
+                let files = self
+                    .cache
+                    .files_get()
+                    .map_err(map_error_to_graph_diagnostics_command_error)?;
                 let mut problems: Vec<CommandProblem> = files
                     .iter()
                     .filter(|file| !file.valid)
                     .map(format_invalid_file)
                     .collect();
-                for problem in find_graph_problems(&knowledge, &edges) {
+                for problem in validation.into_problems() {
                     problems.extend(format_graph_problem(&problem));
                 }
                 let selected: BTreeSet<&str> = paths.iter().map(RepoPath::as_str).collect();
@@ -104,7 +103,7 @@ fn format_graph_problem(problem: &GraphProblem) -> Vec<CommandProblem> {
             code: CommandErrorKind::ValidationFailed,
             message: "knowledge target is missing",
             details: BTreeMap::from([
-                (PATH.into(), Value::from(get_owner_path_by_id(source))),
+                (PATH.into(), Value::from(get_knowledge_path_by_id(source))),
                 (REASON.into(), Value::from("dangling_target")),
                 (ELEMENT_ID.into(), Value::from(source.as_str())),
                 (TARGET.into(), Value::from(target.as_str())),
@@ -119,7 +118,7 @@ fn format_cycle(members: &[KnowledgeId]) -> Vec<CommandProblem> {
     // Domain components are sorted, so the first member of each file is its minimum.
     for member in members {
         representatives
-            .entry(get_owner_path_by_id(member))
+            .entry(get_knowledge_path_by_id(member))
             .or_insert(member);
     }
     representatives

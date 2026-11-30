@@ -288,8 +288,8 @@ impl FileLocker for TestFiles {
         Ok(())
     }
 
-    fn lock_try_acquire_by_path(&self, _: &std::path::Path) -> FileResult<Option<Self::Lock>> {
-        panic!("unexpected lock probe")
+    fn lock_try_acquire_by_path(&self, path: &std::path::Path) -> FileResult<Option<Self::Lock>> {
+        self.lock_acquire_by_path(path).map(Some)
     }
 }
 
@@ -467,7 +467,7 @@ fn skip_body_reads_for_unchanged_non_racy_marked_unmarked_and_invalid_files() {
         });
         service.refresh(&[]).unwrap();
         service.filesystem.reset_counts();
-        let parses = service.markdown.0.get();
+        let parse_count = service.markdown.0.get();
         // When
         let result = service.refresh(&[]).unwrap();
         // Then
@@ -480,7 +480,7 @@ fn skip_body_reads_for_unchanged_non_racy_marked_unmarked_and_invalid_files() {
             ),
             (0, 0)
         );
-        assert_eq!(service.markdown.0.get(), parses);
+        assert_eq!(service.markdown.0.get(), parse_count);
     }
 }
 
@@ -593,7 +593,7 @@ fn stat_only_change_preserves_projection_and_invalid_state_without_parsing() {
             .with_read_tx(|| service.cache.files_get())
             .unwrap();
         let before_fts = get_fts_blocks(dir.path());
-        let parses = service.markdown.0.get();
+        let parse_count = service.markdown.0.get();
         service.filesystem.stat.update(|mut stat| {
             stat.inode += 1;
             stat
@@ -604,7 +604,7 @@ fn stat_only_change_preserves_projection_and_invalid_state_without_parsing() {
         // Then: file state updates without reparsing or replacing the projection.
         assert!(outcome.is_published);
         assert_eq!(outcome.files_updated, 1);
-        assert_eq!(service.markdown.0.get(), parses);
+        assert_eq!(service.markdown.0.get(), parse_count);
         assert_eq!(get_fts_blocks(dir.path()), before_fts);
         assert_eq!(
             service
@@ -854,6 +854,13 @@ mod basis {
     struct BoundaryFiles {
         inner: TestFiles,
         events: Events,
+        lock_state: LockState,
+    }
+
+    enum LockState {
+        Available,
+        Contended,
+        Unsafe,
     }
     struct BoundaryProvenance {
         batches: RefCell<Vec<usize>>,
@@ -909,13 +916,13 @@ mod basis {
         let (_dir, mut service, events) = build_boundary_service(None);
         service.refresh(&[]).unwrap();
         events.borrow_mut().clear();
-        let parses = service.markdown.0.get();
+        let parse_count = service.markdown.0.get();
         // When: full-corpus check requests a verified incremental refresh.
         let outcome = service.refresh_verified(&[]).unwrap();
         // Then: audit runs under lock, with no SQL write or body parse.
         assert_eq!(*events.borrow(), ["lock", "verify"]);
         assert!(!outcome.is_published);
-        assert_eq!(service.markdown.0.get(), parses);
+        assert_eq!(service.markdown.0.get(), parse_count);
     }
 
     #[test]
@@ -1012,8 +1019,102 @@ mod basis {
 
     #[test]
     fn unchanged_basis_retention_skips_sql_write_and_body_parse() {
-        // Given
+        // Given: a published basis with retained source snapshots.
         let (_dir, mut service, events) = build_boundary_service(None);
+        publish_note_with_source_snapshot(&mut service);
+        events.borrow_mut().clear();
+        let parse_count = service.markdown.0.get();
+        let listing_events = Rc::clone(&events);
+        service.git = Candidates::new();
+        service
+            .git
+            .expect_worktree_paths_get_by_ignore_mode_and_ignore_bytes()
+            .once()
+            .returning_st(move |_, _| {
+                assert_eq!(*listing_events.borrow(), ["lock"]);
+                Ok(b"note.md\0".to_vec())
+            });
+        // When: the refresh detects no changes and must retain the existing snapshots.
+        let outcome = service.refresh(&[]).unwrap();
+        // Then: the SQL write and body parse are skipped while retention still runs.
+        assert!(!outcome.is_published);
+        assert_eq!(outcome.revision, 1);
+        assert_eq!(service.markdown.0.get(), parse_count);
+        assert_eq!(*events.borrow(), ["lock", "retain"]);
+    }
+
+    #[test]
+    fn retained_roots_preserve_discovery_error_before_waiting_or_failing_to_lock() {
+        for lock_state in [LockState::Contended, LockState::Unsafe] {
+            // Given: a published basis and a lock that cannot be acquired immediately.
+            let (_directory, mut service, events) = build_boundary_service(None);
+            publish_note_with_source_snapshot(&mut service);
+            events.borrow_mut().clear();
+            service.filesystem.lock_state = lock_state;
+            service.git = Candidates::new();
+            service
+                .git
+                .expect_worktree_paths_get_by_ignore_mode_and_ignore_bytes()
+                .returning(|_, _| Ok(b"bad#.md\0".to_vec()));
+            // When: an unsupported candidate also prevents change detection.
+            let error = service.refresh(&[]).unwrap_err();
+            // Then: discovery wins before a blocking acquisition or a lock error.
+            assert_eq!(error.get_kind(), DocumentErrorKind::InvalidRequest);
+            assert!(events.borrow().is_empty());
+        }
+    }
+
+    #[test]
+    fn retained_roots_recheck_discovery_after_waiting_for_the_lock() {
+        // Given: a valid preliminary listing while another publisher owns the lock.
+        let (_directory, mut service, events) = build_boundary_service(None);
+        publish_note_with_source_snapshot(&mut service);
+        events.borrow_mut().clear();
+        service.filesystem.lock_state = LockState::Contended;
+        let listing_events = Rc::clone(&events);
+        service.git = Candidates::new();
+        service
+            .git
+            .expect_worktree_paths_get_by_ignore_mode_and_ignore_bytes()
+            .times(2)
+            .returning_st(move |_, _| {
+                if listing_events.borrow().is_empty() {
+                    Ok(b"note.md\0".to_vec())
+                } else {
+                    Ok(b"bad#.md\0".to_vec())
+                }
+            });
+        // When: the name becomes invalid before the locked listing.
+        let error = service.refresh(&[]).unwrap_err();
+        // Then: the current error wins and no retention or publication follows.
+        assert_eq!(error.get_kind(), DocumentErrorKind::InvalidRequest);
+        assert_eq!(*events.borrow(), ["lock"]);
+    }
+
+    #[test]
+    fn initial_build_and_full_reindex_lock_before_capturing_and_verify_basis() {
+        // Given.
+        let (_dir, mut service, events) = build_boundary_service(None);
+        // When: the first build follows the full path, not preliminary file capture.
+        service.refresh(&[]).unwrap();
+        // Then.
+        assert_eq!(events.borrow().first(), Some(&"lock"));
+        // Given
+        events.borrow_mut().clear();
+        let parse_count = service.markdown.0.get();
+        // When
+        service.reindex(&[]).unwrap();
+        // Then
+        assert_eq!(
+            *events.borrow(),
+            [
+                "lock", "read", "read", "observe", "verify", "begin", "read", "commit"
+            ]
+        );
+        assert!(service.markdown.0.get() > parse_count);
+    }
+
+    fn publish_note_with_source_snapshot(service: &mut Service) {
         let tree = TreeOid::parse(&"1".repeat(40)).unwrap();
         let note = format!(
             "<!-- letopis: {{\"created_at\":1,\"source_snapshot\":\"{}\"}} -->\nKnowledge\n",
@@ -1029,38 +1130,6 @@ mod basis {
             stat
         });
         service.refresh(&[]).unwrap();
-        events.borrow_mut().clear();
-        let parses = service.markdown.0.get();
-        // When
-        let outcome = service.refresh(&[]).unwrap();
-        // Then
-        assert!(!outcome.is_published);
-        assert_eq!(outcome.revision, 1);
-        assert_eq!(service.markdown.0.get(), parses);
-        assert_eq!(*events.borrow(), ["lock", "retain"]);
-    }
-
-    #[test]
-    fn initial_build_and_full_reindex_lock_before_capturing_and_verify_basis() {
-        // Given.
-        let (_dir, mut service, events) = build_boundary_service(None);
-        // When: the first build follows the full path, not preliminary file capture.
-        service.refresh(&[]).unwrap();
-        // Then.
-        assert_eq!(events.borrow().first(), Some(&"lock"));
-        // Given
-        events.borrow_mut().clear();
-        let parses = service.markdown.0.get();
-        // When
-        service.reindex(&[]).unwrap();
-        // Then
-        assert_eq!(
-            *events.borrow(),
-            [
-                "lock", "read", "read", "observe", "verify", "begin", "read", "commit"
-            ]
-        );
-        assert!(service.markdown.0.get() > parses);
     }
 
     fn build_boundary_service(failure: Option<&'static str>) -> (TempDir, Service, Events) {
@@ -1070,6 +1139,7 @@ mod basis {
             git: service.git,
             clock: service.clock,
             filesystem: BoundaryFiles {
+                lock_state: LockState::Available,
                 inner: service.filesystem,
                 events: Rc::clone(&events),
             },
@@ -1152,11 +1222,21 @@ mod basis {
 
         fn lock_acquire_by_path(&self, path: &std::path::Path) -> FileResult<Self::Lock> {
             self.events.borrow_mut().push("lock");
+            if matches!(self.lock_state, LockState::Unsafe) {
+                return Err(super::FileError::new(super::FileErrorKind::UnsafePath));
+            }
             self.inner.lock_acquire_by_path(path)
         }
 
-        fn lock_try_acquire_by_path(&self, _: &std::path::Path) -> FileResult<Option<Self::Lock>> {
-            panic!("unexpected lock probe")
+        fn lock_try_acquire_by_path(
+            &self,
+            path: &std::path::Path,
+        ) -> FileResult<Option<Self::Lock>> {
+            match self.lock_state {
+                LockState::Available => self.lock_acquire_by_path(path).map(Some),
+                LockState::Contended => Ok(None),
+                LockState::Unsafe => Err(super::FileError::new(super::FileErrorKind::UnsafePath)),
+            }
         }
     }
 
@@ -1225,7 +1305,7 @@ mod basis {
             Ok(())
         }
     }
-    use crate::service::cache_test_support::{
+    use crate::service::test_utils::{
         delegate_cache_reads, delegate_cache_writes, delegate_graph_reads,
     };
 
@@ -2461,7 +2541,7 @@ mod reading {
         assert_eq!(service.markdown.0.get(), 0);
     }
 
-    use crate::service::cache_test_support::delegate_cache_writes;
+    use crate::service::test_utils::delegate_cache_writes;
 
     impl crate::service::CacheDatabase for ReadingStorage {
         delegate_cache_writes!(self => self.inner.as_ref());
@@ -2555,8 +2635,25 @@ mod reading {
             StorageRead::nodes_get_by_uri(self.inner.as_ref(), uri)
         }
 
+        fn nodes_get_provenance_by_kind(
+            &self,
+        ) -> StorageResult<Vec<crate::service::KnowledgeProvenance>> {
+            self.inner.nodes_get_provenance_by_kind()
+        }
+
         fn edges_get_by_source_id(&self, source: Option<&KnowledgeId>) -> StorageResult<Vec<Edge>> {
             self.inner.edges_get_by_source_id(source)
+        }
+
+        fn edges_get(&self, operation: &mut dyn FnMut(&Edge)) -> StorageResult<()> {
+            self.inner.edges_get(operation)
+        }
+
+        fn edges_get_by_type(
+            &self,
+        ) -> StorageResult<std::collections::BTreeMap<KnowledgeId, Vec<crate::domain::SourceUri>>>
+        {
+            self.inner.edges_get_by_type()
         }
 
         fn files_get_by_path(&self, path: &RepoPath) -> StorageResult<Option<FileRow>> {
@@ -2707,13 +2804,13 @@ mod reindex {
                 stat
             });
             service.refresh(&[]).unwrap();
-            let parses = service.markdown.0.get();
+            let parse_count = service.markdown.0.get();
             service.filesystem.reset_counts();
             // When.
             let outcome = service.reindex(&[]).unwrap();
             // Then.
             assert_eq!(outcome.revision, 2);
-            assert!(service.markdown.0.get() > parses);
+            assert!(service.markdown.0.get() > parse_count);
             assert_eq!(service.filesystem.locks.get(), 1);
             assert_eq!(outcome.files_updated, 1);
         }

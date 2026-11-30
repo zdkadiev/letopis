@@ -1,6 +1,40 @@
-use super::{GraphProblem, find_graph_problems};
+use super::{GraphProblem, GraphValidation, find_graph_problems};
 use crate::domain::{Edge, EdgeTarget, EdgeType, KnowledgeId, SourceUri};
 use std::collections::BTreeSet;
+
+#[test]
+fn accepts_unsorted_duplicate_declarations_and_orders_findings() {
+    // Given: the same declarations may appear in both storage representations.
+    let nodes = build_nodes(&["a.md", "b.md"]);
+    let edges = [
+        build_edge("b.md", "a.md", "includes"),
+        build_edge("b.md", "missing.md", "supports"),
+        build_edge("a.md", "b.md", "includes"),
+        build_edge("b.md", "a.md", "includes"),
+        build_edge("b.md", "missing.md", "supports"),
+    ];
+
+    // When: the unsorted declarations are inspected in storage order.
+    let mut validation = GraphValidation::new(&nodes);
+    for edge in &edges {
+        validation.inspect_edge(edge);
+    }
+    let problems = validation.into_problems();
+
+    // Then: one dangling pair and one cycle are reported in canonical order.
+    assert_eq!(
+        problems,
+        [
+            GraphProblem::DanglingTarget {
+                source: parse_id("b.md"),
+                target: parse_id("missing.md")
+            },
+            GraphProblem::IncludesCycle {
+                members: vec![parse_id("a.md"), parse_id("b.md")]
+            },
+        ]
+    );
+}
 
 #[test]
 fn deduplicates_dangling_pairs_and_rechecks_node_membership() {

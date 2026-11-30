@@ -1020,6 +1020,56 @@ mod graph_tests {
     use rusqlite::{Connection, params};
 
     #[test]
+    fn groups_external_sources_from_both_declaration_tables_and_keeps_knowledge_without_bindings() {
+        use super::super::{CacheStorage, transaction};
+        use crate::service::StorageRead;
+
+        // Given: resolved and unresolved declarations, including a duplicate binding.
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "create table nodes(id, uri, kind, source_snapshot);
+             create table edges(source_id, target_id, type);
+             create table unresolved_edges(source_id, target_uri, type);
+             insert into nodes values (1, 'z.md', 'vertex', null),
+                                      (2, 'a.md', 'vertex', null),
+                                      (3, 'code.rs', 'source', null);
+             insert into edges values (2, 3, 'external'), (2, 1, 'depends_on');
+             insert into unresolved_edges values (2, 'code.rs', 'external'),
+                                                (2, 'missing.rs', 'external'),
+                                                (2, 'missing.md', 'includes');",
+            )
+            .unwrap();
+        let storage = CacheStorage::new_observed(Some(connection));
+
+        // When: the provenance pass queries its pinned view.
+        let (knowledge_provenance, source_uris_by_source_id) =
+            transaction::run_read(storage.get_test_reader(), &storage.state, || {
+                Ok::<_, crate::service::StorageError>((
+                    storage.nodes_get_provenance_by_kind()?,
+                    storage.edges_get_by_type()?,
+                ))
+            })
+            .unwrap();
+
+        // Then: knowledge entries retain URI order and both stored external representations are returned.
+        assert_eq!(
+            knowledge_provenance
+                .iter()
+                .map(|knowledge| knowledge.id.as_str())
+                .collect::<Vec<_>>(),
+            ["a.md", "z.md"]
+        );
+        assert_eq!(source_uris_by_source_id.len(), 1);
+        let mut source_uris: Vec<_> = source_uris_by_source_id[&knowledge_provenance[0].id]
+            .iter()
+            .map(crate::domain::SourceUri::as_str)
+            .collect();
+        source_uris.sort_unstable();
+        assert_eq!(source_uris, ["code.rs", "code.rs", "missing.rs"]);
+    }
+
+    #[test]
     fn rejects_each_inconsistent_persisted_source_field() {
         let connection = Connection::open_in_memory().unwrap();
         for (id, snapshot, search) in [

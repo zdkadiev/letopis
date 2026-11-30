@@ -28,6 +28,46 @@ use std::{
 use tempfile::{TempDir, tempdir};
 
 #[test]
+fn stat_rejects_root_replacement_between_leaf_observations() {
+    // Given: both leaf observations use the original pinned directory.
+    let fixture = TempDir::new().unwrap();
+    let root = fixture.path().join("root");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("item"), b"original").unwrap();
+    let filesystem = LocalFileSystem::new(&root).unwrap();
+    let saved = fixture.path().join("saved");
+    filesystem.between_stats.replace(Some(Box::new(move || {
+        fs::rename(&root, saved).unwrap();
+        fs::create_dir(root).unwrap();
+    })));
+    // When: the original leaf still matches, but the named root has changed.
+    let error = filesystem
+        .file_get_stat_by_path(Path::new("item"))
+        .unwrap_err();
+    // Then: the leaf observation fails its confinement check.
+    assert_eq!(error.get_kind(), FileErrorKind::Changed);
+}
+
+#[test]
+fn capture_rejects_root_replacement_after_live_read() {
+    // Given: the file descriptor remains valid across a root rename.
+    let fixture = TempDir::new().unwrap();
+    let root = fixture.path().join("root");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("item"), b"original").unwrap();
+    let filesystem = LocalFileSystem::new(&root).unwrap();
+    let saved = fixture.path().join("saved");
+    filesystem.after_read.replace(Some(Box::new(move || {
+        fs::rename(&root, saved).unwrap();
+        fs::create_dir(root).unwrap();
+    })));
+    // When: capture completes against a directory detached from its name.
+    let error = filesystem.file_get_by_path(Path::new("item")).unwrap_err();
+    // Then: the captured bytes are rejected.
+    assert_eq!(error.get_kind(), FileErrorKind::Changed);
+}
+
+#[test]
 fn get_regular_file_preserves_bytes_and_stat() {
     // Given: a regular document with non-UTF-8 bytes and a Unicode path.
     let root = tempdir().unwrap();
@@ -2080,6 +2120,24 @@ fn directory_sync_failure_preserves_published_winner_for_retry() {
         .unwrap();
     assert_eq!(fs::read(root.path().join("item")).unwrap(), b"winner");
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn publication_accepts_a_peer_winner_after_observing_absence() {
+    // Given: a peer publishes the destination just after the first absent observation.
+    let root = TempDir::new().unwrap();
+    let filesystem = LocalFileSystem::new(root.path()).unwrap();
+    let path = root.path().join("item");
+    super::file_set_after_absence(Box::new(move || fs::write(path, b"winner").unwrap()));
+
+    // When: the original publisher attempts to create the same file.
+    filesystem
+        .file_create_if_absent_by_path(Path::new("item"), b"later")
+        .unwrap();
+
+    // Then: the peer's bytes survive and the losing temporary entry is removed.
+    assert_eq!(fs::read(root.path().join("item")).unwrap(), b"winner");
+    assert_eq!(root.path().read_dir().unwrap().count(), 1);
 }
 
 #[test]

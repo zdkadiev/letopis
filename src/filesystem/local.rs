@@ -90,6 +90,7 @@ struct TemporaryEntry {
 /// Pins one directory root and explicitly requested directory identities.
 pub(crate) struct LocalFileSystem {
     root: File,
+    root_identity: FileIdentity,
     #[cfg(test)]
     pub(super) capture_time: Option<i64>,
     #[cfg(test)]
@@ -159,8 +160,10 @@ impl LocalFileSystem {
     pub(crate) fn new(root: &Path) -> FileResult<Self> {
         let root_path = std::path::absolute(root).map_err(map_error_to_file_io_error)?;
         let root = open(root, DIRECTORY_FLAGS, Mode::empty()).map_err(file_map_io)?;
+        let root_stat = fstat(&root).map_err(file_map_io)?;
         let filesystem = Self {
             root: File::from(root),
+            root_identity: file_build_identity(&root_stat)?,
             #[cfg(test)]
             capture_time: None,
             #[cfg(test)]
@@ -621,7 +624,6 @@ where
         &file_verify_entry(&parent.directory, &name, &opened)?,
     )?;
     parent.directory_verify_links(filesystem)?;
-    directory_verify_root(filesystem)?;
     #[cfg(test)]
     let opened = {
         let mut opened = opened;
@@ -696,7 +698,6 @@ fn file_get_observation_by_parent_and_name(
         _ => return Err(FileError::new(FileErrorKind::Changed)),
     }
     parent.directory_verify_links(filesystem)?;
-    directory_verify_root(filesystem)?;
     if let Some(stat) = &before {
         file_verify_type(stat, FileType::RegularFile, FileErrorKind::NonRegular)?;
     }
@@ -859,7 +860,8 @@ fn file_create_if_absent_by_path(
     let (components, name) = path_get_file_components(path)?;
     let parent = FileParent::directory_get_by_components(filesystem, &components)?
         .ok_or_else(|| FileError::new(FileErrorKind::NotFound))?;
-    if let Some(before) = file_get_entry(&parent.directory, &name)? {
+    // The exclusive link below observes and validates a peer that wins after absence.
+    if let Some(before) = file_get_entry_for_creation(&parent.directory, &name)? {
         file_verify_type(&before, FileType::RegularFile, FileErrorKind::NonRegular)?;
         parent.directory_verify_links(filesystem)?;
         directory_sync(&parent.directory)?;
@@ -1220,10 +1222,13 @@ pub(super) fn file_retry_io(mut operation: impl FnMut() -> io::Result<()>) -> io
 fn directory_verify_root(filesystem: &LocalFileSystem) -> FileResult<()> {
     let current = open(&filesystem.root_path, DIRECTORY_FLAGS, Mode::empty())
         .map_err(map_error_to_file_changed_error)?;
-    file_verify_identity(
-        &fstat(filesystem.directory_get_root()).map_err(file_map_io)?,
-        &fstat(current).map_err(file_map_io)?,
-    )
+    // The held descriptor pins the original identity. Opening with
+    // DIRECTORY | NOFOLLOW also verifies the type of the named root each time.
+    let stat = fstat(current).map_err(file_map_io)?;
+    if file_build_identity(&stat)? != filesystem.root_identity {
+        return Err(FileError::new(FileErrorKind::Changed));
+    }
+    Ok(())
 }
 
 fn directory_is_pinned(filesystem: &LocalFileSystem, path: &Path) -> bool {

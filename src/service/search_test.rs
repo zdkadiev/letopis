@@ -1037,7 +1037,7 @@ mod scoped {
             Ok(SourceRevisionComparison::Equal)
         }
     }
-    use crate::service::cache_test_support::{
+    use crate::service::test_utils::{
         delegate_cache_reads, delegate_cache_writes, delegate_graph_reads,
     };
 
