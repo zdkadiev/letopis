@@ -18,18 +18,17 @@ letopis — локальная память AI-агентов. Агенты пр
 | Общие значения и ошибки сервисов | `src/service/types.rs` и `src/service/error.rs` |
 | Технологические реализации интерфейсов | `git`, `filesystem`, `markdown`, `storage`, `embedding`, `process` |
 | Вход/выход CLI | `cli/input.rs`, `help.rs`, `response.rs`, `output.rs` |
-| Выбор и выполнение команды | `commands.rs`: typed `Request`, окружение, вызов конструкторов и сервиса, завершение ответа |
-| Сборка компонентов | `lib.rs`: реальные constructor calls, `wire_*`/`open_*`; `main.rs` — тонкая точка входа |
+| Запуск и выполнение команды | `commands.rs`: `run_cli`, `run_process_cli`, окружение, отмена и вызов обработчика по `Request` |
+| Сборка компонентов | `lib.rs`: конструкторы `wire_*` и `open_*`, реэкспорт публичных функций запуска |
 
-Сервисы зависят от домена и application-owned интерфейсов; конкретные реализации связывает composition root. Технологические компоненты не оркестрируют друг друга. `cli` не создаёт сервисы/адаптеры и не читает окружение; общий foreground/background шаг вызывает внедрённый сервис.
+Сервисы зависят от домена и прикладных интерфейсов. Конкретные реализации связывает корень композиции. `main.rs` вызывает `run_process_cli` через реэкспорт, обработчики используют конструкторы из `lib.rs`. Команды, которые могут запустить отдельный процесс эмбеддингов, вызывают фоновый исполнитель после завершения синхронного сценария. `cli/` разбирает запрос и форматирует ответ с переданными предупреждениями.
 
 ```mermaid
 flowchart TD
-    MAIN["main.rs"] --> LIB["lib.rs: composition root"]
-    LIB --> CLI["cli: request / response / output"]
-    LIB --> CMD["commands.rs: command wiring"]
+    MAIN["main.rs"] -->|via the public reexport| CMD["commands.rs: command execution"]
+    CMD --> CLI["cli: request / response / output"]
+    CMD -->|uses constructors| LIB["lib.rs: composition root"]
     CMD --> SVC["service: application interfaces and use cases"]
-    CLI -->|injected background interface| SVC
     LIB -.constructs.-> SVC
     LIB -.constructs.-> INF["git / filesystem / markdown / storage / embedding / process"]
     SVC --> DOM["domain: pure values and rules"]
@@ -43,8 +42,8 @@ flowchart TD
 | Модуль | Ответственность | Главные реализации / интерфейсы |
 | --- | --- | --- |
 | `domain` | Знания, адреса, hash/identity, чистые правила и данные графа | `KnowledgeId`, `RepoPath`, `Sha256`, `TreeOid`, `Graph` |
-| `service` | Refresh, команды, graph/provenance, embedding orchestration | `DocumentRefreshService`, `CheckService`, `InspectionService`, `SearchService`, `TraversalService`, `StatusService`, `EmbeddingService`, `BackgroundRunnerService` |
-| `git` | Repository/worktree/index/ignore, raw пути, objects/trees/refs | `GitRepository`: `GitWorktreeListing`, `GitSnapshots`, `SnapshotVerifier`; локальная gix, без Git subprocess |
+| `service` | Публикация, сравнение источников, граф, происхождение и эмбеддинги | `DocumentRefreshService`, `DiffService`, `CheckService`, `InspectionService`, `SearchService`, `TraversalService`, `StatusService`, `EmbeddingService`, `BackgroundRunnerService` |
+| `git` | Репозиторий, рабочее дерево, индекс, правила исключения, локальные объекты и ссылки | `GitRepository`: `GitWorktreeListing`, `GitRevisions`, `GitSnapshots`, `SnapshotVerifier`. Операции выполняет локальная библиотека gix |
 | `filesystem` | Generic files/directories/paths/bytes/identities/symlinks/locks | Один `LocalFileSystem`: `FileReader`, `FileWriter`, `FileLocker`; guards владеют реальными ресурсами |
 | `markdown` | Чистый X-4 разбор в знания, рёбра и текстовые/hash projections | `MarkdownParser`: `MarkdownCodec::file_parse` |
 | `storage` | SQL/schema/connections, согласованные reads и атомарные writes | Независимые `CacheStorage`/`CacheDatabase` и `VectorStorage`/`VectorDatabase` |
