@@ -300,6 +300,31 @@ fn historical_comparison_uses_knowledge_present_in_the_current_corpus() {
     assert_eq!(current["problems"], json!([]));
 }
 
+#[test]
+fn diff_publishes_without_starting_an_embedding_drain() {
+    // Given: a new note and a configured embedding model.
+    let repo = ReadingRepo::new();
+    repo.write_config("ollama", "http://127.0.0.1:9", "fixture");
+    repo.write_knowledge("note.md", "Published knowledge");
+    let embed_lock = repo.get_root().join(".letopis/embed.lock");
+    assert!(!embed_lock.exists());
+
+    // When: diff refreshes the repository and computes its report.
+    let result = success(&repo, b"{}");
+
+    // Then: the new knowledge is queued and diff never probes the drain lock.
+    assert_eq!(result["elements"], json!([]));
+    assert!(
+        !embed_lock.exists(),
+        "diff touched the embedding drain lock"
+    );
+    let status = repo.invoke(&["status"], b"{}");
+    assert!(status.status.success(), "{status:?}");
+    let status: Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert_eq!(status["result"]["embedding_backlog"], 1);
+    assert_eq!(status["result"]["embedding_failed"], 0);
+}
+
 fn success(repo: &ReadingRepo, input: &[u8]) -> Value {
     let out = repo.invoke(&["diff"], input);
     let response: Value = serde_json::from_slice(&out.stdout).unwrap();

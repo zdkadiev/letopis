@@ -9,7 +9,9 @@ pub(crate) use input::{
 };
 pub(crate) use output::response_write;
 /// Owns response serialization and write/flush arbitration for one process.
-pub(crate) use response::{CommandResponse, ResponseResult, ResponseWriter, finish_foreground};
+pub(crate) use response::{
+    CommandResponse, ResponseResult, ResponseWriter, build_command_response,
+};
 
 #[cfg(test)]
 #[path = "cli_test.rs"]
