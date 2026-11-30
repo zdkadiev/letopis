@@ -330,7 +330,7 @@ mod construction_tests {
             Request::Status => run_status(directory),
             Request::Config => run_config(directory),
             Request::Index(request) => run_index(&request, directory, executable, cleanup),
-            Request::Diff(request) => run_diff(&request, directory, executable, cleanup),
+            Request::Diff(request) => run_diff(&request, directory, cleanup),
             Request::Check(paths) => run_check(&paths, directory, executable, cleanup),
             Request::Inspect(ids) => run_inspect(&ids, directory, executable, cleanup),
             Request::Search(request) => run_search(&request, directory, executable, cleanup),

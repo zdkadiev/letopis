@@ -1,7 +1,7 @@
 use super::output::response_encode;
 use crate::service::{
-    BackgroundRunner, CheckReport, CommandProblem, CommandResult, Configuration, DiffReport,
-    Inspection, RefreshOutcome, SearchLink, StatusReport, Traversal,
+    CheckReport, CommandProblem, CommandResult, Configuration, DiffReport, Inspection,
+    RefreshOutcome, SearchLink, StatusReport, Traversal,
 };
 use std::{io::Write, sync::Mutex};
 
@@ -50,13 +50,12 @@ impl CommandResponse {
     ///
     /// # Arguments
     ///
-    /// * `result` — the typed result stored in the new response; its warnings
-    ///   start empty.
+    /// * `result` — The typed result stored in the response.
+    ///
+    /// # Returns
+    /// The command response with an empty warning list.
     pub(crate) fn new(result: ResponseResult) -> Self {
-        Self {
-            result,
-            warnings: Vec::new(),
-        }
+        build_command_response(result, None)
     }
 }
 
@@ -101,25 +100,21 @@ impl ResponseWriter {
     }
 }
 
-/// Builds a response after the command has produced its result and checked for background work.
+/// Builds a response from a command result and an optional warning.
 ///
 /// # Arguments
 ///
 /// * `result` — Result already produced by the command.
-/// * `background` — Runner asked once to start queued embedding work if needed.
+/// * `warning` — Nonfatal problem to include alongside the result, if present.
 ///
 /// # Returns
-/// The command result and any warning reported by the background runner.
-///
-/// # Errors
-/// Propagates a failure from the background runner.
-pub(crate) fn finish_foreground(
+/// The typed command response with zero or one warning.
+pub(crate) fn build_command_response(
     result: ResponseResult,
-    background: &mut dyn BackgroundRunner,
-) -> CommandResult<CommandResponse> {
-    let warning = background.start_if_needed()?;
-    Ok(CommandResponse {
+    warning: Option<CommandProblem>,
+) -> CommandResponse {
+    CommandResponse {
         result,
         warnings: warning.into_iter().collect(),
-    })
+    }
 }

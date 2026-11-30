@@ -6,7 +6,7 @@
 
 letopis — локальная память AI-агентов. Агенты правят размеченные Markdown-документы, letopis проверяет их и строит производный кэш: узлы знания, рёбра, полнотекстовый и векторный поиск. Кэш можно пересоздать из документов.
 
-Реализованы refresh/reindex, check, inspect, search, traverse, status, config и init. Синхронные foreground-команды используют прикладные сервисы; embedding runtime выполняет query inference и отдельный отсоединённый `embed --drain`. Успешные check/inspect/search/traverse/reindex могут запросить фоновый drain через общий шаг `cli::finish_foreground`.
+Реализованы refresh/reindex, check, diff, inspect, search, traverse, status, config и init. Синхронные foreground-команды используют прикладные сервисы; embedding runtime выполняет query inference и отдельный отсоединённый `embed --drain`. После успешного check/inspect/search/traverse/index код команды отдельно проверяет, нужен ли фоновый drain. `cli::build_command_response` собирает результат и предупреждение. `diff` публикует текущий корпус и возвращает отчёт без запуска drain.
 
 ## Гексагональная архитектура
 
@@ -50,7 +50,7 @@ flowchart TD
 | `storage` | SQL/schema/connections, согласованные reads и атомарные writes | Независимые `CacheStorage`/`CacheDatabase` и `VectorStorage`/`VectorDatabase` |
 | `embedding` | Provider/model/vector/HTTP протоколы | Один `HttpProviders`: `EmbeddingProvider`, два независимых HTTP pools; private protocol functions, транспорт и общая валидация в `provider.rs` |
 | `process` | Generic process launch, stdin, signals, clock | `DetachedProcess`: `ProcessLauncher`; `ProcessInput`, `SigintListener`, `SystemClock` |
-| `cli` | Аргументы/JSON, help, typed results, foreground completion и вывод | `Request`, `CommandResponse`, `finish_foreground` |
+| `cli` | Аргументы/JSON, help, сборка ответа и вывод | `Request`, `CommandResponse`, `build_command_response` |
 
 Операции инфраструктуры используют имена entity–action–filter из контекста компонента, например `worktree_paths_get_by_ignore_mode_and_ignore_bytes`, `tree_retain_by_oid`, `file_get_by_path`, `file_parse`, `process_spawn`. Application use cases сохраняют имена по ответственности. Полные правила и исключения — в [AGENTS.md](../AGENTS.md).
 

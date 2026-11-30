@@ -1,7 +1,7 @@
 //! Command wiring: builds the services each command needs and runs it.
 
 use crate::cli::{
-    CommandResponse, IndexMode, IndexRequest, Request, ResponseResult, finish_foreground,
+    CommandResponse, IndexMode, IndexRequest, Request, ResponseResult, build_command_response,
 };
 use crate::domain::RepoPath;
 use crate::git::GitWriteCleanup;
@@ -38,9 +38,9 @@ pub(crate) fn run_request(
         Request::Index(request) => environment.and_then(|(directory, executable)| {
             run_index(&request, &directory, &executable, cleanup)
         }),
-        Request::Diff(request) => environment.and_then(|(directory, executable)| {
-            run_diff(&request, &directory, &executable, cleanup)
-        }),
+        Request::Diff(request) => {
+            environment.and_then(|(directory, _)| run_diff(&request, &directory, cleanup))
+        }
         Request::Check(paths) => environment.and_then(|(directory, executable)| {
             run_check(&paths, &directory, &executable, cleanup)
         }),
@@ -72,17 +72,22 @@ fn run_index(
 ) -> CommandResult<CommandResponse> {
     let git = open_repository_with_cleanup(directory, cleanup)?;
     let root = git.worktree_root_get().to_path_buf();
-    let mut tasks = wire_embedding_executor_at_root(&root)?;
-    let mut background = wire_background_runner(&root, executable, Some(&mut tasks))?;
-    let mut documents = wire_document_refresher_with_repository(git)
+    let mut embedding_executor = wire_embedding_executor_at_root(&root)?;
+    let mut background_runner =
+        wire_background_runner(&root, executable, Some(&mut embedding_executor))?;
+    let mut document_refresher = wire_document_refresher_with_repository(git)
         .map_err(|cause| ServiceError::new_with_cause(ServiceErrorKind::Reindex, cause))?;
-    let outcome = match request.mode {
-        IndexMode::Incremental => documents.refresh(&request.paths),
-        IndexMode::Verified => documents.refresh_verified(&request.paths),
-        IndexMode::Full => documents.reindex(&request.paths),
+    let refresh_outcome = match request.mode {
+        IndexMode::Incremental => document_refresher.refresh(&request.paths),
+        IndexMode::Verified => document_refresher.refresh_verified(&request.paths),
+        IndexMode::Full => document_refresher.reindex(&request.paths),
     }
     .map_err(map_document_error_to_command_error)?;
-    finish_foreground(ResponseResult::Index(outcome), &mut background)
+    let background_warning = background_runner.start_if_needed()?;
+    Ok(build_command_response(
+        ResponseResult::Index(refresh_outcome),
+        background_warning,
+    ))
 }
 
 fn run_status(directory: &Path) -> CommandResult<CommandResponse> {
@@ -119,24 +124,21 @@ fn locate_environment() -> CommandResult<(PathBuf, PathBuf)> {
 }
 
 fn run_drain(root: &Path, executable: &Path) -> CommandResult<CommandResponse> {
-    let mut tasks = wire_embedding_executor(root)?;
-    let mut background = wire_background_runner(root, executable, Some(&mut tasks))?;
-    background.drain()?;
+    let mut embedding_executor = wire_embedding_executor(root)?;
+    let mut background_runner =
+        wire_background_runner(root, executable, Some(&mut embedding_executor))?;
+    background_runner.drain()?;
     Ok(CommandResponse::new(ResponseResult::Drained))
 }
 
 fn run_diff(
     request: &DiffRequest,
     directory: &Path,
-    executable: &Path,
     cleanup: Arc<GitWriteCleanup>,
 ) -> CommandResult<CommandResponse> {
     let git = open_repository_with_cleanup(directory, cleanup)?;
-    let root = git.worktree_root_get().to_path_buf();
-    let mut tasks = wire_embedding_executor_at_root(&root)?;
-    let mut background = wire_background_runner(&root, executable, Some(&mut tasks))?;
-    let report = wire_source_differ_with_repository(git)?.diff(request)?;
-    finish_foreground(ResponseResult::Diff(report), &mut background)
+    let diff_report = wire_source_differ_with_repository(git)?.diff(request)?;
+    Ok(CommandResponse::new(ResponseResult::Diff(diff_report)))
 }
 
 fn run_check(
@@ -147,11 +149,16 @@ fn run_check(
 ) -> CommandResult<CommandResponse> {
     let git = open_repository_with_cleanup(directory, cleanup)?;
     let root = git.worktree_root_get().to_path_buf();
-    let mut tasks = wire_embedding_executor_at_root(&root)?;
-    let mut background = wire_background_runner(&root, executable, Some(&mut tasks))?;
-    let mut checks = wire_checker_with_repository(git)?;
-    let report = checks.check(paths)?;
-    finish_foreground(ResponseResult::Check(report), &mut background)
+    let mut embedding_executor = wire_embedding_executor_at_root(&root)?;
+    let mut background_runner =
+        wire_background_runner(&root, executable, Some(&mut embedding_executor))?;
+    let mut checker = wire_checker_with_repository(git)?;
+    let check_report = checker.check(paths)?;
+    let background_warning = background_runner.start_if_needed()?;
+    Ok(build_command_response(
+        ResponseResult::Check(check_report),
+        background_warning,
+    ))
 }
 
 fn run_search(
@@ -162,11 +169,16 @@ fn run_search(
 ) -> CommandResult<CommandResponse> {
     let git = open_repository_with_cleanup(directory, cleanup)?;
     let root = git.worktree_root_get().to_path_buf();
-    let mut tasks = wire_embedding_executor_at_root(&root)?;
-    let mut background = wire_background_runner(&root, executable, Some(&mut tasks))?;
-    let mut searches = wire_searcher_with_repository(git)?;
-    let links = searches.search(request)?;
-    finish_foreground(ResponseResult::Search(links), &mut background)
+    let mut embedding_executor = wire_embedding_executor_at_root(&root)?;
+    let mut background_runner =
+        wire_background_runner(&root, executable, Some(&mut embedding_executor))?;
+    let mut searcher = wire_searcher_with_repository(git)?;
+    let links = searcher.search(request)?;
+    let background_warning = background_runner.start_if_needed()?;
+    Ok(build_command_response(
+        ResponseResult::Search(links),
+        background_warning,
+    ))
 }
 
 fn run_traverse(
@@ -177,11 +189,16 @@ fn run_traverse(
 ) -> CommandResult<CommandResponse> {
     let git = open_repository_with_cleanup(directory, cleanup)?;
     let root = git.worktree_root_get().to_path_buf();
-    let mut tasks = wire_embedding_executor_at_root(&root)?;
-    let mut background = wire_background_runner(&root, executable, Some(&mut tasks))?;
-    let mut traversals = wire_traverser_with_repository(git)?;
-    let traversal = traversals.traverse(request)?;
-    finish_foreground(ResponseResult::Traverse(traversal), &mut background)
+    let mut embedding_executor = wire_embedding_executor_at_root(&root)?;
+    let mut background_runner =
+        wire_background_runner(&root, executable, Some(&mut embedding_executor))?;
+    let mut traverser = wire_traverser_with_repository(git)?;
+    let traversal = traverser.traverse(request)?;
+    let background_warning = background_runner.start_if_needed()?;
+    Ok(build_command_response(
+        ResponseResult::Traverse(traversal),
+        background_warning,
+    ))
 }
 
 fn run_inspect(
@@ -192,11 +209,16 @@ fn run_inspect(
 ) -> CommandResult<CommandResponse> {
     let git = open_repository_with_cleanup(directory, cleanup)?;
     let root = git.worktree_root_get().to_path_buf();
-    let mut tasks = wire_embedding_executor_at_root(&root)?;
-    let mut background = wire_background_runner(&root, executable, Some(&mut tasks))?;
-    let mut inspections = wire_inspector_with_repository(git)?;
-    let inspection = inspections.inspect(ids)?;
-    finish_foreground(ResponseResult::Inspect(inspection), &mut background)
+    let mut embedding_executor = wire_embedding_executor_at_root(&root)?;
+    let mut background_runner =
+        wire_background_runner(&root, executable, Some(&mut embedding_executor))?;
+    let mut inspector = wire_inspector_with_repository(git)?;
+    let inspection = inspector.inspect(ids)?;
+    let background_warning = background_runner.start_if_needed()?;
+    Ok(build_command_response(
+        ResponseResult::Inspect(inspection),
+        background_warning,
+    ))
 }
 
 fn map_document_error_to_command_error(cause: DocumentError) -> CommandError {
