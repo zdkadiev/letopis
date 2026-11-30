@@ -1,4 +1,7 @@
-use super::tree::tree_entry_get;
+use super::{
+    constants::{EXECUTABLE_FILE_MODE, GITLINK_MODE, REGULAR_FILE_MODE, SYMLINK_MODE, TREE_MODE},
+    tree::tree_entry_get,
+};
 use crate::service::{SnapshotError, SnapshotErrorKind};
 use std::{cmp::Ordering, collections::BTreeSet};
 
@@ -8,9 +11,13 @@ thread_local! {
 }
 
 const TREE_INTEGRITY_MESSAGE: &str = "Git tree integrity failed";
-const TREE_MODE: u16 = 0o040000;
-const SYMLINK_MODE: u16 = 0o120000;
-const VALID_MODES: [u16; 5] = [0o100644, 0o100755, SYMLINK_MODE, TREE_MODE, 0o160000];
+const VALID_MODES: [u16; 5] = [
+    REGULAR_FILE_MODE,
+    EXECUTABLE_FILE_MODE,
+    SYMLINK_MODE,
+    TREE_MODE,
+    GITLINK_MODE,
+];
 const MAX_NAME_BYTES: usize = 4096;
 
 /// Verifies a raw tree body against Git's structural acceptance rules.

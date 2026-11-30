@@ -25,7 +25,7 @@ fn maps_each_service_kind_and_keeps_causes_private() {
     }
 }
 
-const SERVICE_MAPPINGS: [(ServiceErrorKind, CommandErrorKind, &str); 12] = [
+const SERVICE_MAPPINGS: [(ServiceErrorKind, CommandErrorKind, &str); 13] = [
     (
         ServiceErrorKind::RepositoryRequired,
         CommandErrorKind::InvalidRequest,
@@ -40,6 +40,11 @@ const SERVICE_MAPPINGS: [(ServiceErrorKind, CommandErrorKind, &str); 12] = [
         ServiceErrorKind::Initialization,
         CommandErrorKind::InternalError,
         "cannot initialize repository",
+    ),
+    (
+        ServiceErrorKind::Diff,
+        CommandErrorKind::InternalError,
+        "cannot open diff service",
     ),
     (
         ServiceErrorKind::Check,
@@ -90,8 +95,8 @@ const SERVICE_MAPPINGS: [(ServiceErrorKind, CommandErrorKind, &str); 12] = [
 
 mod construction_tests {
     use super::super::{
-        run_check, run_config, run_drain, run_index, run_init, run_inspect, run_search, run_status,
-        run_traverse,
+        run_check, run_config, run_diff, run_drain, run_index, run_init, run_inspect, run_search,
+        run_status, run_traverse,
     };
     use crate::{
         cli::{Request, request_parse},
@@ -269,6 +274,7 @@ mod construction_tests {
         for _ in 0..2 {
             for constructor in [
                 "check",
+                "diff",
                 "search",
                 "inspect",
                 "traverse",
@@ -278,6 +284,7 @@ mod construction_tests {
             ] {
                 let before = GitRepository::repository_get_open_count();
                 match constructor {
+                    "diff" => drop(crate::wire_source_differ(root).unwrap()),
                     "check" => drop(crate::wire_checker(root).unwrap()),
                     "search" => drop(crate::wire_searcher(root).unwrap()),
                     "inspect" => drop(crate::wire_inspector(root).unwrap()),
@@ -323,6 +330,7 @@ mod construction_tests {
             Request::Status => run_status(directory),
             Request::Config => run_config(directory),
             Request::Index(request) => run_index(&request, directory, executable, cleanup),
+            Request::Diff(request) => run_diff(&request, directory, executable, cleanup),
             Request::Check(paths) => run_check(&paths, directory, executable, cleanup),
             Request::Inspect(ids) => run_inspect(&ids, directory, executable, cleanup),
             Request::Search(request) => run_search(&request, directory, executable, cleanup),

@@ -10,8 +10,8 @@ use std::{
 };
 use tempfile::TempDir;
 
-const COMMANDS: [&str; 8] = [
-    "init", "check", "inspect", "search", "traverse", "index", "status", "config",
+const COMMANDS: [&str; 9] = [
+    "init", "check", "diff", "inspect", "search", "traverse", "index", "status", "config",
 ];
 
 #[test]

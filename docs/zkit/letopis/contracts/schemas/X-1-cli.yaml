@@ -197,7 +197,7 @@
         "result"
       ],
       "additionalProperties": false,
-      "description": "Current findings selected by owner path after a whole-corpus refresh. The problems array is empty when there are no findings and is limited to the first 100 sorted, deduplicated diagnostics. Each element with changed addressed source bytes has one validation_failed diagnostic with reason source_changed and all unique changed addresses in details.targets. Missing sources and missing or unavailable source snapshots have separate reasons. A report with findings is successful (exit 0); a command failure returns the separate error envelope (exit 1)."
+      "description": "Current findings selected by owner path after a whole-corpus refresh. The problems array is empty when there are no findings and is limited to the first 100 sorted, deduplicated diagnostics. Each element with changed addressed source bytes has one validation_failed diagnostic with reason source_changed and all unique changed addresses in details.targets. Missing sources and missing or unavailable source snapshots have separate reasons. A report with findings is successful (exit 0); a command failure returns the separate error envelope (exit 1). A non-regular local source on either side produces one validation_failed problem per binding with reason not_regular_file and details.path, element_id and target."
     },
     "InspectInput": {
       "type": "object",
@@ -594,7 +594,8 @@
         "ok",
         "result"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "A non-regular local source on either side produces one validation_failed problem per binding with reason not_regular_file and details.path, element_id and target."
     },
     "Parameters": {
       "type": "object",
@@ -881,6 +882,207 @@
         "result"
       ],
       "additionalProperties": false
+    },
+    "DiffRevision": {
+      "anyOf": [
+        {"const": "HEAD"},
+        {"$ref": "#/$defs/OID"},
+        {
+          "type": "string",
+          "pattern": "^(?!.*(?:\\.\\.|@\\{|//|/\\.|\\.lock(?:/|$)))(?!.*[/.]$)refs/[^\\x00-\\x20\\x7f~^:?*\\[\\\\]+(?![\\s\\S])"
+        }
+      ],
+      "description": "A full commit object ID in the repository format, HEAD or a full local ref resolving to a commit. Git validates the reference and target."
+    },
+    "DiffInput": {
+      "type": "object",
+      "properties": {
+        "source_paths": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^(?!/)(?![Hh][Tt][Tt][Pp][Ss]?:)[^\\x00-\\x1f#?*\\[\\]]+(?![\\s\\S])"}
+        },
+        "element_ids": {"type": "array", "items": {"$ref": "#/$defs/KnowledgeId"}},
+        "from": {"$ref": "#/$defs/DiffRevision"},
+        "to": {"$ref": "#/$defs/DiffRevision"}
+      },
+      "required": [],
+      "additionalProperties": false,
+      "dependentRequired": {"to": ["from"]},
+      "description": "Nonempty filters intersect after normalization. Omitted and empty filters select all candidates. Duplicate paths and IDs are accepted. Relative paths select whole source files. The application validates normalized paths, IDs and commit ancestry."
+    },
+    "DiffAddress": {
+      "type": "string",
+      "pattern": "^(?!/)(?![Hh][Tt][Tt][Pp][Ss]?:)[^\\x00-\\x1f#]+(?:#L[1-9][0-9]*-L[1-9][0-9]*)?(?![\\s\\S])"
+    },
+    "DiffAvailable": {
+      "type": "object",
+      "properties": {"state": {"const": "available"}, "hash": {"$ref": "#/$defs/Hash"}},
+      "required": ["state", "hash"],
+      "additionalProperties": false
+    },
+    "DiffSide": {
+      "anyOf": [
+        {"$ref": "#/$defs/DiffAvailable"},
+        {
+          "type": "object",
+          "properties": {"state": {"enum": ["file_missing", "not_regular_file", "range_unavailable"]}},
+          "required": ["state"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "DiffBefore": {
+      "anyOf": [
+        {"$ref": "#/$defs/DiffSide"},
+        {
+          "type": "object",
+          "properties": {"state": {"enum": ["missing_source_snapshot", "source_snapshot_unavailable"]}},
+          "required": ["state"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "DiffHunk": {
+      "type": "object",
+      "properties": {
+        "old_line_num": {"type": "integer", "minimum": 1},
+        "new_line_num": {"type": "integer", "minimum": 1},
+        "old_lines": {"type": "array", "items": {"type": "string"}},
+        "new_lines": {"type": "array", "items": {"type": "string"}}
+      },
+      "required": ["old_line_num", "new_line_num", "old_lines", "new_lines"],
+      "additionalProperties": false,
+      "anyOf": [{"properties": {"old_lines": {"minItems": 1}}}, {"properties": {"new_lines": {"minItems": 1}}}]
+    },
+    "DiffSource": {
+      "type": "object",
+      "properties": {
+        "address": {"$ref": "#/$defs/DiffAddress"},
+        "before": {"$ref": "#/$defs/DiffSide", "not": {"properties": {"state": {"const": "not_regular_file"}}}},
+        "after": {"$ref": "#/$defs/DiffSide", "not": {"properties": {"state": {"const": "not_regular_file"}}}},
+        "hunks": {"type": "array", "items": {"$ref": "#/$defs/DiffHunk"}},
+        "hunks_omitted": {"const": "binary"}
+      },
+      "required": ["address", "before", "after", "hunks"],
+      "additionalProperties": false,
+      "anyOf": [
+        {"properties": {"before": {"$ref": "#/$defs/DiffAvailable"}}},
+        {"properties": {"after": {"$ref": "#/$defs/DiffAvailable"}}}
+      ],
+      "allOf": [
+        {"if": {"required": ["hunks_omitted"]}, "then": {"properties": {"hunks": {"maxItems": 0}}}},
+        {
+          "if": {"properties": {"before": {"not": {"$ref": "#/$defs/DiffAvailable"}}}},
+          "then": {"properties": {"hunks": {"items": {"properties": {"old_lines": {"maxItems": 0}}}}}}
+        },
+        {
+          "if": {"properties": {"after": {"not": {"$ref": "#/$defs/DiffAvailable"}}}},
+          "then": {"properties": {"hunks": {"items": {"properties": {"new_lines": {"maxItems": 0}}}}}}
+        }
+      ]
+    },
+    "DiffElement": {
+      "type": "object",
+      "properties": {
+        "element_id": {"$ref": "#/$defs/KnowledgeId"},
+        "path": {"$ref": "#/$defs/Path"},
+        "lines": {"$ref": "#/$defs/Lines"},
+        "source_snapshot": {"anyOf": [{"$ref": "#/$defs/OID"}, {"type": "null"}]},
+        "sources": {"type": "array", "items": {"$ref": "#/$defs/DiffSource"}, "minItems": 1}
+      },
+      "required": ["element_id", "path", "lines", "source_snapshot", "sources"],
+      "additionalProperties": false
+    },
+    "DiffProblem": {
+      "allOf": [
+        {"$ref": "#/$defs/Diagnostic"},
+        {
+          "properties": {
+            "code": {"const": "validation_failed"},
+            "details": {
+              "type": "object",
+              "properties": {
+                "element_id": {"$ref": "#/$defs/KnowledgeId"},
+                "target": {"$ref": "#/$defs/DiffAddress"},
+                "source_snapshot": {"anyOf": [{"$ref": "#/$defs/OID"}, {"type": "null"}]},
+                "before": {"$ref": "#/$defs/DiffBefore"},
+                "after": {"$ref": "#/$defs/DiffSide"},
+                "reason": {"const": "source_unavailable"}
+              },
+              "required": ["element_id", "target", "source_snapshot", "before", "after", "reason"],
+              "additionalProperties": false,
+              "not": {
+                "properties": {"before": {"$ref": "#/$defs/DiffAvailable"}, "after": {"$ref": "#/$defs/DiffAvailable"}}
+              },
+              "allOf": [
+                {
+                  "if": {"properties": {"before": {"properties": {"state": {"const": "missing_source_snapshot"}}}}},
+                  "then": {"properties": {"source_snapshot": {"type": "null"}}}
+                },
+                {
+                  "if": {"properties": {"before": {"properties": {"state": {"const": "source_snapshot_unavailable"}}}}},
+                  "then": {"properties": {"source_snapshot": {"$ref": "#/$defs/OID"}}}
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "DiffOutput": {
+      "type": "object",
+      "properties": {
+        "ok": {"const": true},
+        "result": {
+          "type": "object",
+          "properties": {
+            "comparison": {
+              "type": "object",
+              "properties": {
+                "from": {"anyOf": [{"const": "source_snapshot"}, {"$ref": "#/$defs/OID"}]},
+                "to": {"anyOf": [{"const": "working_tree"}, {"$ref": "#/$defs/OID"}]}
+              },
+              "required": ["from", "to"],
+              "additionalProperties": false,
+              "if": {"properties": {"from": {"const": "source_snapshot"}}},
+              "then": {"properties": {"to": {"const": "working_tree"}}}
+            },
+            "elements": {"type": "array", "items": {"$ref": "#/$defs/DiffElement"}},
+            "problems": {"type": "array", "items": {"$ref": "#/$defs/DiffProblem"}}
+          },
+          "required": ["comparison", "elements", "problems"],
+          "additionalProperties": false,
+          "if": {"properties": {"comparison": {"properties": {"from": {"$ref": "#/$defs/OID"}}}}},
+          "then": {
+            "properties": {
+              "problems": {"items": {"properties": {"details": {"properties": {"before": {"$ref": "#/$defs/DiffSide"}}}}}}
+            }
+          },
+          "else": {
+            "properties": {
+              "elements": {"items": {"properties": {"source_snapshot": {"$ref": "#/$defs/OID"}}}},
+              "problems": {
+                "items": {
+                  "properties": {
+                    "details": {
+                      "if": {"properties": {"source_snapshot": {"type": "null"}}},
+                      "then": {"properties": {"before": {"properties": {"state": {"const": "missing_source_snapshot"}}}}}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Diagnostic"},
+          "minItems": 1,
+          "description": "D-95: non-fatal warnings of this call (drain not started); not stored. The last query-embedding error is a status problem (D-62)."
+        }
+      },
+      "required": ["ok", "result"],
+      "additionalProperties": false
     }
   },
   "anyOf": [
@@ -931,6 +1133,12 @@
     },
     {
       "$ref": "#/$defs/IndexOutput"
+    },
+    {
+      "$ref": "#/$defs/DiffInput"
+    },
+    {
+      "$ref": "#/$defs/DiffOutput"
     }
   ],
   "x-commands": {
@@ -1091,6 +1299,24 @@
       },
       "x-idempotency": "incremental no-op on unchanged corpus; full always publishes",
       "description": "Incremental, --verify closure audit, or --full forced reparse and closure audit; optional owner paths scope publication, not closure verification.",
+      "stdout": "one JSON",
+      "exit": {
+        "success": 0,
+        "error": 1
+      }
+    },
+    "diff": {
+      "input": {
+        "$ref": "#/$defs/DiffInput"
+      },
+      "success": {
+        "$ref": "#/$defs/DiffOutput"
+      },
+      "error": {
+        "$ref": "#/$defs/Failure"
+      },
+      "x-idempotency": "natural",
+      "description": "Refresh the current corpus and compare its local source bindings. Return changed bindings with clipped hunks and diagnostics for unresolved bindings.",
       "stdout": "one JSON",
       "exit": {
         "success": 0,

@@ -24,15 +24,15 @@ use crate::markdown::MarkdownParser;
 use crate::process::{DetachedProcess, ProcessInput, SigintListener, SystemClock};
 use crate::service::{
     BackgroundRunner, BackgroundRunnerService, CheckService, Checker, CommandError,
-    CommandErrorKind, CommandResult, ConfigReader, ConfigurationService, DocumentError,
-    DocumentErrorKind, DocumentRefreshService, DocumentResult, Embedder, EmbeddingError,
-    EmbeddingErrorKind, EmbeddingExecutor, EmbeddingProvider, EmbeddingResult, EmbeddingService,
-    FileError, FileErrorKind, FileIdentity, FileLocker, FileReader, FileResult, FileWriter,
-    GitSnapshots, GraphDiagnostics, GraphDiagnosticsService, GraphService, InitService,
+    CommandErrorKind, CommandResult, ConfigReader, ConfigurationService, DiffService,
+    DocumentError, DocumentErrorKind, DocumentRefreshService, DocumentResult, Embedder,
+    EmbeddingError, EmbeddingErrorKind, EmbeddingExecutor, EmbeddingProvider, EmbeddingResult,
+    EmbeddingService, FileError, FileErrorKind, FileIdentity, FileLocker, FileReader, FileResult,
+    FileWriter, GitSnapshots, GraphDiagnostics, GraphDiagnosticsService, GraphService, InitService,
     Initializer, InspectionService, Inspector, ProvenanceService, Refresher, SearchService,
     Searcher, ServiceError, ServiceErrorKind, ServiceResult, SnapshotError, SnapshotErrorKind,
-    SnapshotVerifier, SourceProvenance, SourceReader, SourceService, StatusReader, StatusService,
-    StorageError, StorageErrorKind, StorageResult, TraversalService, Traverser,
+    SnapshotVerifier, SourceDiffer, SourceProvenance, SourceReader, SourceService, StatusReader,
+    StatusService, StorageError, StorageErrorKind, StorageResult, TraversalService, Traverser,
 };
 use crate::storage::{CacheStorage, VectorStorage};
 use crate::utils::SERVICE_DIRECTORY;
@@ -360,6 +360,49 @@ pub fn wire_source_provenance(root: &Path) -> DocumentResult<impl SourceProvenan
     let git = GitRepository::open(root, &[SERVICE_DIRECTORY])
         .map_err(map_error_to_provenance_repository_error)?;
     wire_source_provenance_with_repository(git)
+}
+
+/// Opens a source comparison service in the repository containing the invocation path.
+///
+/// # Arguments
+///
+/// * `start_path` — directory from which Git discovery begins.
+///
+/// # Returns
+/// A service for comparing individual source snapshots or ordered commits.
+///
+/// # Errors
+/// Reports discovery, confined filesystem or cache setup failures.
+pub fn wire_source_differ(start_path: &Path) -> ServiceResult<impl SourceDiffer + use<>> {
+    let git = GitRepository::open(start_path, &[SERVICE_DIRECTORY])
+        .map_err(map_error_to_service_diff_error)?;
+    wire_source_differ_with_repository(git)
+}
+
+fn wire_source_differ_with_repository(
+    git: GitRepository,
+) -> ServiceResult<impl SourceDiffer + use<>> {
+    let root = git.worktree_root_get();
+    let filesystem = LocalFileSystem::new(root).map_err(map_error_to_service_diff_error)?;
+    let directory = filesystem
+        .directory_create_by_path(Path::new(SERVICE_DIRECTORY))
+        .map_err(map_error_to_service_diff_error)?;
+    let (_, cache) = open_confined_databases(&root.join(SERVICE_DIRECTORY), &directory)
+        .map_err(map_error_to_service_diff_error)?;
+    let cache = Rc::new(cache);
+    let refresher = wire_document_refresher_with_storage(
+        git.clone(),
+        LocalFileSystem::new(root).map_err(map_error_to_service_diff_error)?,
+        Rc::clone(&cache),
+    )
+    .map_err(map_error_to_service_diff_error)?;
+    Ok(DiffService {
+        refresher: Box::new(refresher),
+        cache,
+        revisions: Box::new(git.clone()),
+        snapshots: Box::new(git),
+        filesystem: Box::new(filesystem),
+    })
 }
 
 /// Builds a corpus checker with a pinned reader and live provenance observations.
@@ -1208,6 +1251,12 @@ fn map_error_to_service_embedding_error<E: std::error::Error + Send + Sync + 'st
     cause: E,
 ) -> ServiceError {
     ServiceError::new_with_cause(ServiceErrorKind::Embedding, cause)
+}
+
+fn map_error_to_service_diff_error<E: std::error::Error + Send + Sync + 'static>(
+    cause: E,
+) -> ServiceError {
+    ServiceError::new_with_cause(ServiceErrorKind::Diff, cause)
 }
 
 fn map_error_to_service_check_error<E: std::error::Error + Send + Sync + 'static>(
