@@ -113,8 +113,8 @@ fn collection_groups_changed_sources_by_element_and_keeps_independent_issues() {
 }
 
 #[test]
-fn observes_each_selected_owner_with_all_bindings_for_its_normalized_identity() {
-    // Given: two stored owner URIs normalize to one knowledge identity.
+fn observes_each_selected_knowledge_element_with_all_bindings_for_its_normalized_identity() {
+    // Given: two stored knowledge URIs normalize to one knowledge identity.
     let directory = tempfile::tempdir().unwrap();
     let mut storage = open_storage(&directory);
     publish_nodes(
@@ -140,12 +140,12 @@ fn observes_each_selected_owner_with_all_bindings_for_its_normalized_identity() 
         provenance: &ChangedSources,
     };
 
-    // When: scoped diagnostics observe both stored owners.
+    // When: scoped diagnostics observe both stored knowledge elements.
     let problems = cache
         .with_read_tx(|| observations.collect_check_problems(&[RepoPath::parse("a.md").unwrap()]))
         .unwrap();
 
-    // Then: both visits receive the complete sorted, distinct set for the normalized ID.
+    // Then: both visits receive the complete sorted, distinct set for the normalized identity.
     assert_eq!(problems.len(), 2);
     for problem in problems {
         assert_eq!(problem.details["element_id"], "a.md");
@@ -569,7 +569,7 @@ impl<F: FnMut() -> DocumentResult<RefreshOutcome>> Refresher for Refresh<F> {
     }
 }
 
-use crate::service::cache_test_support::{
+use crate::service::test_utils::{
     delegate_cache_reads, delegate_cache_writes, delegate_graph_reads,
 };
 
@@ -1021,7 +1021,7 @@ mod pinned {
             panic!("check does not compare revisions")
         }
     }
-    use crate::service::cache_test_support::{
+    use crate::service::test_utils::{
         delegate_cache_reads, delegate_cache_writes, delegate_graph_reads,
     };
 

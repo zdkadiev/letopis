@@ -611,14 +611,14 @@ pub use types::{
     DiffSource, DiffSourceState, DiscoveryConfig, DrainOutcome, ElementAddress, ElementLocation,
     EmbeddingConfig, EmbeddingWork, FileIdentity, FileRow, FileStat, GitIgnoreMode, GraphNeighbor,
     GraphNodeKey, GraphNodeRef, HeldLock, InspectedElement, Inspection, KnowledgeMetadata,
-    LockName, NeighborCursor, NeighborDirection, NeighborPageRequest, NodeMetadata, ParsedElement,
-    ParsedFile, ProvenanceIssue, ProvenanceObservation, ProvenanceOwner, ProvenanceRequest,
-    ProviderKind, QueryEmbedding, QueryEmbeddingRequest, RecheckFilter, RefreshOutcome,
-    ResolvedRevision, SearchFilters, SearchFlag, SearchLink, SearchRequest, SnapshotEntry,
-    SnapshotFile, SnapshotFileContent, SnapshotState, SourceAvailability, SourceMetadata,
-    SourceObservation, SourceRevisionComparison, SourceRevisionRequest, StatusReport, StoredNode,
-    StoredVectorKey, TextMatch, TransactionRequirement, Traversal, TraversalDirection,
-    TraversalLink, TraversalMode, TraversalRequest, VectorMatch, VectorOutcome,
+    KnowledgeProvenance, LockName, NeighborCursor, NeighborDirection, NeighborPageRequest,
+    NodeMetadata, ParsedElement, ParsedFile, ProvenanceIssue, ProvenanceObservation,
+    ProvenanceRequest, ProviderKind, QueryEmbedding, QueryEmbeddingRequest, RecheckFilter,
+    RefreshOutcome, ResolvedRevision, SearchFilters, SearchFlag, SearchLink, SearchRequest,
+    SnapshotEntry, SnapshotFile, SnapshotFileContent, SnapshotState, SourceAvailability,
+    SourceMetadata, SourceObservation, SourceRevisionComparison, SourceRevisionRequest,
+    StatusReport, StoredNode, StoredVectorKey, TextMatch, TransactionRequirement, Traversal,
+    TraversalDirection, TraversalLink, TraversalMode, TraversalRequest, VectorMatch, VectorOutcome,
 };
 pub(crate) use types::{
     GENERATED_CONFIG, GENERATED_IGNORE, MAX_DIMENSIONS, MAX_SEARCH_LIMIT, MIN_DIMENSIONS,
@@ -980,14 +980,14 @@ pub trait StorageRead {
     /// Reports an internal error for I/O or malformed persisted values.
     fn nodes_get(&self) -> StorageResult<Vec<StoredNode>>;
 
-    /// Returns knowledge owners and their optional snapshots in ascending stored URI order.
+    /// Returns knowledge identities and their optional source snapshots in ascending stored URI order.
     ///
     /// # Returns
-    /// The knowledge owners with their declared source snapshots.
+    /// The knowledge identities with their declared source snapshots.
     ///
     /// # Errors
-    /// Reports a query failure or invalid persisted owner or snapshot.
-    fn nodes_get_provenance_by_kind(&self) -> StorageResult<Vec<ProvenanceOwner>>;
+    /// Reports a query failure or invalid persisted identity or snapshot.
+    fn nodes_get_provenance_by_kind(&self) -> StorageResult<Vec<KnowledgeProvenance>>;
 
     /// Returns declarations ordered by source, target and type.
     ///
@@ -1003,23 +1003,23 @@ pub trait StorageRead {
     /// Reports an internal error for I/O or malformed persisted edges.
     fn edges_get_by_source_id(&self, source_id: Option<&KnowledgeId>) -> StorageResult<Vec<Edge>>;
 
-    /// Visits decoded declarations in source, target and relation order.
+    /// Visits decoded declarations in source, target and type order.
     ///
     /// # Arguments
     ///
-    /// * `visit` — Operation applied to each edge within the current read scope.
+    /// * `operation` — Operation applied to each edge within the current read scope.
     ///
     /// # Errors
     /// Reports query and persisted-value failures, including after earlier rows were visited.
-    fn edges_get(&self, visit: &mut dyn FnMut(&Edge)) -> StorageResult<()>;
+    fn edges_get(&self, operation: &mut dyn FnMut(&Edge)) -> StorageResult<()>;
 
-    /// Returns external source bindings per owner from resolved and unresolved edges.
+    /// Returns external source bindings per declaring knowledge identity.
     ///
     /// # Returns
-    /// The external source bindings grouped by declaring knowledge owner.
+    /// The external source bindings grouped by declaring knowledge identity.
     ///
     /// # Errors
-    /// Reports a query failure or invalid persisted owner or source URI.
+    /// Reports a query failure or invalid persisted identity or source URI.
     fn edges_get_by_type(&self) -> StorageResult<BTreeMap<KnowledgeId, Vec<SourceUri>>>;
 
     /// Returns the stored state of one candidate file.
@@ -1692,5 +1692,5 @@ pub trait Traverser {
 }
 
 #[cfg(test)]
-#[path = "cache_test_support.rs"]
-pub(crate) mod cache_test_support;
+#[path = "test_utils.rs"]
+pub(crate) mod test_utils;

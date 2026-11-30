@@ -12,13 +12,13 @@ use super::{
 };
 use crate::{
     domain::{
-        Edge, EdgeTarget, EdgeType, ElementKind, INCLUDES_EDGE_TYPE, KnowledgeId, LineRange,
-        RepoPath, Sha256, SourceUri, TreeOid, ValueError,
+        EXTERNAL_EDGE_TYPE, Edge, EdgeTarget, EdgeType, ElementKind, INCLUDES_EDGE_TYPE,
+        KnowledgeId, LineRange, RepoPath, Sha256, SourceUri, TreeOid, ValueError,
     },
     service::{
         CacheDatabase, ElementAddress, EmbeddingFailure, EmbeddingWork, FileRow, GraphNeighbor,
-        GraphNodeKey, GraphNodeRef, GraphRead, KnowledgeMetadata, NEIGHBOR_PAGE_QUANTUM,
-        NeighborDirection, NeighborPageRequest, NodeMetadata, ProvenanceOwner, QueryError,
+        GraphNodeKey, GraphNodeRef, GraphRead, KnowledgeMetadata, KnowledgeProvenance,
+        NEIGHBOR_PAGE_QUANTUM, NeighborDirection, NeighborPageRequest, NodeMetadata, QueryError,
         SourceMetadata, StorageError, StorageErrorKind, StorageRead, StorageResult, StoredNode,
         TextMatch, TransactionError, TransactionRequirement, TraversalMode, VectorMatch,
         VectorOutcome,
@@ -35,7 +35,6 @@ use std::{
 };
 
 pub(super) const SOURCE_KIND: &str = "source";
-const EXTERNAL_EDGE_TYPE: &str = "external";
 const VERTEX_KIND: &str = "vertex";
 const METAVERTEX_KIND: &str = "metavertex";
 const NODE_COLUMNS: [Nodes; 8] = [
@@ -515,7 +514,7 @@ impl StorageRead for CacheStorage {
         Ok(nodes)
     }
 
-    fn nodes_get_provenance_by_kind(&self) -> StorageResult<Vec<ProvenanceOwner>> {
+    fn nodes_get_provenance_by_kind(&self) -> StorageResult<Vec<KnowledgeProvenance>> {
         let db = self.get_connection()?;
         let (sql, values) = build_query(
             Query::select()
@@ -526,16 +525,16 @@ impl StorageRead for CacheStorage {
         )?;
         let mut statement = db.prepare(&sql)?;
         let mut rows = statement.query(params_from_iter(values))?;
-        let mut owners = Vec::new();
+        let mut knowledge_provenance = Vec::new();
         while let Some(row) = rows.next()? {
             let uri: String = row.get(0)?;
             let source_snapshot: Option<String> = row.get(1)?;
-            owners.push(ProvenanceOwner {
+            knowledge_provenance.push(KnowledgeProvenance {
                 id: KnowledgeId::parse(&uri)?,
                 source_snapshot: source_snapshot.as_deref().map(TreeOid::parse).transpose()?,
             });
         }
-        Ok(owners)
+        Ok(knowledge_provenance)
     }
 
     fn edges_get_by_source_id(&self, source_id: Option<&KnowledgeId>) -> StorageResult<Vec<Edge>> {
@@ -546,8 +545,8 @@ impl StorageRead for CacheStorage {
         Ok(edges)
     }
 
-    fn edges_get(&self, visit: &mut dyn FnMut(&Edge)) -> StorageResult<()> {
-        edges_get_by_source_id(self.get_connection()?, None, &mut |edge| visit(&edge))
+    fn edges_get(&self, operation: &mut dyn FnMut(&Edge)) -> StorageResult<()> {
+        edges_get_by_source_id(self.get_connection()?, None, &mut |edge| operation(&edge))
     }
 
     fn edges_get_by_type(&self) -> StorageResult<BTreeMap<KnowledgeId, Vec<SourceUri>>> {
@@ -560,16 +559,16 @@ impl StorageRead for CacheStorage {
         let (sql, values) = build_query(&resolved)?;
         let mut statement = db.prepare(&sql)?;
         let mut rows = statement.query(params_from_iter(values))?;
-        let mut sources_by_id: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        let mut source_uris_by_source_id: BTreeMap<_, Vec<_>> = BTreeMap::new();
         while let Some(row) = rows.next()? {
-            let owner: String = row.get(0)?;
-            let source: String = row.get(1)?;
-            sources_by_id
-                .entry(KnowledgeId::parse(&owner)?)
+            let source_id: String = row.get(0)?;
+            let source_uri: String = row.get(1)?;
+            source_uris_by_source_id
+                .entry(KnowledgeId::parse(&source_id)?)
                 .or_insert_with(|| Vec::with_capacity(1))
-                .push(SourceUri::parse(&source)?);
+                .push(SourceUri::parse(&source_uri)?);
         }
-        Ok(sources_by_id)
+        Ok(source_uris_by_source_id)
     }
 
     fn files_get_by_path(&self, path: &RepoPath) -> StorageResult<Option<FileRow>> {
@@ -1047,20 +1046,20 @@ fn insert_edge(db: &Connection, edge: &Edge) -> StorageResult<()> {
     Ok(())
 }
 
-/// Returns resolved and unresolved declarations ordered by source URI, target URI and type.
+/// Visits resolved and unresolved declarations ordered by source URI, target URI and type.
 ///
 /// # Arguments
 ///
 /// * `db` — the read connection holding an active scope.
 /// * `source_id` — the optional source filter; `None` returns declarations from every source.
-/// * `visit` — Operation receiving each decoded declaration in order.
+/// * `operation` — Operation receiving each decoded declaration in order.
 ///
 /// # Errors
 /// Reports query failures or invalid persisted domain values.
 fn edges_get_by_source_id(
     db: &Connection,
     source_id: Option<&KnowledgeId>,
-    visit: &mut dyn FnMut(Edge),
+    operation: &mut dyn FnMut(Edge),
 ) -> StorageResult<()> {
     let mut resolved = build_resolved_query();
     let mut unresolved = build_unresolved_query();
@@ -1081,7 +1080,7 @@ fn edges_get_by_source_id(
     let mut statement = db.prepare(&sql)?;
     let mut rows = statement.query(params_from_iter(values))?;
     while let Some(row) = rows.next()? {
-        visit(decode_edge(row)?);
+        operation(decode_edge(row)?);
     }
     Ok(())
 }

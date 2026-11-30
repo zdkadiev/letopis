@@ -862,7 +862,7 @@ mod traced_storage {
         pub(super) active: std::cell::Cell<bool>,
         pub(super) fail_page: Option<usize>,
     }
-    use crate::service::cache_test_support::delegate_cache_writes;
+    use crate::service::test_utils::delegate_cache_writes;
 
     impl crate::service::CacheDatabase for TracedStorage {
         delegate_cache_writes!();
@@ -969,7 +969,7 @@ mod traced_storage {
 
         fn nodes_get_provenance_by_kind(
             &self,
-        ) -> StorageResult<Vec<crate::service::ProvenanceOwner>> {
+        ) -> StorageResult<Vec<crate::service::KnowledgeProvenance>> {
             self.inner.nodes_get_provenance_by_kind()
         }
 
@@ -977,8 +977,8 @@ mod traced_storage {
             panic!("whole edges")
         }
 
-        fn edges_get(&self, visit: &mut dyn FnMut(&Edge)) -> StorageResult<()> {
-            self.inner.edges_get(visit)
+        fn edges_get(&self, operation: &mut dyn FnMut(&Edge)) -> StorageResult<()> {
+            self.inner.edges_get(operation)
         }
 
         fn edges_get_by_type(

@@ -1020,7 +1020,7 @@ mod graph_tests {
     use rusqlite::{Connection, params};
 
     #[test]
-    fn groups_external_sources_from_both_declaration_tables_and_keeps_empty_owners() {
+    fn groups_external_sources_from_both_declaration_tables_and_keeps_knowledge_without_bindings() {
         use super::super::{CacheStorage, transaction};
         use crate::service::StorageRead;
 
@@ -1042,8 +1042,8 @@ mod graph_tests {
             .unwrap();
         let storage = CacheStorage::new_observed(Some(connection));
 
-        // When: the source pass queries its pinned view.
-        let (owners, bindings) =
+        // When: the provenance pass queries its pinned view.
+        let (knowledge_provenance, source_uris_by_source_id) =
             transaction::run_read(storage.get_test_reader(), &storage.state, || {
                 Ok::<_, crate::service::StorageError>((
                     storage.nodes_get_provenance_by_kind()?,
@@ -1052,21 +1052,21 @@ mod graph_tests {
             })
             .unwrap();
 
-        // Then: owners retain URI order and both stored external representations are returned.
+        // Then: knowledge entries retain URI order and both stored external representations are returned.
         assert_eq!(
-            owners
+            knowledge_provenance
                 .iter()
-                .map(|owner| owner.id.as_str())
+                .map(|knowledge| knowledge.id.as_str())
                 .collect::<Vec<_>>(),
             ["a.md", "z.md"]
         );
-        assert_eq!(bindings.len(), 1);
-        let mut sources: Vec<_> = bindings[&owners[0].id]
+        assert_eq!(source_uris_by_source_id.len(), 1);
+        let mut source_uris: Vec<_> = source_uris_by_source_id[&knowledge_provenance[0].id]
             .iter()
             .map(crate::domain::SourceUri::as_str)
             .collect();
-        sources.sort_unstable();
-        assert_eq!(sources, ["code.rs", "code.rs", "missing.rs"]);
+        source_uris.sort_unstable();
+        assert_eq!(source_uris, ["code.rs", "code.rs", "missing.rs"]);
     }
 
     #[test]

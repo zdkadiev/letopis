@@ -3,10 +3,10 @@ use std::collections::BTreeSet;
 
 #[test]
 fn knowledge_ids_support_exact_canonical_text_lookup() {
-    // Given: the stored ID normalizes path components but preserves case and the anchor.
+    // Given: the stored identity normalizes path components but preserves case and the anchor.
     let ids = BTreeSet::from([KnowledgeId::parse("./Notes.md#intro").unwrap()]);
 
-    // When / Then: only the canonical address compares equal to the stored ID.
+    // When / Then: only the canonical text compares equal to the stored identity.
     assert!(ids.contains("Notes.md#intro"));
     assert!(!ids.contains("notes.md#intro"));
     assert!(!ids.contains("Notes.md"));
@@ -17,7 +17,7 @@ fn knowledge_ids_support_exact_canonical_text_lookup() {
 fn knowledge_ids_preserve_canonical_text_and_normalize_only_the_path() {
     // Given: equivalent canonical and noncanonical spellings with a Unicode path.
     for raw in ["Doc/тема.markdown#A_1", "Doc//./tmp/../тема.markdown#A_1"] {
-        // When: a caller parses the complete knowledge ID.
+        // When: a caller parses the complete knowledge identity.
         let id = KnowledgeId::parse(raw).unwrap();
 
         // Then: the path is canonical and anchor spelling is preserved.

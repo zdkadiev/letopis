@@ -24,7 +24,7 @@ pub enum GraphProblem {
 pub(crate) struct GraphValidation<'a> {
     indices_by_id: HashMap<&'a str, usize>,
     graph: IncludesGraph<'a>,
-    dangling: BTreeSet<(KnowledgeId, KnowledgeId)>,
+    dangling_pairs: BTreeSet<(KnowledgeId, KnowledgeId)>,
 }
 
 #[derive(Debug)]
@@ -69,7 +69,7 @@ pub fn find_graph_problems(
     for edge in edges {
         validation.inspect_edge(edge);
     }
-    validation.get_problems()
+    validation.into_problems()
 }
 
 impl<'a> GraphValidation<'a> {
@@ -91,11 +91,11 @@ impl<'a> GraphValidation<'a> {
                 outgoing: vec![Vec::new(); nodes.len()],
                 incoming: vec![Vec::new(); nodes.len()],
             },
-            dangling: BTreeSet::new(),
+            dangling_pairs: BTreeSet::new(),
         }
     }
 
-    /// Records a missing knowledge endpoint or an adjacency for includes cycle analysis.
+    /// Inspects one declaration, recording a missing endpoint or an includes adjacency.
     ///
     /// # Arguments
     ///
@@ -108,7 +108,7 @@ impl<'a> GraphValidation<'a> {
             return;
         };
         let Some(&target_index) = self.indices_by_id.get(target.as_str()) else {
-            self.dangling
+            self.dangling_pairs
                 .insert((edge.get_source().clone(), target.clone()));
             return;
         };
@@ -118,13 +118,14 @@ impl<'a> GraphValidation<'a> {
         }
     }
 
-    /// Returns sorted distinct dangling pairs and sorted includes components.
+    /// Consumes the accumulated declarations and returns sorted dangling pairs and
+    /// includes components.
     ///
     /// # Returns
     /// The dangling targets followed by the includes cycles.
-    pub(crate) fn get_problems(self) -> Vec<GraphProblem> {
+    pub(crate) fn into_problems(self) -> Vec<GraphProblem> {
         let mut problems: Vec<_> = self
-            .dangling
+            .dangling_pairs
             .into_iter()
             .map(|(source, target)| GraphProblem::DanglingTarget { source, target })
             .collect();

@@ -5,7 +5,7 @@ use crate::service::{
 use rustix::{
     fd::OwnedFd,
     fs::{
-        AtFlags, Dev, FileType, Mode, OFlags, Stat, fchmod, fstat, linkat, mkdirat, open, openat,
+        AtFlags, FileType, Mode, OFlags, Stat, fchmod, fstat, linkat, mkdirat, open, openat,
         statat, unlinkat,
     },
     io::Errno,
@@ -90,8 +90,7 @@ struct TemporaryEntry {
 /// Pins one directory root and explicitly requested directory identities.
 pub(crate) struct LocalFileSystem {
     root: File,
-    root_device: Dev,
-    root_inode: u64,
+    root_identity: FileIdentity,
     #[cfg(test)]
     pub(super) capture_time: Option<i64>,
     #[cfg(test)]
@@ -164,8 +163,7 @@ impl LocalFileSystem {
         let root_stat = fstat(&root).map_err(file_map_io)?;
         let filesystem = Self {
             root: File::from(root),
-            root_device: root_stat.st_dev,
-            root_inode: root_stat.st_ino,
+            root_identity: file_build_identity(&root_stat)?,
             #[cfg(test)]
             capture_time: None,
             #[cfg(test)]
@@ -1224,10 +1222,10 @@ pub(super) fn file_retry_io(mut operation: impl FnMut() -> io::Result<()>) -> io
 fn directory_verify_root(filesystem: &LocalFileSystem) -> FileResult<()> {
     let current = open(&filesystem.root_path, DIRECTORY_FLAGS, Mode::empty())
         .map_err(map_error_to_file_changed_error)?;
-    // The held descriptor pins the original device and inode. Opening with
+    // The held descriptor pins the original identity. Opening with
     // DIRECTORY | NOFOLLOW also verifies the type of the named root each time.
     let stat = fstat(current).map_err(file_map_io)?;
-    if stat.st_dev != filesystem.root_device || stat.st_ino != filesystem.root_inode {
+    if file_build_identity(&stat)? != filesystem.root_identity {
         return Err(FileError::new(FileErrorKind::Changed));
     }
     Ok(())

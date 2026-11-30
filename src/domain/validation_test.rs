@@ -19,7 +19,7 @@ fn accepts_unsorted_duplicate_declarations_and_orders_findings() {
     for edge in &edges {
         validation.inspect_edge(edge);
     }
-    let problems = validation.get_problems();
+    let problems = validation.into_problems();
 
     // Then: one dangling pair and one cycle are reported in canonical order.
     assert_eq!(
