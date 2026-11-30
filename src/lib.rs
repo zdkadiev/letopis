@@ -12,25 +12,20 @@
     )
 )]
 
-use crate::cli::{
-    CommandResponse, ResponseWriter, is_cancellation_handler_required, request_parse,
-    response_write,
-};
-use crate::commands::run_request;
 use crate::embedding::HttpProviders;
 use crate::filesystem::LocalFileSystem;
 use crate::git::{GitRepository, GitWriteCleanup};
 use crate::markdown::MarkdownParser;
-use crate::process::{DetachedProcess, ProcessInput, SigintListener, SystemClock};
+use crate::process::{DetachedProcess, SystemClock};
 use crate::service::{
-    BackgroundRunner, BackgroundRunnerService, CheckService, Checker, CommandError,
-    CommandErrorKind, CommandResult, ConfigReader, ConfigurationService, DiffService,
-    DocumentError, DocumentErrorKind, DocumentRefreshService, DocumentResult, Embedder,
-    EmbeddingError, EmbeddingErrorKind, EmbeddingExecutor, EmbeddingProvider, EmbeddingResult,
-    EmbeddingService, FileError, FileErrorKind, FileIdentity, FileLocker, FileReader, FileResult,
-    FileWriter, GitSnapshots, GraphDiagnostics, GraphDiagnosticsService, GraphService, InitService,
-    Initializer, InspectionService, Inspector, ProvenanceService, Refresher, SearchService,
-    Searcher, ServiceError, ServiceErrorKind, ServiceResult, SnapshotError, SnapshotErrorKind,
+    BackgroundRunner, BackgroundRunnerService, CheckService, Checker, CommandError, CommandResult,
+    ConfigReader, ConfigurationService, DiffService, DocumentError, DocumentErrorKind,
+    DocumentRefreshService, DocumentResult, Embedder, EmbeddingError, EmbeddingErrorKind,
+    EmbeddingExecutor, EmbeddingProvider, EmbeddingResult, EmbeddingService, FileError,
+    FileErrorKind, FileIdentity, FileLocker, FileReader, FileResult, FileWriter, GitSnapshots,
+    GraphDiagnostics, GraphDiagnosticsService, GraphService, InitService, Initializer,
+    InspectionService, Inspector, ProvenanceService, Refresher, SearchService, Searcher,
+    ServiceError, ServiceErrorKind, ServiceResult, SnapshotError, SnapshotErrorKind,
     SnapshotVerifier, SourceDiffer, SourceProvenance, SourceReader, SourceService, StatusReader,
     StatusService, StorageError, StorageErrorKind, StorageResult, TraversalService, Traverser,
 };
@@ -38,8 +33,6 @@ use crate::storage::{CacheStorage, VectorStorage};
 use crate::utils::SERVICE_DIRECTORY;
 use std::{
     env,
-    ffi::OsString,
-    io::{self, Read, Write},
     os::fd::{AsFd, OwnedFd},
     path::Path,
     rc::Rc,
@@ -60,6 +53,8 @@ mod storage;
 mod utils;
 
 pub mod service;
+
+pub use crate::commands::{run_cli, run_process_cli};
 
 #[cfg(test)]
 thread_local! {
@@ -88,55 +83,6 @@ impl service::InitStorage for StorageInitializer {
     fn initialize(&self, directory: &Path, pinned: &OwnedFd) -> StorageResult<()> {
         self(directory, pinned)
     }
-}
-
-/// Runs one CLI request and writes one JSON envelope or plain help text.
-/// The exact forms `--help`, `<command> --help` and `--version` are ordinary
-/// requests that print plain text without reading `input` or touching any service.
-/// Returns 0 only when success output is written in full, otherwise 1.
-/// Check, search, traverse and inspect refresh through their application services.
-/// Index provides incremental, verified and full publication.
-/// Successful foreground operations may start the detached embedding drain.
-///
-/// # Arguments
-///
-/// * `args` — process arguments excluding the executable name.
-/// * `input` — reader supplying the command request bytes.
-/// * `output` — writer that receives the single response envelope.
-///
-/// # Returns
-/// The process exit code of the executed request.
-pub fn run_cli(
-    args: impl IntoIterator<Item = OsString>,
-    input: impl Read,
-    output: impl Write,
-) -> u8 {
-    let args = args.into_iter().collect::<Vec<_>>();
-    response_write(
-        output,
-        execute_request(&args, input, Arc::new(GitWriteCleanup::new())),
-    )
-}
-
-/// Runs the executable entry path with `SIGINT` handling for foreground commands.
-///
-/// Registers one listener for the exact `search`, `traverse`, `inspect`, `check`
-/// and supported `index` argument forms before stdin or services are used. Other
-/// commands keep their default signal behavior. Terminal stdin and a pipe that
-/// sends no bytes within 250 ms are treated as empty requests; after the first
-/// byte, non-terminal input is read to EOF. A handled `SIGINT` writes one
-/// cancellation envelope through the shared response writer and exits 1; normal
-/// output keeps its own exit code.
-pub fn run_process_cli() -> u8 {
-    let args = env::args_os().skip(1).collect::<Vec<_>>();
-    let mut output = io::stdout();
-    let input = ProcessInput::new(io::stdin());
-    run_process_cli_with(
-        &args,
-        input,
-        &mut output,
-        SigintListener::signal_listener_install,
-    )
 }
 
 /// Builds diagnostics over the supplied shared cache without performing I/O.
@@ -1154,63 +1100,6 @@ fn resolve_database_paths(
         ));
     }
     Ok(paths)
-}
-
-fn run_process_cli_with<F>(
-    args: &[OsString],
-    input: impl Read,
-    output: &mut dyn Write,
-    install: F,
-) -> u8
-where
-    F: FnOnce(Box<dyn FnOnce() + Send>) -> io::Result<SigintListener>,
-{
-    let writer = Arc::new(ResponseWriter::default());
-    let cleanup = Arc::new(GitWriteCleanup::new());
-    let Ok(listener) = install_foreground_listener(args, &writer, Arc::clone(&cleanup), install)
-    else {
-        let error = CommandError::new(
-            CommandErrorKind::InternalError,
-            "cannot install command cancellation",
-        );
-        return writer.response_write(output, Err(error));
-    };
-    let exit = writer.response_write(output, execute_request(args, input, cleanup));
-    drop(listener);
-    exit
-}
-
-fn install_foreground_listener<F>(
-    args: &[OsString],
-    writer: &Arc<ResponseWriter>,
-    cleanup: Arc<GitWriteCleanup>,
-    install: F,
-) -> io::Result<Option<SigintListener>>
-where
-    F: FnOnce(Box<dyn FnOnce() + Send>) -> io::Result<SigintListener>,
-{
-    if !is_cancellation_handler_required(args) {
-        return Ok(None);
-    }
-    let writer = Arc::clone(writer);
-    let on_interrupt = Box::new(move || {
-        let response = Err(CommandError::new(
-            CommandErrorKind::Cancelled,
-            "command cancelled",
-        ));
-        let mut output = io::stdout();
-        let _ = writer.response_write(&mut output, response);
-        let _ = cleanup.shutdown();
-    });
-    install(on_interrupt).map(Some)
-}
-
-fn execute_request(
-    args: &[OsString],
-    input: impl Read,
-    cleanup: Arc<GitWriteCleanup>,
-) -> CommandResult<CommandResponse> {
-    request_parse(args, input).and_then(|request| run_request(request, cleanup))
 }
 
 fn map_snapshot_error_to_service_error(cause: SnapshotError) -> ServiceError {

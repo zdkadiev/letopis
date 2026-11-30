@@ -245,6 +245,59 @@ impl Error for CommandError {
     }
 }
 
+impl From<ServiceError> for CommandError {
+    fn from(error: ServiceError) -> Self {
+        let (kind, message) = match error.get_kind() {
+            ServiceErrorKind::RepositoryRequired => {
+                (CommandErrorKind::InvalidRequest, "Git repository required")
+            }
+            ServiceErrorKind::Repository => {
+                (CommandErrorKind::InternalError, "cannot locate repository")
+            }
+            ServiceErrorKind::Initialization => (
+                CommandErrorKind::InternalError,
+                "cannot initialize repository",
+            ),
+            ServiceErrorKind::Diff => (CommandErrorKind::InternalError, "cannot open diff service"),
+            ServiceErrorKind::Check => {
+                (CommandErrorKind::InternalError, "cannot open check service")
+            }
+            ServiceErrorKind::Search => (
+                CommandErrorKind::InternalError,
+                "cannot open search service",
+            ),
+            ServiceErrorKind::Traversal => {
+                (CommandErrorKind::InternalError, "cannot prepare traversal")
+            }
+            ServiceErrorKind::Inspection => (
+                CommandErrorKind::InternalError,
+                "cannot open inspection service",
+            ),
+            ServiceErrorKind::Status => (
+                CommandErrorKind::InternalError,
+                "cannot open status service",
+            ),
+            ServiceErrorKind::Configuration => (
+                CommandErrorKind::InternalError,
+                "cannot read embedding configuration",
+            ),
+            ServiceErrorKind::Embedding => (
+                CommandErrorKind::InternalError,
+                "cannot open embedding service",
+            ),
+            ServiceErrorKind::Background => (
+                CommandErrorKind::InternalError,
+                "cannot open background root",
+            ),
+            ServiceErrorKind::Reindex => (
+                CommandErrorKind::InternalError,
+                "cannot open corpus reindex service",
+            ),
+        };
+        Self::new_with_cause(kind, message, error)
+    }
+}
+
 /// Result of an application command.
 pub type CommandResult<T> = Result<T, CommandError>;
 

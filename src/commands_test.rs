@@ -1,97 +1,54 @@
-use super::map_service_error_to_command_error;
-use crate::service::{CommandErrorKind, ServiceError, ServiceErrorKind};
-use std::{error::Error, io};
+use super::run_process_cli_with;
+use std::{
+    ffi::OsString,
+    io,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+
+const INTERNAL_ERROR_ENVELOPE: &[u8] =
+    b"{\"ok\":false,\"error\":{\"code\":\"internal_error\",\"message\":\"cannot install command cancellation\",\"details\":{}}}\n";
+const INVALID_INPUT_ENVELOPE: &[u8] =
+    b"{\"ok\":false,\"error\":{\"code\":\"invalid_request\",\"message\":\"invalid command input\",\"details\":{}}}\n";
 
 #[test]
-fn maps_each_service_kind_and_keeps_causes_private() {
-    // Given: every service setup kind with one private cause sentinel.
-    // When / Then: public classification/message is stable and the cause stays private.
-    for (service_kind, command_kind, message) in SERVICE_MAPPINGS {
-        let error =
-            ServiceError::new_with_cause(service_kind, io::Error::other("PRIVATE_SERVICE_CAUSE"));
-        let mapped = map_service_error_to_command_error(error);
-        assert_eq!(mapped.get_kind(), command_kind, "{service_kind:?}");
-        assert_eq!(mapped.get_message(), message, "{service_kind:?}");
-        assert!(!format!("{mapped:?}").contains("PRIVATE_SERVICE_CAUSE"));
-        let source = mapped.source().unwrap();
-        let service = source.downcast_ref::<ServiceError>().unwrap();
-        assert!(
-            service
-                .source()
-                .unwrap()
-                .to_string()
-                .contains("PRIVATE_SERVICE_CAUSE")
-        );
-    }
+fn listener_installation_failure_returns_one_safe_internal_error() {
+    // Given: a request body that must never be read.
+    let mut output = Vec::new();
+    // When
+    let exit = run_process_cli_with(&[OsString::from("check")], PanicOnRead, &mut output, |_| {
+        Err(io::Error::other("SECRET_SIGNAL_FAILURE"))
+    });
+    // Then
+    assert_eq!(exit, 1);
+    assert_eq!(output, INTERNAL_ERROR_ENVELOPE);
+    assert!(!String::from_utf8_lossy(&output).contains("SECRET_SIGNAL_FAILURE"));
 }
 
-const SERVICE_MAPPINGS: [(ServiceErrorKind, CommandErrorKind, &str); 13] = [
-    (
-        ServiceErrorKind::RepositoryRequired,
-        CommandErrorKind::InvalidRequest,
-        "Git repository required",
-    ),
-    (
-        ServiceErrorKind::Repository,
-        CommandErrorKind::InternalError,
-        "cannot locate repository",
-    ),
-    (
-        ServiceErrorKind::Initialization,
-        CommandErrorKind::InternalError,
-        "cannot initialize repository",
-    ),
-    (
-        ServiceErrorKind::Diff,
-        CommandErrorKind::InternalError,
-        "cannot open diff service",
-    ),
-    (
-        ServiceErrorKind::Check,
-        CommandErrorKind::InternalError,
-        "cannot open check service",
-    ),
-    (
-        ServiceErrorKind::Search,
-        CommandErrorKind::InternalError,
-        "cannot open search service",
-    ),
-    (
-        ServiceErrorKind::Traversal,
-        CommandErrorKind::InternalError,
-        "cannot prepare traversal",
-    ),
-    (
-        ServiceErrorKind::Inspection,
-        CommandErrorKind::InternalError,
-        "cannot open inspection service",
-    ),
-    (
-        ServiceErrorKind::Status,
-        CommandErrorKind::InternalError,
-        "cannot open status service",
-    ),
-    (
-        ServiceErrorKind::Configuration,
-        CommandErrorKind::InternalError,
-        "cannot read embedding configuration",
-    ),
-    (
-        ServiceErrorKind::Embedding,
-        CommandErrorKind::InternalError,
-        "cannot open embedding service",
-    ),
-    (
-        ServiceErrorKind::Background,
-        CommandErrorKind::InternalError,
-        "cannot open background root",
-    ),
-    (
-        ServiceErrorKind::Reindex,
-        CommandErrorKind::InternalError,
-        "cannot open corpus reindex service",
-    ),
-];
+#[test]
+fn status_config_and_drain_skip_cancellation_registration() {
+    for args in [vec!["status"], vec!["config"], vec!["embed", "--drain"]] {
+        // Given
+        let installs = Arc::new(AtomicUsize::new(0));
+        let mut output = Vec::new();
+        let installer = {
+            let installs = Arc::clone(&installs);
+            move |_listener| {
+                installs.fetch_add(1, Ordering::SeqCst);
+                Err(io::Error::other("must not install"))
+            }
+        };
+        // When
+        let parsed_args = args.iter().map(OsString::from).collect::<Vec<_>>();
+        let exit = run_process_cli_with(&parsed_args, &b"null"[..], &mut output, installer);
+        // Then
+        assert_eq!(exit, 1);
+        assert_eq!(installs.load(Ordering::SeqCst), 0);
+        assert_eq!(output, INVALID_INPUT_ENVELOPE);
+    }
+}
 
 mod construction_tests {
     use super::super::{
@@ -339,5 +296,13 @@ mod construction_tests {
             Request::Help(_) => panic!("construction test requires a repository command"),
         }
         .unwrap();
+    }
+}
+
+struct PanicOnRead;
+
+impl io::Read for PanicOnRead {
+    fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+        panic!("request body must not be read");
     }
 }

@@ -3,9 +3,7 @@ use crate::cli::ResponseWriter;
 use crate::service::{CommandError, CommandErrorKind};
 use signal_hook::{consts::SIGINT, iterator::Signals};
 use std::{
-    env,
-    ffi::OsString,
-    fs, io,
+    env, fs, io,
     path::Path,
     process::{Child, Command, Output, Stdio},
     sync::{
@@ -25,10 +23,6 @@ const CHILD_MARKER_ENV: &str = "LETOPIS_SIGINT_TEST_MARKER";
 const CHILD_TEST: &str = "process::signal::tests::sigint_child_waits_for_owned_signal";
 const CANCELLED_ENVELOPE: &[u8] =
     b"{\"ok\":false,\"error\":{\"code\":\"cancelled\",\"message\":\"command cancelled\",\"details\":{}}}\n";
-const INTERNAL_ERROR_ENVELOPE: &[u8] =
-    b"{\"ok\":false,\"error\":{\"code\":\"internal_error\",\"message\":\"cannot install command cancellation\",\"details\":{}}}\n";
-const INVALID_INPUT_ENVELOPE: &[u8] =
-    b"{\"ok\":false,\"error\":{\"code\":\"invalid_request\",\"message\":\"invalid command input\",\"details\":{}}}\n";
 
 #[test]
 fn ordinary_shutdown_closes_and_joins_without_signal() {
@@ -105,44 +99,6 @@ fn registration_or_spawn_failure_returns_error_without_listener() {
 }
 
 #[test]
-fn listener_installation_failure_returns_one_safe_internal_error() {
-    // Given: a request body that must never be read.
-    let mut output = Vec::new();
-    // When
-    let exit =
-        crate::run_process_cli_with(&[OsString::from("check")], PanicOnRead, &mut output, |_| {
-            Err(io::Error::other("SECRET_SIGNAL_FAILURE"))
-        });
-    // Then
-    assert_eq!(exit, 1);
-    assert_eq!(output, INTERNAL_ERROR_ENVELOPE);
-    assert!(!String::from_utf8_lossy(&output).contains("SECRET_SIGNAL_FAILURE"));
-}
-
-#[test]
-fn status_config_and_drain_skip_cancellation_registration() {
-    for args in [vec!["status"], vec!["config"], vec!["embed", "--drain"]] {
-        // Given
-        let installs = Arc::new(AtomicUsize::new(0));
-        let mut output = Vec::new();
-        let installer = {
-            let installs = Arc::clone(&installs);
-            move |_listener| {
-                installs.fetch_add(1, Ordering::SeqCst);
-                Err(io::Error::other("must not install"))
-            }
-        };
-        // When
-        let parsed_args = args.iter().map(OsString::from).collect::<Vec<_>>();
-        let exit = crate::run_process_cli_with(&parsed_args, &b"null"[..], &mut output, installer);
-        // Then
-        assert_eq!(exit, 1);
-        assert_eq!(installs.load(Ordering::SeqCst), 0);
-        assert_eq!(output, INVALID_INPUT_ENVELOPE);
-    }
-}
-
-#[test]
 fn handled_sigint_writes_one_cancelled_envelope_and_exits_one() {
     // Given: an owned child that installs the real listener and waits.
     let directory = tempfile::tempdir().unwrap();
@@ -212,14 +168,6 @@ fn sigint_child_waits_for_owned_signal() {
     fs::write(marker, b"ready").unwrap();
     loop {
         thread::park();
-    }
-}
-
-struct PanicOnRead;
-
-impl io::Read for PanicOnRead {
-    fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
-        panic!("request body must not be read");
     }
 }
 
