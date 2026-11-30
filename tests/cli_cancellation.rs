@@ -41,6 +41,7 @@ const FOREGROUND_COMMANDS: &[&[&str]] = &[
     &["traverse"],
     &["inspect"],
     &["check"],
+    &["diff"],
     &["index", "--full"],
 ];
 

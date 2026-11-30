@@ -1,3 +1,4 @@
+use crate::service::SnapshotFileContent;
 use crate::service::{FileError, FileErrorKind, FileIdentity, FileLocker, FileReader, FileResult};
 
 mod batches {
@@ -10,6 +11,41 @@ mod batches {
         },
     };
     use std::collections::BTreeSet;
+
+    #[test]
+    fn singleton_and_batch_preserve_nonregular_mode_for_each_address() {
+        // Given: two addresses select different line ranges of the same symbolic link.
+        let service = create_service(GitFault::NonRegular);
+        let tree = create_oid('a');
+        let first = SourceUri::parse("a#L1-L1").unwrap();
+        let second = SourceUri::parse("a#L2-L2").unwrap();
+        let sources = BTreeSet::from([first.clone(), second.clone()]);
+        let request = ProvenanceRequest {
+            source_snapshot: Some(&tree),
+            sources: &sources,
+        };
+
+        // When: the singleton reads each address and the batch groups both by path.
+        let singleton = service.observe_sources(request).unwrap();
+        let batch = service.observe_sources_batch(&[request, request]).unwrap();
+
+        // Then: each address retains its file type and the existing search flag.
+        assert_eq!(
+            singleton.issues,
+            BTreeSet::from([
+                ProvenanceIssue::NonRegularFile { source: first },
+                ProvenanceIssue::NonRegularFile { source: second },
+            ])
+        );
+        assert_eq!(
+            singleton.flags,
+            BTreeSet::from([SearchFlag::SourceNotFound])
+        );
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch[0], singleton);
+        assert_eq!(batch[1], singleton);
+        assert_eq!(service.git.reads.get(), 3);
+    }
 
     #[test]
     fn batch_reuses_exact_snapshot_but_reads_each_live_binding() {
@@ -928,6 +964,7 @@ enum GitFault {
     Read,
     ReadInvalid,
     ReadMissing,
+    NonRegular,
     Pin,
 }
 
@@ -1020,6 +1057,23 @@ impl GitSnapshots for Rc<RecordedGit> {
                 .get(tree)
                 .cloned()
                 .unwrap_or_else(|| b"basis\n".to_vec())),
+        }
+    }
+
+    fn file_get_by_tree_oid_and_path(
+        &self,
+        tree: &TreeOid,
+        path: &RepoPath,
+    ) -> Result<SnapshotFileContent, SnapshotError> {
+        match self.blob_get_by_tree_oid_and_path(tree, path) {
+            Ok(_) if matches!(self.fault.get(), GitFault::NonRegular) => {
+                Ok(SnapshotFileContent::NonRegular)
+            }
+            Ok(bytes) => Ok(SnapshotFileContent::Regular(bytes)),
+            Err(error) if error.get_kind() == SnapshotErrorKind::NotFound => {
+                Ok(SnapshotFileContent::Missing)
+            }
+            Err(error) => Err(error),
         }
     }
 

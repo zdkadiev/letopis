@@ -245,6 +245,59 @@ impl Error for CommandError {
     }
 }
 
+impl From<ServiceError> for CommandError {
+    fn from(error: ServiceError) -> Self {
+        let (kind, message) = match error.get_kind() {
+            ServiceErrorKind::RepositoryRequired => {
+                (CommandErrorKind::InvalidRequest, "Git repository required")
+            }
+            ServiceErrorKind::Repository => {
+                (CommandErrorKind::InternalError, "cannot locate repository")
+            }
+            ServiceErrorKind::Initialization => (
+                CommandErrorKind::InternalError,
+                "cannot initialize repository",
+            ),
+            ServiceErrorKind::Diff => (CommandErrorKind::InternalError, "cannot open diff service"),
+            ServiceErrorKind::Check => {
+                (CommandErrorKind::InternalError, "cannot open check service")
+            }
+            ServiceErrorKind::Search => (
+                CommandErrorKind::InternalError,
+                "cannot open search service",
+            ),
+            ServiceErrorKind::Traversal => {
+                (CommandErrorKind::InternalError, "cannot prepare traversal")
+            }
+            ServiceErrorKind::Inspection => (
+                CommandErrorKind::InternalError,
+                "cannot open inspection service",
+            ),
+            ServiceErrorKind::Status => (
+                CommandErrorKind::InternalError,
+                "cannot open status service",
+            ),
+            ServiceErrorKind::Configuration => (
+                CommandErrorKind::InternalError,
+                "cannot read embedding configuration",
+            ),
+            ServiceErrorKind::Embedding => (
+                CommandErrorKind::InternalError,
+                "cannot open embedding service",
+            ),
+            ServiceErrorKind::Background => (
+                CommandErrorKind::InternalError,
+                "cannot open background root",
+            ),
+            ServiceErrorKind::Reindex => (
+                CommandErrorKind::InternalError,
+                "cannot open corpus reindex service",
+            ),
+        };
+        Self::new_with_cause(kind, message, error)
+    }
+}
+
 /// Result of an application command.
 pub type CommandResult<T> = Result<T, CommandError>;
 
@@ -448,6 +501,76 @@ impl fmt::Display for SnapshotError {
 impl Error for SnapshotError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         self.cause.as_ref().map(|c| c.as_ref() as &dyn Error)
+    }
+}
+
+/// Failure resolving a Git revision or verifying commit ancestry.
+pub enum GitRevisionError {
+    /// The revision is neither a full commit identifier nor a supported reference.
+    InvalidName,
+    /// A full reference name is syntactically invalid.
+    InvalidReference,
+    /// The resolved object is a valid object of a type other than commit.
+    NotCommit,
+    /// The repository has an unborn `HEAD`.
+    MissingHead,
+    /// The requested reference does not exist.
+    MissingReference,
+    /// The two commits do not satisfy strict ancestry.
+    NotAncestor,
+    /// A shallow history boundary prevents a conclusion about ancestry.
+    ShallowHistory,
+    /// An annotated tag's target type disagrees with its declaration.
+    UnexpectedTagTarget,
+    /// An exact Git object or object-store policy check failed.
+    Object(SnapshotError),
+    /// A Git operation failed, with its underlying cause retained for diagnostics.
+    Repository(Box<dyn Error + Send + Sync>),
+}
+
+impl GitRevisionError {
+    /// Returns the safe diagnostic for this revision failure.
+    ///
+    /// # Returns
+    /// A fixed message without paths or object contents.
+    pub fn get_message(&self) -> &'static str {
+        match self {
+            Self::InvalidName => "expected full commit OID, HEAD or full reference",
+            Self::InvalidReference => "invalid full Git reference",
+            Self::NotCommit => "revision must identify a commit",
+            Self::MissingHead => "HEAD has no commit",
+            Self::MissingReference => "Git reference is missing",
+            Self::NotAncestor => "commits do not satisfy strict ancestry",
+            Self::ShallowHistory => "shallow history prevents ancestry verification",
+            Self::UnexpectedTagTarget => "incorrect Git tag target type",
+            Self::Object(_) => "Git revision object is missing or invalid",
+            Self::Repository(_) => "Git revision data is unavailable or invalid",
+        }
+    }
+}
+
+impl fmt::Debug for GitRevisionError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("GitRevisionError")
+            .field("message", &self.get_message())
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Display for GitRevisionError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.get_message())
+    }
+}
+
+impl Error for GitRevisionError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Object(cause) => Some(cause),
+            Self::Repository(cause) => Some(cause.as_ref()),
+            _ => None,
+        }
     }
 }
 
@@ -696,6 +819,8 @@ pub enum ServiceErrorKind {
     Repository,
     /// Initialization setup failed.
     Initialization,
+    /// Source comparison service setup failed.
+    Diff,
     /// Corpus validation service setup failed.
     Check,
     /// Search service setup failed.

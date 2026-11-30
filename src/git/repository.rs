@@ -1,6 +1,9 @@
 use super::{
     cleanup::GitWriteCleanup,
-    constants::{BLOB_KIND, FOREIGN_OID_FORMAT, OBJECT_INTEGRITY_MESSAGE, TREE_KIND},
+    constants::{
+        BLOB_KIND, EXECUTABLE_FILE_MODE, FOREIGN_OID_FORMAT, GITLINK_MODE,
+        OBJECT_INTEGRITY_MESSAGE, REGULAR_FILE_MODE, SYMLINK_MODE, TREE_KIND, TREE_MODE,
+    },
     durability::{
         StagedObject, loose_object_get_by_content, loose_object_sync_by_oid, ref_lock_is_busy,
     },
@@ -8,12 +11,12 @@ use super::{
     tree::tree_entry_get,
     validation::tree_bytes_validate,
 };
-use crate::service::GitIgnoreMode;
 use crate::{
-    domain::{BlobOid, RepoPath, TreeOid},
+    domain::{BlobOid, CommitOid, RepoPath, TreeOid},
     service::{
-        GitError, GitResult, GitSnapshots, GitWorktreeListing, SnapshotEntry, SnapshotError,
-        SnapshotErrorKind, SnapshotFile, SnapshotState, SnapshotVerifier,
+        GitError, GitIgnoreMode, GitResult, GitRevisionError, GitRevisions, GitSnapshots,
+        GitWorktreeListing, ResolvedRevision, SnapshotEntry, SnapshotError, SnapshotErrorKind,
+        SnapshotFile, SnapshotFileContent, SnapshotState, SnapshotVerifier,
     },
 };
 use gix::{
@@ -55,10 +58,15 @@ use std::{
 use std::cell::Cell;
 
 const MISSING_SNAPSHOT_PATH: &str = "snapshot path is missing";
-const GITLINK_KIND: &str = "gitlink";
 // Retry safe lock contention through the entire confirmation protocol; not a command deadline.
 const REF_LOCK_ATTEMPTS: usize = 32;
 const REF_RETRY_DELAY: Duration = Duration::from_millis(10);
+
+struct TreeEntryMetadata {
+    /// Canonical mode from the verified raw tree.
+    mode: u16,
+    oid: String,
+}
 
 #[cfg(test)]
 thread_local! {
@@ -206,6 +214,34 @@ impl GitSnapshots for GitRepository {
         blob_get_by_tree_oid_and_path(self, tree, path)
     }
 
+    /// Reads an addressed regular file from a verified root tree.
+    ///
+    /// # Arguments
+    ///
+    /// * `tree` — Exact root identity, since the same path can exist in several versions.
+    /// * `path` — Repository-relative path within that tree.
+    ///
+    /// # Returns
+    /// Verified file bytes, a missing path, or a nonregular entry.
+    ///
+    /// # Errors
+    /// Reports invalid or absent roots, unreadable objects and integrity or repository policy failures.
+    fn file_get_by_tree_oid_and_path(
+        &self,
+        tree: &TreeOid,
+        path: &RepoPath,
+    ) -> Result<SnapshotFileContent, SnapshotError> {
+        self.objects_verify_self_contained()?;
+        let Some(entry) = tree_entry_get_by_tree_oid_and_path(self, tree, path)? else {
+            return Ok(SnapshotFileContent::Missing);
+        };
+        if matches!(entry.mode, REGULAR_FILE_MODE | EXECUTABLE_FILE_MODE) {
+            return blob_get_by_oid(self, &entry.oid).map(SnapshotFileContent::Regular);
+        }
+        tree_entry_verify(self, &entry)?;
+        Ok(SnapshotFileContent::NonRegular)
+    }
+
     fn ref_update_by_oid(&self, tree: &TreeOid) -> Result<(), SnapshotError> {
         self.objects_verify_self_contained()?;
         ref_update_by_oid(self, tree)
@@ -243,6 +279,241 @@ impl GitWorktreeListing for GitRepository {
             ignore_mode,
             ignore_bytes,
         )
+    }
+}
+
+impl GitRevisions for GitRepository {
+    /// Resolves a pinned commit and verifies its root tree using local objects.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` — Full commit object ID, `HEAD` or full reference name. References may lead through tags.
+    ///
+    /// # Returns
+    /// The resolved commit and root tree identities.
+    ///
+    /// # Errors
+    /// Reports invalid revision syntax or type, missing revisions, and unreadable or corrupt objects.
+    fn revision_get_by_name(&self, name: &str) -> Result<ResolvedRevision, GitRevisionError> {
+        self.objects_verify_self_contained()
+            .map_err(GitRevisionError::Object)?;
+        let is_ref = name == "HEAD" || name.starts_with("refs/");
+        let oid = if is_ref {
+            self.ref_get_target_by_name(name)?
+        } else {
+            if name.len() != self.oid_len || CommitOid::parse(name).is_err() {
+                return Err(GitRevisionError::InvalidName);
+            }
+            name.to_owned()
+        };
+        self.revision_get_by_oid(oid, is_ref)
+    }
+
+    /// Verifies strict ancestry using all local parent links.
+    ///
+    /// # Arguments
+    ///
+    /// * `ancestor` — Resolved commit required to be reachable through at least one parent link.
+    /// * `descendant` — Resolved commit at which to start the search.
+    ///
+    /// # Errors
+    /// Reports unordered commits, an inconclusive search at a shallow boundary, or a repository failure.
+    fn ancestry_verify_by_commit_oids(
+        &self,
+        ancestor: &CommitOid,
+        descendant: &CommitOid,
+    ) -> Result<(), GitRevisionError> {
+        self.objects_verify_self_contained()
+            .map_err(GitRevisionError::Object)?;
+        if ancestor == descendant {
+            return Err(GitRevisionError::NotAncestor);
+        }
+        let shallow = self
+            .repo
+            .shallow_commits()
+            .map_err(map_error_to_git_revision_error)?;
+        let mut is_shallow = false;
+        let mut visited = BTreeSet::new();
+        let ancestor = ObjectId::from_hex(ancestor.as_str().as_bytes())
+            .map_err(map_error_to_git_revision_error)?;
+        let descendant = ObjectId::from_hex(descendant.as_str().as_bytes())
+            .map_err(map_error_to_git_revision_error)?;
+        let mut pending = vec![descendant];
+        while let Some(id) = pending.pop() {
+            if !visited.insert(id) {
+                continue;
+            }
+            let parents = self.commit_get_parents_by_oid(id)?;
+            if shallow
+                .as_ref()
+                .is_some_and(|ids| ids.binary_search(&id).is_ok())
+            {
+                is_shallow |= !parents.is_empty();
+                continue;
+            }
+            if parents.contains(&ancestor) {
+                return Ok(());
+            }
+            pending.extend(parents);
+        }
+        if is_shallow {
+            return Err(GitRevisionError::ShallowHistory);
+        }
+        Err(GitRevisionError::NotAncestor)
+    }
+}
+
+impl GitRepository {
+    /// Reads the parent identities from a verified commit.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` — Object ID of a commit named by the history walk.
+    ///
+    /// # Returns
+    /// Parent commit identities in the order stored in the commit.
+    ///
+    /// # Errors
+    /// Reports absent, malformed or unreadable commits and failures verifying their identity or type.
+    fn commit_get_parents_by_oid(&self, id: ObjectId) -> Result<Vec<ObjectId>, GitRevisionError> {
+        let bytes = self
+            .reader
+            .borrow_mut()
+            .object_bytes_get_by_oid(
+                &id.to_string(),
+                "commit",
+                SnapshotErrorKind::InternalError,
+                SnapshotErrorKind::InternalError,
+            )
+            .map_err(GitRevisionError::Object)?;
+        let commit = gix::objs::CommitRef::from_bytes(&bytes, self.repo.object_hash())
+            .map_err(map_error_to_git_revision_error)?;
+        Ok(commit.parents().collect())
+    }
+
+    /// Reads the object ID at the end of a reference chain.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` — `HEAD` or a full reference name beginning with `refs/`.
+    ///
+    /// # Returns
+    /// The target object ID before any annotated tag is opened.
+    ///
+    /// # Errors
+    /// Reports invalid names, missing references, an unborn `HEAD` and reference storage failures.
+    fn ref_get_target_by_name(&self, name: &str) -> Result<String, GitRevisionError> {
+        if name == "HEAD" {
+            let head = self.repo.head().map_err(map_error_to_git_revision_error)?;
+            if let Some(id) = head.id() {
+                return Ok(id.to_string());
+            }
+            let mut referent = head
+                .try_into_referent()
+                .ok_or(GitRevisionError::MissingHead)?;
+            return Ok(referent
+                .follow_to_object()
+                .map_err(map_error_to_git_revision_error)?
+                .to_string());
+        }
+        let Ok(full_name) = <&gix::refs::FullNameRef>::try_from(name) else {
+            return Err(GitRevisionError::InvalidReference);
+        };
+        let reference = self
+            .repo
+            .try_find_reference(full_name.as_partial_name())
+            .map_err(map_error_to_git_revision_error)?;
+        let mut reference = reference
+            .filter(|reference| reference.name() == full_name)
+            .ok_or(GitRevisionError::MissingReference)?;
+        let id = reference
+            .follow_to_object()
+            .map_err(map_error_to_git_revision_error)?;
+        Ok(id.to_string())
+    }
+
+    /// Reads a commit and its root tree, following annotated tags for named references.
+    ///
+    /// # Arguments
+    ///
+    /// * `oid` — Initial object ID in the repository's hash format.
+    /// * `is_ref` — Whether a reference supplied the object ID and permits tag traversal.
+    ///
+    /// # Returns
+    /// The resolved commit and root tree identities.
+    ///
+    /// # Errors
+    /// Reports missing objects, unexpected types, broken tag targets and verification failures.
+    fn revision_get_by_oid(
+        &self,
+        mut oid: String,
+        is_ref: bool,
+    ) -> Result<ResolvedRevision, GitRevisionError> {
+        use gix::objs::{Kind, TagRef};
+        let mut missing = if is_ref {
+            SnapshotErrorKind::InternalError
+        } else {
+            SnapshotErrorKind::NotFound
+        };
+        let mut expected = None;
+        loop {
+            let (kind, bytes) = self
+                .reader
+                .borrow_mut()
+                .revision_object_get_by_oid(&oid, missing)
+                .map_err(GitRevisionError::Object)?;
+            if expected.is_some_and(|expected| expected != kind) {
+                return Err(GitRevisionError::UnexpectedTagTarget);
+            }
+            if kind == Kind::Tag && is_ref {
+                let tag = TagRef::from_bytes(&bytes, self.repo.object_hash())
+                    .map_err(map_error_to_git_revision_error)?;
+                oid = tag.target().to_string();
+                expected = Some(tag.target_kind);
+                missing = SnapshotErrorKind::InternalError;
+                continue;
+            }
+            if kind != Kind::Commit {
+                return Err(GitRevisionError::NotCommit);
+            }
+            return self.revision_get_by_commit_bytes(&oid, &bytes);
+        }
+    }
+
+    /// Reads the root tree identity from verified commit bytes and verifies the tree.
+    ///
+    /// # Arguments
+    ///
+    /// * `oid` — Object ID already verified against the commit bytes.
+    /// * `bytes` — Bytes of that commit.
+    ///
+    /// # Returns
+    /// The commit identity and its verified root tree identity.
+    ///
+    /// # Errors
+    /// Reports malformed commit data and unavailable or invalid root trees.
+    fn revision_get_by_commit_bytes(
+        &self,
+        oid: &str,
+        bytes: &[u8],
+    ) -> Result<ResolvedRevision, GitRevisionError> {
+        let commit = gix::objs::CommitRef::from_bytes(bytes, self.repo.object_hash())
+            .map_err(map_error_to_git_revision_error)?;
+        let tree_oid =
+            TreeOid::parse(&commit.tree().to_string()).map_err(map_error_to_git_revision_error)?;
+        self.reader
+            .borrow_mut()
+            .tree_bytes_get_by_oid(
+                tree_oid.as_str(),
+                SnapshotErrorKind::InternalError,
+                SnapshotErrorKind::InternalError,
+            )
+            .map_err(GitRevisionError::Object)?;
+        let commit_oid = CommitOid::parse(oid).map_err(map_error_to_git_revision_error)?;
+        Ok(ResolvedRevision {
+            commit_oid,
+            tree_oid,
+        })
     }
 }
 
@@ -378,13 +649,17 @@ fn tree_assemble(git: &GitRepository, entries: &[SnapshotEntry]) -> Result<TreeO
 }
 
 /// Returns one blob's bytes after verifying the root and addressed objects without auditing
-/// unrelated descendants.
+/// unrelated descendants. Symbolic links have blobs containing their targets, so this method can read
+/// those bytes. Directories and submodules refer to other object types.
 ///
 /// # Arguments
 ///
 /// * `git` — repository whose reader and object format are used.
 /// * `oid` — root tree identity whose addressed path is read.
 /// * `path` — repository-relative path of the blob within the tree.
+///
+/// # Returns
+/// The addressed blob bytes.
 ///
 /// # Errors
 /// Reports missing paths, non-blob leaves, foreign identities and object or decoding failures.
@@ -393,6 +668,40 @@ fn blob_get_by_tree_oid_and_path(
     oid: &TreeOid,
     path: &RepoPath,
 ) -> Result<Vec<u8>, SnapshotError> {
+    let Some(entry) = tree_entry_get_by_tree_oid_and_path(git, oid, path)? else {
+        return Err(SnapshotError::new(
+            SnapshotErrorKind::NotFound,
+            MISSING_SNAPSHOT_PATH,
+        ));
+    };
+    if matches!(entry.mode, TREE_MODE | GITLINK_MODE) {
+        return Err(SnapshotError::new(
+            SnapshotErrorKind::InvalidRequest,
+            "snapshot path is not a blob",
+        ));
+    }
+    blob_get_by_oid(git, &entry.oid)
+}
+
+/// Looks up a path by following directory entries in verified trees.
+///
+/// # Arguments
+///
+/// * `git` — Repository that owns the trees and their object reader.
+/// * `oid` — Exact root tree identity.
+/// * `path` — Repository-relative path inside that root.
+///
+/// # Returns
+/// The final entry's mode and object identity, or absence if the path cannot be reached.
+/// The caller verifies the final entry's object before using it.
+///
+/// # Errors
+/// Reports unavailable roots, unreadable objects and integrity failures along the path.
+fn tree_entry_get_by_tree_oid_and_path(
+    git: &GitRepository,
+    oid: &TreeOid,
+    path: &RepoPath,
+) -> Result<Option<TreeEntryMetadata>, SnapshotError> {
     tree_validate_by_oid(git, oid)?;
     let mut current = oid.as_str().to_owned();
     let mut parts = path.as_str().split('/').peekable();
@@ -403,61 +712,102 @@ fn blob_get_by_tree_oid_and_path(
             SnapshotErrorKind::InternalError,
             SnapshotErrorKind::InternalError,
         )?;
-        let (kind, oid) = tree_entry_get_by_name(git, &bytes, part.as_bytes())?;
+        let Some(entry) = tree_entry_get_by_name(git, &bytes, part.as_bytes())? else {
+            return Ok(None);
+        };
         if parts.peek().is_none() {
-            if kind != BLOB_KIND {
-                return Err(SnapshotError::new(
-                    SnapshotErrorKind::InvalidRequest,
-                    "snapshot path is not a blob",
-                ));
-            }
-            return git.reader.borrow_mut().object_bytes_get_by_oid(
-                &oid,
-                BLOB_KIND,
-                SnapshotErrorKind::InternalError,
-                SnapshotErrorKind::InternalError,
-            );
+            return Ok(Some(entry));
         }
-        if kind != TREE_KIND {
-            return Err(SnapshotError::new(
-                SnapshotErrorKind::NotFound,
-                MISSING_SNAPSHOT_PATH,
-            ));
+        if entry.mode != TREE_MODE {
+            tree_entry_verify(git, &entry)?;
+            return Ok(None);
         }
-        current = oid;
+        current = entry.oid;
     }
-    Err(SnapshotError::new(
-        SnapshotErrorKind::NotFound,
-        MISSING_SNAPSHOT_PATH,
-    ))
+    Ok(None)
 }
 
+/// Verifies the local object named by a tree entry.
+///
+/// # Arguments
+///
+/// * `git` — Repository that owns the tree and object reader.
+/// * `entry` — Entry whose mode determines the expected object type.
+///
+/// # Errors
+/// Reports a missing, unreadable or corrupt local object, or an unexpected object type.
+/// A submodule entry names a commit in another repository and requires no local object.
+fn tree_entry_verify(git: &GitRepository, entry: &TreeEntryMetadata) -> Result<(), SnapshotError> {
+    let integrity = SnapshotErrorKind::InternalError;
+    match entry.mode {
+        TREE_MODE => {
+            tree_get_by_oid(git, &entry.oid, integrity, integrity)?;
+        }
+        GITLINK_MODE => {}
+        _ => {
+            git.reader
+                .borrow_mut()
+                .object_get_by_oid(&entry.oid, BLOB_KIND, integrity, integrity)?;
+        }
+    }
+    Ok(())
+}
+
+/// Reads the verified bytes of a blob named by a tree entry.
+///
+/// # Arguments
+///
+/// * `git` — Repository that owns the object reader.
+/// * `oid` — Blob identity from the tree entry.
+///
+/// # Returns
+/// The blob contents.
+///
+/// # Errors
+/// Reports missing or unreadable blobs and failures verifying identity or type.
+fn blob_get_by_oid(git: &GitRepository, oid: &str) -> Result<Vec<u8>, SnapshotError> {
+    git.reader.borrow_mut().object_bytes_get_by_oid(
+        oid,
+        BLOB_KIND,
+        SnapshotErrorKind::InternalError,
+        SnapshotErrorKind::InternalError,
+    )
+}
+
+/// Finds an exact entry name in a verified tree body.
+///
+/// # Arguments
+///
+/// * `git` — Repository whose object identity length determines the entry format.
+/// * `bytes` — Verified raw tree body.
+/// * `name` — One path component as stored in Git.
+///
+/// # Returns
+/// The matching mode and object identity, or absence.
+///
+/// # Errors
+/// Reports malformed tree entries or object identities.
 fn tree_entry_get_by_name(
     git: &GitRepository,
     mut bytes: &[u8],
     name: &[u8],
-) -> Result<(&'static str, String), SnapshotError> {
+) -> Result<Option<TreeEntryMetadata>, SnapshotError> {
     while !bytes.is_empty() {
         let (entry, rest) = tree_entry_get(bytes, git.oid_len)?;
         if entry.name == name {
-            let kind = match entry.mode & 0o170000 {
-                0o040000 => TREE_KIND,
-                0o160000 => GITLINK_KIND,
-                _ => BLOB_KIND,
-            };
             let oid = ObjectId::try_from(entry.oid)
                 .map_err(|_| {
                     SnapshotError::new(SnapshotErrorKind::InternalError, OBJECT_INTEGRITY_MESSAGE)
                 })?
                 .to_string();
-            return Ok((kind, oid));
+            return Ok(Some(TreeEntryMetadata {
+                mode: entry.mode,
+                oid,
+            }));
         }
         bytes = rest;
     }
-    Err(SnapshotError::new(
-        SnapshotErrorKind::NotFound,
-        MISSING_SNAPSHOT_PATH,
-    ))
+    Ok(None)
 }
 
 /// Verifies the root tree's hash, type and own structure without claiming closure integrity.
@@ -610,6 +960,9 @@ fn tree_verify_closure_by_oid(git: &GitRepository, root: &TreeOid) -> Result<(),
 /// * `bytes` — verified tree body whose direct children are decoded.
 /// * `oid_len` — hexadecimal object ID length used to frame each entry.
 ///
+/// # Returns
+/// The identities and types of local child objects. A submodule commit belongs to another repository.
+///
 /// # Errors
 /// Returns `InternalError` for malformed entry boundaries or octal modes.
 fn tree_children_get(
@@ -619,9 +972,9 @@ fn tree_children_get(
     let mut children = Vec::new();
     while !bytes.is_empty() {
         let (entry, remaining) = tree_entry_get(bytes, oid_len)?;
-        let kind = match entry.mode & 0o170000 {
-            0o100000 | 0o120000 => Some(BLOB_KIND),
-            0o040000 => Some(TREE_KIND),
+        let kind = match entry.mode {
+            REGULAR_FILE_MODE | EXECUTABLE_FILE_MODE | SYMLINK_MODE => Some(BLOB_KIND),
+            TREE_MODE => Some(TREE_KIND),
             _ => None,
         };
         if let Some(kind) = kind {
@@ -1028,6 +1381,12 @@ fn path_is_excluded(search: &IgnoreSearch, path: &[u8], case: Case) -> bool {
     search
         .pattern_matching_relative_path(path.as_bstr(), Some(false), case)
         .is_some_and(|matched| !matched.pattern.is_negative())
+}
+
+fn map_error_to_git_revision_error<E: std::error::Error + Send + Sync + 'static>(
+    cause: E,
+) -> GitRevisionError {
+    GitRevisionError::Repository(Box::new(cause))
 }
 
 #[cfg(test)]

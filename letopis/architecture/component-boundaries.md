@@ -56,9 +56,11 @@ or from the Markdown files.
 ## Foreground and background processes {#process-execution}
 <!-- letopis: {"created_at":1793727646,"source_snapshot":"a29e29b462314a75cf0891beddd5e5f22d041bbf"} -->
 After a successful `search`, `traverse`, `inspect`, `check` or `index`,
-`finish_foreground` asks the background runner whether work is needed. The runner
-checks readiness and probes the embedding lock before requesting a child. A launch
-problem may be attached as a warning; a readiness error follows the error path.
+the command asks the background runner whether work is needed. The runner checks
+readiness and probes the embedding lock before requesting a child. A launch problem
+becomes a warning, and a readiness error follows the error path.
+`build_command_response` assembles the result and any warning as data.
+`diff` refreshes the corpus and builds its response without calling the runner.
 
 Composition in `lib.rs::wire_background_runner` selects the executable, the literal
 `embed --drain` arguments and repository root as the working directory.
@@ -67,7 +69,7 @@ standard streams detached and a separate session. The parent does not wait for
 provider inference. The child acquires the embedding lock again when it actually
 drains: the earlier probe does not reserve the lock for it.
 
-The executable installs a SIGINT listener for these foreground commands, including
+The executable installs a SIGINT listener for these foreground commands and for `diff`, including
 each supported `index` flag combination. The response writer coordinates normal
 completion and cancellation so only one response wins.
 

@@ -7,7 +7,7 @@ use git::{
 use letopis::{
     domain::{BlobOid, RepoPath, TreeOid},
     open_git_snapshots,
-    service::{GitSnapshots, SnapshotEntry, SnapshotErrorKind, SnapshotFile},
+    service::{GitSnapshots, SnapshotEntry, SnapshotErrorKind, SnapshotFile, SnapshotFileContent},
 };
 use std::fs;
 
@@ -492,6 +492,102 @@ fn create_corrupted_blob_tree(repo: &TempRepo) -> TreeOid {
     let tree = create_external_tree(repo, REGULAR_FILE_MODE, BLOB_KIND, &blob, "leaf");
     repo.replace_loose_object(&blob, &other);
     tree
+}
+
+#[test]
+fn source_file_read_classifies_tree_and_gitlink_modes_and_propagates_corruption() {
+    for format in FORMATS {
+        // Given: one directory and one gitlink whose target commit is absent.
+        let repo = TempRepo::new(format);
+        let git = open_git_snapshots(repo.get_root()).unwrap();
+        let empty = git.tree_create(&[]).unwrap();
+        let missing = "1".repeat(empty.as_str().len());
+        let directory = create_external_tree(&repo, TREE_MODE, TREE_KIND, empty.as_str(), "leaf");
+        let gitlink = create_external_tree(&repo, GITLINK_MODE, COMMIT_KIND, &missing, "leaf");
+        let leaf = parse_path("leaf");
+
+        // When / Then: both modes identify a nonregular entry without reading its target.
+        for root in [directory, gitlink] {
+            assert_eq!(
+                git.file_get_by_tree_oid_and_path(&root, &leaf).unwrap(),
+                SnapshotFileContent::NonRegular
+            );
+        }
+
+        // Given: a regular entry points to a blob with a damaged payload.
+        let damaged = create_corrupted_blob_tree(&repo);
+
+        // When: read the regular entry through the mode-aware interface.
+        let error = git
+            .file_get_by_tree_oid_and_path(&damaged, &leaf)
+            .unwrap_err();
+
+        // Then: damaged contents produce an integrity error.
+        assert_eq!(error.get_kind(), SnapshotErrorKind::InternalError);
+    }
+}
+
+#[test]
+fn nonregular_leaf_reports_missing_or_corrupt_link_blobs_and_directory_trees() {
+    for format in FORMATS {
+        // Given: validated tree entries reference absent or corrupt link and directory objects.
+        let repo = TempRepo::new(format);
+        let git = open_git_snapshots(repo.get_root()).unwrap();
+        let blob = repo.get_oid(&["hash-object", "-w", "--stdin"], Some(b"link target"));
+        let replacement = repo.get_oid(&["hash-object", "-w", "--stdin"], Some(b"changed"));
+        let empty = git.tree_create(&[]).unwrap();
+        let missing = "1".repeat(empty.as_str().len());
+        let roots = [
+            create_external_tree(&repo, "120000", BLOB_KIND, &missing, "leaf"),
+            create_external_tree(&repo, TREE_MODE, TREE_KIND, &missing, "leaf"),
+            create_external_tree(&repo, "120000", BLOB_KIND, &blob, "leaf"),
+            create_external_tree(&repo, TREE_MODE, TREE_KIND, empty.as_str(), "leaf"),
+        ];
+        repo.replace_loose_object(&blob, &replacement);
+        repo.replace_loose_object(empty.as_str(), &replacement);
+
+        for root in roots {
+            // When: the mode-aware read reaches the damaged final object.
+            let error = git
+                .file_get_by_tree_oid_and_path(&root, &parse_path("leaf"))
+                .unwrap_err();
+
+            // Then: a corrupted repository fails the read before a binding diagnosis is produced.
+            assert_eq!(error.get_kind(), SnapshotErrorKind::InternalError);
+        }
+    }
+}
+
+#[test]
+fn a_nondirectory_parent_reports_a_missing_child_only_after_object_verification() {
+    for format in FORMATS {
+        // Given: paths cross regular files, symlinks and a gitlink pointing outside this repository.
+        let repo = TempRepo::new(format);
+        let git = open_git_snapshots(repo.get_root()).unwrap();
+        let blob = repo.get_oid(&["hash-object", "-w", "--stdin"], Some(b"target"));
+        let absent = "1".repeat(blob.len());
+        let child = parse_path("parent/child");
+        for mode in ["100644", "120000"] {
+            let present = create_external_tree(&repo, mode, BLOB_KIND, &blob, "parent");
+            let broken = create_external_tree(&repo, mode, BLOB_KIND, &absent, "parent");
+            // When / Then: a verified parent of either mode has no child entries.
+            assert_eq!(
+                git.file_get_by_tree_oid_and_path(&present, &child).unwrap(),
+                SnapshotFileContent::Missing
+            );
+            // When / Then: a missing object referenced by the parent aborts the observation.
+            let error = git
+                .file_get_by_tree_oid_and_path(&broken, &child)
+                .unwrap_err();
+            assert_eq!(error.get_kind(), SnapshotErrorKind::InternalError);
+        }
+        // When / Then: a gitlink has no traversable children in the enclosing repository.
+        let gitlink = create_external_tree(&repo, GITLINK_MODE, COMMIT_KIND, &absent, "parent");
+        assert_eq!(
+            git.file_get_by_tree_oid_and_path(&gitlink, &child).unwrap(),
+            SnapshotFileContent::Missing
+        );
+    }
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use super::output::response_encode;
 use crate::service::{
-    BackgroundRunner, CheckReport, CommandProblem, CommandResult, Configuration, Inspection,
+    CheckReport, CommandProblem, CommandResult, Configuration, DiffReport, Inspection,
     RefreshOutcome, SearchLink, StatusReport, Traversal,
 };
 use std::{io::Write, sync::Mutex};
@@ -17,6 +17,7 @@ pub(crate) enum ResponseResult {
     Config(Option<Configuration>),
     Index(RefreshOutcome),
     Check(CheckReport),
+    Diff(DiffReport),
     Inspect(Inspection),
     Search(Vec<SearchLink>),
     Traverse(Traversal),
@@ -49,13 +50,12 @@ impl CommandResponse {
     ///
     /// # Arguments
     ///
-    /// * `result` — the typed result stored in the new response; its warnings
-    ///   start empty.
+    /// * `result` — The typed result stored in the response.
+    ///
+    /// # Returns
+    /// The command response with an empty warning list.
     pub(crate) fn new(result: ResponseResult) -> Self {
-        Self {
-            result,
-            warnings: Vec::new(),
-        }
+        build_command_response(result, None)
     }
 }
 
@@ -100,21 +100,21 @@ impl ResponseWriter {
     }
 }
 
-/// Starts background work after a successful foreground command.
-/// A start warning is added to the response; a start failure returns an error.
+/// Builds a response from a command result and an optional warning.
 ///
 /// # Arguments
 ///
-/// * `result` — the successful foreground result to return.
-/// * `background` — the runner started once here; its warning is added to the
-///   response and its error is returned.
-pub(crate) fn finish_foreground(
+/// * `result` — Result already produced by the command.
+/// * `warning` — Nonfatal problem to include alongside the result, if present.
+///
+/// # Returns
+/// The typed command response with zero or one warning.
+pub(crate) fn build_command_response(
     result: ResponseResult,
-    background: &mut dyn BackgroundRunner,
-) -> CommandResult<CommandResponse> {
-    let warning = background.start_if_needed()?;
-    Ok(CommandResponse {
+    warning: Option<CommandProblem>,
+) -> CommandResponse {
+    CommandResponse {
         result,
         warnings: warning.into_iter().collect(),
-    })
+    }
 }
