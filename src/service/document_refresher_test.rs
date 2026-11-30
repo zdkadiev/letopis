@@ -1019,7 +1019,7 @@ mod basis {
 
     #[test]
     fn unchanged_basis_retention_skips_sql_write_and_body_parse() {
-        // Given
+        // Given: a published basis with retained source snapshots.
         let (_dir, mut service, events) = build_boundary_service(None);
         publish_note_with_source_snapshot(&mut service);
         events.borrow_mut().clear();
@@ -1034,9 +1034,9 @@ mod basis {
                 assert_eq!(*listing_events.borrow(), ["lock"]);
                 Ok(b"note.md\0".to_vec())
             });
-        // When
+        // When: the refresh detects no changes and must retain the existing snapshots.
         let outcome = service.refresh(&[]).unwrap();
-        // Then
+        // Then: the SQL write and body parse are skipped while retention still runs.
         assert!(!outcome.is_published);
         assert_eq!(outcome.revision, 1);
         assert_eq!(service.markdown.0.get(), parses);
@@ -1046,7 +1046,7 @@ mod basis {
     #[test]
     fn retained_roots_preserve_discovery_error_before_waiting_or_failing_to_lock() {
         for lock_state in [LockState::Contended, LockState::Unsafe] {
-            // Given a published basis and a lock that cannot be acquired immediately.
+            // Given: a published basis and a lock that cannot be acquired immediately.
             let (_directory, mut service, events) = build_boundary_service(None);
             publish_note_with_source_snapshot(&mut service);
             events.borrow_mut().clear();
@@ -1056,9 +1056,9 @@ mod basis {
                 .git
                 .expect_worktree_paths_get_by_ignore_mode_and_ignore_bytes()
                 .returning(|_, _| Ok(b"bad#.md\0".to_vec()));
-            // When an unsupported candidate also prevents change detection.
+            // When: an unsupported candidate also prevents change detection.
             let error = service.refresh(&[]).unwrap_err();
-            // Then discovery wins before a blocking acquisition or a lock error.
+            // Then: discovery wins before a blocking acquisition or a lock error.
             assert_eq!(error.get_kind(), DocumentErrorKind::InvalidRequest);
             assert!(events.borrow().is_empty());
         }
@@ -1066,7 +1066,7 @@ mod basis {
 
     #[test]
     fn retained_roots_recheck_discovery_after_waiting_for_the_lock() {
-        // Given a valid preliminary listing while another publisher owns the lock.
+        // Given: a valid preliminary listing while another publisher owns the lock.
         let (_directory, mut service, events) = build_boundary_service(None);
         publish_note_with_source_snapshot(&mut service);
         events.borrow_mut().clear();
@@ -1084,9 +1084,9 @@ mod basis {
                     Ok(b"bad#.md\0".to_vec())
                 }
             });
-        // When the name becomes invalid before the locked listing.
+        // When: the name becomes invalid before the locked listing.
         let error = service.refresh(&[]).unwrap_err();
-        // Then the current error wins and no retention or publication follows.
+        // Then: the current error wins and no retention or publication follows.
         assert_eq!(error.get_kind(), DocumentErrorKind::InvalidRequest);
         assert_eq!(*events.borrow(), ["lock"]);
     }

@@ -982,6 +982,9 @@ pub trait StorageRead {
 
     /// Returns knowledge owners and their optional snapshots in ascending stored URI order.
     ///
+    /// # Returns
+    /// The knowledge owners with their declared source snapshots.
+    ///
     /// # Errors
     /// Reports a query failure or invalid persisted owner or snapshot.
     fn nodes_get_provenance_by_kind(&self) -> StorageResult<Vec<ProvenanceOwner>>;
@@ -1011,6 +1014,9 @@ pub trait StorageRead {
     fn edges_get(&self, visit: &mut dyn FnMut(&Edge)) -> StorageResult<()>;
 
     /// Returns external source bindings per owner from resolved and unresolved edges.
+    ///
+    /// # Returns
+    /// The external source bindings grouped by declaring knowledge owner.
     ///
     /// # Errors
     /// Reports a query failure or invalid persisted owner or source URI.

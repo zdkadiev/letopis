@@ -14,14 +14,14 @@ fn accepts_unsorted_duplicate_declarations_and_orders_findings() {
         build_edge("b.md", "missing.md", "supports"),
     ];
 
-    // When
+    // When: the unsorted declarations are inspected in storage order.
     let mut validation = GraphValidation::new(&nodes);
     for edge in &edges {
         validation.inspect_edge(edge);
     }
     let problems = validation.get_problems();
 
-    // Then
+    // Then: one dangling pair and one cycle are reported in canonical order.
     assert_eq!(
         problems,
         [
