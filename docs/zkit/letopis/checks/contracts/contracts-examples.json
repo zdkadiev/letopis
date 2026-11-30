@@ -88,6 +88,9 @@
               "base_url": "http://localhost:11434/api"
             },
             "max_retries": 3
+          },
+          "discovery": {
+            "respect_gitignore": true
           }
         }
       }
@@ -237,6 +240,9 @@
               "base_url": "http://localhost:11434/api"
             },
             "max_retries": 3
+          },
+          "discovery": {
+            "respect_gitignore": true
           }
         }
       }
@@ -329,6 +335,9 @@
           "embedding_model": {
             "enabled": true,
             "provider": "ollama"
+          },
+          "discovery": {
+            "respect_gitignore": true
           }
         }
       }
@@ -348,6 +357,9 @@
               "api_key": "fake-placeholder"
             },
             "max_retries": 3
+          },
+          "discovery": {
+            "respect_gitignore": true
           }
         }
       }
@@ -365,6 +377,9 @@
             "model": "embeddinggemma:300m-qat-q4_0",
             "parameters": [],
             "max_retries": 3
+          },
+          "discovery": {
+            "respect_gitignore": true
           }
         }
       }
@@ -414,6 +429,9 @@
               "base_url": "http://127.0.0.1:11434/api"
             },
             "max_retries": 0
+          },
+          "discovery": {
+            "respect_gitignore": true
           }
         }
       }
@@ -433,6 +451,9 @@
               "base_url": "http://127.0.0.1:11434/api"
             },
             "max_retries": -1
+          },
+          "discovery": {
+            "respect_gitignore": true
           }
         }
       }
@@ -452,6 +473,9 @@
               "base_url": "http://127.0.0.1:11434/api"
             },
             "max_retries": 1.5
+          },
+          "discovery": {
+            "respect_gitignore": true
           }
         }
       }
@@ -471,6 +495,9 @@
               "base_url": "http://127.0.0.1:11434/api"
             },
             "max_retries": true
+          },
+          "discovery": {
+            "respect_gitignore": true
           }
         }
       }
@@ -490,6 +517,9 @@
               "base_url": "http://127.0.0.1:11434/api"
             },
             "max_retries": "3"
+          },
+          "discovery": {
+            "respect_gitignore": true
           }
         }
       }
@@ -509,6 +539,9 @@
               "base_url": "http://127.0.0.1:11434/api"
             },
             "max_retries": null
+          },
+          "discovery": {
+            "respect_gitignore": true
           }
         }
       }
@@ -527,6 +560,9 @@
             "parameters": {
               "base_url": "http://127.0.0.1:11434/api"
             }
+          },
+          "discovery": {
+            "respect_gitignore": true
           }
         }
       }
