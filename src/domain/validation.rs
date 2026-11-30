@@ -74,6 +74,10 @@ pub fn find_graph_problems(
 
 impl<'a> GraphValidation<'a> {
     /// Indexes the existing knowledge identities for incremental declaration checks.
+    ///
+    /// # Arguments
+    ///
+    /// * `nodes` — the existing knowledge elements that may own or receive edges.
     pub(crate) fn new(nodes: &'a BTreeSet<KnowledgeId>) -> Self {
         let indices_by_id = nodes
             .iter()
@@ -92,6 +96,10 @@ impl<'a> GraphValidation<'a> {
     }
 
     /// Records a missing knowledge endpoint or an adjacency for includes cycle analysis.
+    ///
+    /// # Arguments
+    ///
+    /// * `edge` — the declaration to inspect against the indexed identities.
     pub(crate) fn inspect_edge(&mut self, edge: &Edge) {
         let EdgeTarget::Knowledge(target) = edge.get_target() else {
             return;
@@ -111,6 +119,9 @@ impl<'a> GraphValidation<'a> {
     }
 
     /// Returns sorted distinct dangling pairs and sorted includes components.
+    ///
+    /// # Returns
+    /// The dangling targets followed by the includes cycles.
     pub(crate) fn get_problems(self) -> Vec<GraphProblem> {
         let mut problems: Vec<_> = self
             .dangling

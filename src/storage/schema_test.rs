@@ -124,7 +124,7 @@ fn waiting_initializer_rechecks_committed_schema_for_both_databases() {
         (CACHE_SCHEMA, CACHE_SCHEMA_VERSION),
         (VECTOR_SCHEMA, VECTOR_SCHEMA_VERSION),
     ] {
-        // Given a first initializer holding an uncommitted real schema.
+        // Given: a first initializer holding an uncommitted real schema.
         let root = TempDir::new().unwrap();
         let path = root.path().join("database");
         let mut owner = open_database(&path).unwrap();
