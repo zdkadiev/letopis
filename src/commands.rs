@@ -79,6 +79,20 @@ pub fn run_process_cli() -> u8 {
     )
 }
 
+/// Runs one command with the supplied signal listener installer.
+///
+/// Registers cancellation for supported commands before reading the request body and uses one
+/// response writer for normal completion and cancellation.
+///
+/// # Arguments
+///
+/// * `args` — command-line arguments excluding the executable name.
+/// * `input` — reader supplying the request body.
+/// * `output` — writer for the normal response or an installation failure.
+/// * `install` — function that registers the cancellation callback and returns its listener.
+///
+/// # Returns
+/// The command exit code, or `1` when listener installation or response writing fails.
 fn run_process_cli_with<F>(
     args: &[OsString],
     input: impl Read,
@@ -103,10 +117,21 @@ where
     exit
 }
 
-/// Installs command cancellation for requests that support it.
+/// Installs a signal listener for commands that support cancellation. Its callback attempts to
+/// write a cancellation response before releasing the command's Git write resources.
+///
+/// # Arguments
+///
+/// * `args` — command-line arguments excluding the executable name.
+/// * `writer` — shared writer that admits only one response.
+/// * `cleanup` — owner of the Git write resources to release.
+/// * `install` — function that registers the supplied callback.
+///
+/// # Returns
+/// The installed listener, or `None` when the command uses its default signal handling.
 ///
 /// # Errors
-/// Returns an error if the signal listener cannot be installed.
+/// Reports failure to register or start the signal listener.
 pub(crate) fn install_foreground_listener<F>(
     args: &[OsString],
     writer: &Arc<ResponseWriter>,
@@ -132,6 +157,19 @@ where
     install(on_interrupt).map(Some)
 }
 
+/// Parses and dispatches one command-line request.
+///
+/// # Arguments
+///
+/// * `args` — command-line arguments excluding the executable name.
+/// * `input` — reader supplying the request body when required.
+/// * `cleanup` — owner of the request's Git write resources.
+///
+/// # Returns
+/// The typed command response.
+///
+/// # Errors
+/// Reports invalid arguments or input and failures returned by the command.
 fn execute_request(
     args: &[OsString],
     input: impl Read,
@@ -140,6 +178,20 @@ fn execute_request(
     request_parse(args, input).and_then(|request| run_request(request, cleanup))
 }
 
+/// Dispatches a parsed request to its command handler. Help and version can succeed even when
+/// locating the current directory or executable fails.
+///
+/// # Arguments
+///
+/// * `request` — parsed command and its arguments.
+/// * `cleanup` — owner of the request's Git write resources.
+///
+/// # Returns
+/// The typed command response.
+///
+/// # Errors
+/// Reports required environment information that could not be found and failures returned by
+/// the handler.
 fn run_request(request: Request, cleanup: Arc<GitWriteCleanup>) -> CommandResult<CommandResponse> {
     // A failed lookup only fails the commands that need the environment, so help works anywhere.
     let environment = locate_environment();
@@ -172,11 +224,37 @@ fn run_request(request: Request, cleanup: Arc<GitWriteCleanup>) -> CommandResult
     }
 }
 
+/// Initializes Letopis in the enclosing Git worktree. Existing valid state is preserved.
+///
+/// # Arguments
+///
+/// * `directory` — invocation directory from which Git worktree discovery starts.
+///
+/// # Returns
+/// The initialization acknowledgment.
+///
+/// # Errors
+/// Reports repository discovery, service setup or initialization failures.
 fn run_init(directory: &Path) -> CommandResult<CommandResponse> {
     wire_initializer(directory)?.initialize()?;
     Ok(CommandResponse::new(ResponseResult::Initialized))
 }
 
+/// Publishes the corpus using the requested index mode. After publication it checks whether to
+/// start a detached embedding drain.
+///
+/// # Arguments
+///
+/// * `request` — index mode and selected owner paths.
+/// * `directory` — invocation directory from which Git worktree discovery starts.
+/// * `executable` — Letopis executable used for a detached drain.
+/// * `cleanup` — owner of Git write resources shared with cancellation.
+///
+/// # Returns
+/// The publication outcome and any nonfatal background warning.
+///
+/// # Errors
+/// Reports setup, corpus publication or embedding readiness failures.
 fn run_index(
     request: &IndexRequest,
     directory: &Path,
@@ -203,6 +281,17 @@ fn run_index(
     ))
 }
 
+/// Reads the latest published status without refreshing the corpus or starting background work.
+///
+/// # Arguments
+///
+/// * `directory` — invocation directory from which Git worktree discovery starts.
+///
+/// # Returns
+/// The status report.
+///
+/// # Errors
+/// Reports repository discovery, status setup or observation failures.
 fn run_status(directory: &Path) -> CommandResult<CommandResponse> {
     let report = with_status_service(directory, |status| status.get_status())?;
     Ok(CommandResponse::new(ResponseResult::Status(report)))
@@ -212,12 +301,25 @@ fn run_status(directory: &Path) -> CommandResult<CommandResponse> {
 ///
 /// # Arguments
 ///
-/// * `directory` — path where the command was invoked; discovery walks to its work tree.
+/// * `directory` — invocation directory from which Git worktree discovery starts.
+///
+/// # Returns
+/// The effective configuration, or an empty result when the configuration file is absent.
+///
+/// # Errors
+/// Reports repository discovery, configuration setup, read or validation failures.
 fn run_config(directory: &Path) -> CommandResult<CommandResponse> {
     let config = with_configuration_service(directory, |configuration| configuration.get_config())?;
     Ok(CommandResponse::new(ResponseResult::Config(config)))
 }
 
+/// Gets the current directory and executable path for command handlers.
+///
+/// # Returns
+/// The invocation directory followed by the executable path.
+///
+/// # Errors
+/// Reports an internal command error if either path cannot be obtained.
 fn locate_environment() -> CommandResult<(PathBuf, PathBuf)> {
     let directory = env::current_dir().map_err(|cause| {
         CommandError::new_with_cause(
@@ -236,6 +338,18 @@ fn locate_environment() -> CommandResult<(PathBuf, PathBuf)> {
     Ok((directory, executable))
 }
 
+/// Executes the embedding drain in the current process and waits for it to finish.
+///
+/// # Arguments
+///
+/// * `root` — invocation directory from which the executor discovers the Git worktree.
+/// * `executable` — Letopis executable path supplied when constructing the runner.
+///
+/// # Returns
+/// The drain acknowledgment.
+///
+/// # Errors
+/// Reports executor setup or drain failures.
 fn run_drain(root: &Path, executable: &Path) -> CommandResult<CommandResponse> {
     let mut embedding_executor = wire_embedding_executor(root)?;
     let mut background_runner =
@@ -244,6 +358,21 @@ fn run_drain(root: &Path, executable: &Path) -> CommandResult<CommandResponse> {
     Ok(CommandResponse::new(ResponseResult::Drained))
 }
 
+/// Refreshes the corpus and compares its source bindings across the requested versions. Queued
+/// embeddings are left for a separate drain.
+///
+/// # Arguments
+///
+/// * `request` — source and owner filters and optional commit boundaries.
+/// * `directory` — invocation directory from which Git worktree discovery starts.
+/// * `cleanup` — owner of Git write resources shared with cancellation.
+///
+/// # Returns
+/// Confirmed changes and findings for source bindings that could not be compared.
+///
+/// # Errors
+/// Reports invalid filters or boundaries, unknown references and failures setting up or running
+/// the comparison.
 fn run_diff(
     request: &DiffRequest,
     directory: &Path,
@@ -254,6 +383,21 @@ fn run_diff(
     Ok(CommandResponse::new(ResponseResult::Diff(diff_report)))
 }
 
+/// Validates the current corpus and filters the findings by owner path. After validation it
+/// checks whether to start a detached embedding drain.
+///
+/// # Arguments
+///
+/// * `paths` — exact owner paths to report, with an empty list selecting the whole corpus.
+/// * `directory` — invocation directory from which Git worktree discovery starts.
+/// * `executable` — Letopis executable used for a detached drain.
+/// * `cleanup` — owner of Git write resources shared with cancellation.
+///
+/// # Returns
+/// The validation report and any nonfatal background warning.
+///
+/// # Errors
+/// Reports setup, validation execution or embedding readiness failures.
 fn run_check(
     paths: &[RepoPath],
     directory: &Path,
@@ -274,6 +418,21 @@ fn run_check(
     ))
 }
 
+/// Searches the refreshed corpus. After the search it checks whether to start a detached
+/// embedding drain.
+///
+/// # Arguments
+///
+/// * `request` — query, result limit and filters.
+/// * `directory` — invocation directory from which Git worktree discovery starts.
+/// * `executable` — Letopis executable used for a detached drain.
+/// * `cleanup` — owner of Git write resources shared with cancellation.
+///
+/// # Returns
+/// The matching links and any nonfatal background warning.
+///
+/// # Errors
+/// Reports setup, search or embedding readiness failures.
 fn run_search(
     request: &SearchRequest,
     directory: &Path,
@@ -294,6 +453,21 @@ fn run_search(
     ))
 }
 
+/// Traverses the refreshed knowledge graph. After traversal it checks whether to start a
+/// detached embedding drain.
+///
+/// # Arguments
+///
+/// * `request` — starting elements, traversal selection and result bounds.
+/// * `directory` — invocation directory from which Git worktree discovery starts.
+/// * `executable` — Letopis executable used for a detached drain.
+/// * `cleanup` — owner of Git write resources shared with cancellation.
+///
+/// # Returns
+/// The selected elements and links and any nonfatal background warning.
+///
+/// # Errors
+/// Reports setup, traversal or embedding readiness failures.
 fn run_traverse(
     request: &TraversalRequest,
     directory: &Path,
@@ -314,6 +488,21 @@ fn run_traverse(
     ))
 }
 
+/// Inspects the requested elements in one retained Git tree. After inspection it checks whether
+/// to start a detached embedding drain.
+///
+/// # Arguments
+///
+/// * `ids` — element addresses to inspect in the same snapshot.
+/// * `directory` — invocation directory from which Git worktree discovery starts.
+/// * `executable` — Letopis executable used for a detached drain.
+/// * `cleanup` — owner of Git write resources shared with cancellation.
+///
+/// # Returns
+/// The element metadata and any nonfatal background warning.
+///
+/// # Errors
+/// Reports setup, inspection or embedding readiness failures.
 fn run_inspect(
     ids: &[ElementAddress],
     directory: &Path,
@@ -334,6 +523,11 @@ fn run_inspect(
     ))
 }
 
+/// Converts a publication failure to a command error with a fixed message and a private cause.
+///
+/// # Arguments
+///
+/// * `cause` — document error whose classification determines the command error code.
 fn map_document_error_to_command_error(cause: DocumentError) -> CommandError {
     let kind = match cause.get_kind() {
         DocumentErrorKind::InvalidRequest => CommandErrorKind::InvalidRequest,
