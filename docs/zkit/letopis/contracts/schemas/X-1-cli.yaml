@@ -829,7 +829,7 @@
       },
       "required": [],
       "additionalProperties": false,
-      "description": "Index owner scope; empty or omitted paths selects all candidates. Mode flags are argv."
+      "description": "Index owner scope; empty or omitted paths selects all candidates. Mode flags are described by x-argv."
     },
     "IndexOutput": {
       "type": "object",
@@ -1296,6 +1296,22 @@
       },
       "error": {
         "$ref": "#/$defs/Failure"
+      },
+      "x-argv": {
+        "flags": [
+          {
+            "name": "--verify",
+            "required": false,
+            "description": "Audit complete source snapshot closures without reparsing unchanged files."
+          },
+          {
+            "name": "--full",
+            "required": false,
+            "description": "Force a reparse and publication, including unchanged files; implies --verify."
+          }
+        ],
+        "order": "any",
+        "repetition": "rejected"
       },
       "x-idempotency": "incremental no-op on unchanged corpus; full always publishes",
       "description": "Incremental, --verify closure audit, or --full forced reparse and closure audit; optional owner paths scope publication, not closure verification.",

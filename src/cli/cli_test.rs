@@ -1314,6 +1314,23 @@ mod help_tests {
     }
 
     #[test]
+    fn index_help_lists_mode_flags_in_usage_and_details() {
+        // Given: the index command.
+        // When: index help is requested.
+        let text = help_get_by_args(&to_args(&["index", "--help"])).unwrap();
+        // Then: usage shows both optional flags and the flag section is present.
+        assert!(text.contains("Usage: letopis index [--verify] [--full] < request.json"));
+        assert!(text.contains("Flags (argv, in any order, each at most once):"));
+        // Then: each flag label is paired with its own description in the flag section.
+        assert!(text.contains(
+            "  --verify  audit complete source snapshot closures without\n            reparsing unchanged files"
+        ));
+        assert!(text.contains(
+            "  --full    force a costly reparse and publication, including\n            unchanged files; includes verification"
+        ));
+    }
+
+    #[test]
     fn general_help_covers_contract() {
         // Given / When: the exact --help form requests general help.
         let text = help_get_by_args(&to_args(&["--help"])).unwrap();
@@ -1433,6 +1450,7 @@ mod index_tests {
         for args in [
             vec!["index", "--verify", "--verify"],
             vec!["index", "--full", "--full"],
+            vec!["index", "--verify", "--full", "--verify"],
             vec!["index", "--unknown"],
             vec!["index", "extra"],
         ] {

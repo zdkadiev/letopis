@@ -3,7 +3,7 @@
 > x-serves: FR-1…FR-6, FR-11…FR-13, FR-17…FR-36, C-1 · x-limits: []
 
 ## Layout
-Машиночитаемый каталог всех входов, успешных ответов и общей ошибки: [X-1-cli.yaml](schemas/X-1-cli.yaml), JSON Schema 2020-12. Поле x-commands сопоставляет имя команды с input/success/error внутри $defs. Имя команды и флаги находятся в argv, в stdin — только описанный JSON без новой обёртки command. Примеры: [contracts-examples.json](../checks/contracts/contracts-examples.json). Каталог — дизайн, не реализация CLI.
+Машиночитаемый каталог всех входов, успешных ответов и общей ошибки: [X-1-cli.yaml](schemas/X-1-cli.yaml), JSON Schema 2020-12. Поле x-commands сопоставляет имя команды с input/success/error внутри $defs; необязательное x-argv перечисляет argv-флаги после имени команды, и его отсутствие означает, что ключ задаёт полный argv. Имя команды и флаги находятся в argv, в stdin — только описанный JSON без новой обёртки command. Примеры: [contracts-examples.json](../checks/contracts/contracts-examples.json). Каталог — дизайн, не реализация CLI.
 
 Пустой stdin или stdin, содержащий только JSON-пробелы, равнозначен `{}`; при запуске с терминала stdin не читается и запрос считается пустым. Для нетерминального stdin ожидается первый байт не более 250 мс; если байт не пришёл, запрос считается пустым. После первого байта поток читается до EOF, чтобы принять полный JSON. Обязательные поля проверяются как обычно.
 
@@ -28,7 +28,7 @@
 
 ## Help и version
 
-Распознаются ровно три формы argv: `--help`, `<команда> --help` (init, check, diff, inspect, search, traverse, index, status, config) и `--version`. Вывод — обычный текст в stdout, exit 0, stderr пуст; это осознанное исключение из правила «один JSON в stdout», потому что help не является результатом команды. `--help` перечисляет команды, правила ввода/вывода, коды ошибок и примеры; `<команда> --help` — поля JSON-входа, форму result и пример. `--version` печатает `letopis <версия>` из метаданных пакета. Формы распознаются до чтения stdin: репозиторий, конфигурация, сеть и сервисы не затрагиваются, поэтому работают вне Git-репозитория. Любой другой argv (пустой, `-h`, `-V`, `--help search`, `embed --help`, не-UTF-8) ведёт себя как прежде: `invalid_request`, exit 1. `embed --drain` ([D-94](../decisions.md#D-94)) в help не включается. Машинная схема [X-1-cli.yaml](schemas/X-1-cli.yaml) описывает init, config и остальные формы argv.
+Распознаются ровно три формы argv: `--help`, `<команда> --help` (init, check, diff, inspect, search, traverse, index, status, config) и `--version`. Вывод — обычный текст в stdout, exit 0, stderr пуст; это осознанное исключение из правила «один JSON в stdout», потому что help не является результатом команды. `--help` перечисляет команды, правила ввода/вывода, коды ошибок и примеры; `<команда> --help` — поля JSON-входа, форму result и пример; для `index` строка Usage включает `[--verify] [--full]`. `--version` печатает `letopis <версия>` из метаданных пакета. Формы распознаются до чтения stdin: репозиторий, конфигурация, сеть и сервисы не затрагиваются, поэтому работают вне Git-репозитория. Любой другой argv (пустой, `-h`, `-V`, `--help search`, `embed --help`, не-UTF-8) ведёт себя как прежде: `invalid_request`, exit 1. `embed --drain` ([D-94](../decisions.md#D-94)) в help не включается. Машинная схема [X-1-cli.yaml](schemas/X-1-cli.yaml) описывает init, config и остальные формы argv.
 
 ## Сравнение привязанных источников
 
@@ -116,7 +116,7 @@ URI base_url включает API-префикс; его локальная пр
 
 ## Index command — issue #94
 
-`index` uses argv flags `--verify` and `--full` in either order; `--full` implies verification. Its stdin is `{}` or `{"paths":["letopis/architecture"]}` without a command wrapper. Nonempty paths select the named owner file or descendants at a directory boundary. Rows and removals outside the scope are untouched; valid unmatched selectors contribute nothing. An unchanged incremental corpus reports `published:false` and keeps its revision. Full mode always publishes and increments the revision, including for unchanged corpus. The `check.paths` input only filters findings and never scopes refresh. The former `reindex` command is removed; use `index --full`.
+`index` accepts the command name followed by `--verify` and `--full` in any order, each at most once; `--full` implies verification. Every other indexing argv form is `invalid_request`; `index --help` is the plain-text help form described above. Its stdin is `{}` or `{"paths":["letopis/architecture"]}` without a command wrapper. Nonempty paths select the named owner file or descendants at a directory boundary. Rows and removals outside the scope are untouched; valid unmatched selectors contribute nothing. An unchanged incremental corpus reports `published:false` and keeps its revision. Full mode always publishes and increments the revision, including for unchanged corpus. The `check.paths` input only filters findings and never scopes refresh. The former `reindex` command is removed; use `index --full`.
 
 ## Discovery configuration — issue #97, 2026-11-06
 

@@ -1,4 +1,5 @@
 use super::help::help_get_by_args;
+use super::{INDEX_FULL_FLAG, INDEX_VERIFY_FLAG};
 use crate::domain::{EdgeType, KnowledgeId, RepoPath, SourceUri, TreeOid, ValueError};
 use crate::service::{
     CommandError, CommandErrorKind, CommandResult, DiffRequest, ElementAddress, MAX_SEARCH_LIMIT,
@@ -113,15 +114,19 @@ struct TraversalInput {
 #[serde(deny_unknown_fields)]
 struct EmptyInput {}
 
-/// Returns the index mode for the exact supported `index` arguments.
+/// Returns the index mode for the `index` arguments.
 ///
-/// Only the exact `index`, `--verify` and `--full` combinations match; every
+/// Accepts `index` followed by `--verify` and `--full` in any order, each at
+/// most once. `--full` selects full mode, which includes verification. Every
 /// other form returns `None`. Does not read stdin.
 ///
 /// # Arguments
 ///
-/// * `args` — the full argv slice; only the exact `index`, `--verify` and
-///   `--full` combinations are recognized.
+/// * `args` — the full argv slice; only `index` followed by supported flags is
+///   recognized.
+///
+/// # Returns
+/// The selected index mode, or `None` when the arguments do not match.
 pub(crate) fn get_index_mode_by_args(args: &[OsString]) -> Option<IndexMode> {
     let args = args
         .iter()
@@ -129,10 +134,10 @@ pub(crate) fn get_index_mode_by_args(args: &[OsString]) -> Option<IndexMode> {
         .collect::<Option<Vec<_>>>()?;
     match args.as_slice() {
         ["index"] => Some(IndexMode::Incremental),
-        ["index", "--verify"] => Some(IndexMode::Verified),
-        ["index", "--full"] | ["index", "--full", "--verify"] | ["index", "--verify", "--full"] => {
-            Some(IndexMode::Full)
-        }
+        ["index", INDEX_VERIFY_FLAG] => Some(IndexMode::Verified),
+        ["index", INDEX_FULL_FLAG]
+        | ["index", INDEX_FULL_FLAG, INDEX_VERIFY_FLAG]
+        | ["index", INDEX_VERIFY_FLAG, INDEX_FULL_FLAG] => Some(IndexMode::Full),
         _ => None,
     }
 }
