@@ -1,4 +1,5 @@
 //! Plain-text `--help` and `--version`, recognised before any input is read.
+use super::{INDEX_FULL_FLAG, INDEX_VERIFY_FLAG};
 use std::ffi::OsString;
 
 const HELP_FLAG: &str = "--help";
@@ -9,54 +10,78 @@ pub(super) const COMMANDS: [CommandHelp; 9] = [
     CommandHelp {
         name: "init",
         summary: "initialize service state in this repository",
+        flags: &[],
         details: INIT_DETAILS,
         example: "{}",
     },
     CommandHelp {
         name: "check",
         summary: "validate the Markdown corpus",
+        flags: &[],
         details: CHECK_DETAILS,
         example: "{}",
     },
     CommandHelp {
         name: "diff",
         summary: "show source changes affecting current knowledge",
+        flags: &[],
         details: DIFF_DETAILS,
         example: r#"{"source_paths":["src/index.rs"],"from":"HEAD"}"#,
     },
     CommandHelp {
         name: "inspect",
         summary: "read current metadata of elements",
+        flags: &[],
         details: INSPECT_DETAILS,
         example: r#"{"element_ids":["knowledge/decisions.md#cache"]}"#,
     },
     CommandHelp {
         name: "search",
         summary: "search knowledge, returning links without text",
+        flags: &[],
         details: SEARCH_DETAILS,
         example: r#"{"query":"cache","limit":10}"#,
     },
     CommandHelp {
         name: "traverse",
         summary: "walk relations and containment from elements",
+        flags: &[],
         details: TRAVERSE_DETAILS,
         example: r#"{"element_ids":["knowledge/decisions.md#cache"],"mode":"both","direction":"both","depth":2,"limit":20,"edge_limit":40}"#,
     },
     CommandHelp {
         name: "index",
         summary: "publish current Markdown into the index",
+        flags: &[
+            CommandFlag {
+                name: INDEX_VERIFY_FLAG,
+                details: &[
+                    "audit complete source snapshot closures without",
+                    "reparsing unchanged files",
+                ],
+            },
+            CommandFlag {
+                name: INDEX_FULL_FLAG,
+                details: &[
+                    "force a costly reparse and publication, including",
+                    "unchanged files; includes verification",
+                ],
+            },
+        ],
         details: INDEX_DETAILS,
         example: "{}",
     },
     CommandHelp {
         name: "status",
         summary: "show the current index state",
+        flags: &[],
         details: STATUS_DETAILS,
         example: "{}",
     },
     CommandHelp {
         name: "config",
         summary: "show the current embedding configuration",
+        flags: &[],
         details: CONFIG_DETAILS,
         example: "{}",
     },
@@ -144,8 +169,7 @@ Result:
   The starting ids are excluded from the result.
 "#;
 
-const INDEX_DETAILS: &str = r#"Usage: letopis index [--verify] [--full]
-Input (JSON object):
+const INDEX_DETAILS: &str = r#"Input (JSON object):
   paths  optional array of repository-relative file or directory paths;
          omitted or empty selects the entire corpus. Example:
          {"paths":["letopis/architecture","letopis/development"]}
@@ -154,10 +178,6 @@ Result:
   {"revision", "published", "files_updated", "files_removed",
    "invalid_files_updated"}
   Default mode publishes changed files incrementally and retains source roots.
-  --verify audits complete source snapshot closures without reparsing unchanged
-  files.
-  --full forces a costly reparse and publication, including unchanged files;
-  it also audits closures. Combining the flags is equivalent to --full.
   A scoped run leaves outside file projections and removals untouched; source
   closure auditing remains global. Use check for findings: check paths filter
   findings only and never scope its refresh.
@@ -209,11 +229,20 @@ Examples:
   letopis traverse --help
 "#;
 
-/// Help for one public command. `example` is the bare JSON request body.
+/// One optional argv flag shown in a command's help.
+#[derive(Debug)]
+pub(super) struct CommandFlag {
+    pub(super) name: &'static str,
+    pub(super) details: &'static [&'static str],
+}
+
+/// Help for one public command. `flags` are optional argv flags shown in its
+/// usage line; `example` is the bare JSON request body.
 #[derive(Debug)]
 pub(super) struct CommandHelp {
     pub(super) name: &'static str,
     pub(super) summary: &'static str,
+    pub(super) flags: &'static [CommandFlag],
     pub(super) details: &'static str,
     pub(super) example: &'static str,
 }
@@ -264,11 +293,35 @@ fn command_help_format(command: &CommandHelp) -> String {
     let CommandHelp {
         name,
         summary,
+        flags,
         details,
         example,
     } = command;
+    let flags_usage = flags
+        .iter()
+        .map(|flag| format!(" [{}]", flag.name))
+        .collect::<String>();
+    let flags_details = command_flags_format(flags);
     format!(
-        "Usage: letopis {name} < request.json\n\n{summary}\n\n{details}\nExample:\n  printf '%s\\n' \
-         '{example}' | letopis {name}\n"
+        "Usage: letopis {name}{flags_usage} < request.json\n\n{summary}\n\n{flags_details}{details}\nExample:\n  \
+         printf '%s\\n' '{example}' | letopis {name}\n"
     )
+}
+
+fn command_flags_format(flags: &[CommandFlag]) -> String {
+    if flags.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from("Flags (argv, in any order, each at most once):\n");
+    for flag in flags {
+        let Some(first) = flag.details.first() else {
+            continue;
+        };
+        text.push_str(&format!("  {:<8}  {first}\n", flag.name));
+        for line in &flag.details[1..] {
+            text.push_str(&format!("            {line}\n"));
+        }
+    }
+    text.push('\n');
+    text
 }

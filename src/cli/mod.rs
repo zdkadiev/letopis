@@ -1,4 +1,11 @@
 //! Strict CLI transport; application semantics stay behind service traits.
+
+/// `index` mode flag that audits source snapshot closures.
+pub(crate) const INDEX_VERIFY_FLAG: &str = "--verify";
+
+/// `index` mode flag that forces a full reparse and closure audit.
+pub(crate) const INDEX_FULL_FLAG: &str = "--full";
+
 mod help;
 mod input;
 mod output;
