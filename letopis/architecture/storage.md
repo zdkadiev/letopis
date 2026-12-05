@@ -27,7 +27,7 @@ text can therefore share a vector. The schema is independent of the cache schema
 [Read-view and vector ranking](search-pipeline.md#request-bounds "letopis:type=related_to;path=letopis/architecture/search-pipeline.md#request-bounds")
 
 ## Transaction scopes and publication {#scopes}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"91961631e000754f6a0e1e589a54042248f540ee"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 
 `CacheStorage` owns the cache writer and combined read connection; `VectorStorage`
 owns the independent vector writer. Application-owned `CacheDatabase` and
@@ -64,7 +64,7 @@ work selection can observe each completed vector publication.
 [Application interfaces](../../src/service/mod.rs "letopis:type=external;path=src/service/mod.rs")
 
 ## Status observation and file checks {#status-observation}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"91961631e000754f6a0e1e589a54042248f540ee"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 
 Status uses an observation-only CacheStorage. Absent storage needs no connection,
 creates no durable file and skips the callback; an unpublished cache also skips
@@ -90,7 +90,7 @@ observations under the current embedding policy.
 [Status policy](cli-observation.md#status "letopis:type=related_to;path=letopis/architecture/cli-observation.md#status")
 
 ## Exact vec1 execution modes {#vec1-modes}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"91961631e000754f6a0e1e589a54042248f540ee"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 
 New and reset vector indexes use `flat/cos`. `none` is exact cosine search
 through a SQL scan/sort of raw vectors.

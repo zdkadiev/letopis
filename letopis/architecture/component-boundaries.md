@@ -1,7 +1,7 @@
 # Program structure and composition
 
 ## Component boundaries {#component-boundaries}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"fe8c6d1c0a1a8dcef5745c7939daecf43050c3a7"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 Letopis uses a hexagonal structure. Domain types and pure rules live in
 `src/domain`; application-owned interfaces and services live in `src/service`.
 Technology-specific implementations live in `git`, `storage`, `filesystem`,
@@ -35,7 +35,7 @@ storage. The storage layer owns SQL aggregation and validation of persisted valu
 [Status observation](cli-observation.md#status "letopis:type=related_to;path=letopis/architecture/cli-observation.md#status")
 
 ## Command wiring {#command-wiring}
-<!-- letopis: {"created_at":1793278392,"source_snapshot":"a29e29b462314a75cf0891beddd5e5f22d041bbf"} -->
+<!-- letopis: {"created_at":1793278392,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 The CLI validates arguments and decodes JSON input into a typed `Request`.
 `run_request` matches that request, constructs the collaborators needed by its
 command and returns a typed response for CLI formatting. Help can succeed when
@@ -54,7 +54,7 @@ or from the Markdown files.
 [Process execution](#process-execution "letopis:type=related_to;path=letopis/architecture/component-boundaries.md#process-execution")
 
 ## Foreground and background processes {#process-execution}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"a29e29b462314a75cf0891beddd5e5f22d041bbf"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 After a successful `search`, `traverse`, `inspect`, `check` or `index`,
 the command asks the background runner whether work is needed. The runner checks
 readiness and probes the embedding lock before requesting a child. A launch problem

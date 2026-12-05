@@ -1,4 +1,4 @@
-<!-- letopis: {"created_at":1793278392,"source_snapshot":"a29e29b462314a75cf0891beddd5e5f22d041bbf"} -->
+<!-- letopis: {"created_at":1793278392,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 # Source addresses
 
 `SourceUri` distinguishes normalized repository-relative paths, optionally with
@@ -9,8 +9,9 @@ and fails when the complete range is unavailable.
 `SourceService` resolves a declared source through the storage read view. For a
 local address it observes the file through the filesystem boundary and computes a
 hash for the whole file or selected lines. A missing file or unavailable range is
-reported as source-not-found. Remote addresses are reported as unfetched with no
-local source hash; their existence or content is not verified over the network.
+reported as source-not-found; a non-regular entry is reported separately as
+not-regular-file. Remote addresses are reported as unfetched with no local
+source hash; their existence or content is not verified over the network.
 
 `ProvenanceService` compares the exact addressed local bytes against the declared
 basis. It can also compare those bytes between the basis and a requested Git tree;

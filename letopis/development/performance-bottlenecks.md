@@ -1,7 +1,7 @@
 # Performance measurements and bottlenecks
 
 ## Check and status before historical range reuse {#check-status}
-<!-- letopis: {"created_at":1794000000,"source_snapshot":"331ae0dd190b2aa304e1476fe8726bd016f3d4d8"} -->
+<!-- letopis: {"created_at":1794000000,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 
 On 2026-11-06, check and status on the synthetic 100k corpus were sampled
 after tree-validation reuse. Historical snapshot hashing accounted for 66.11%
@@ -70,7 +70,7 @@ Earlier 10k embeddings-disabled pre-optimization medians: traverse 0.106s, check
 [10k bounded hybrid](../../docs/zkit/letopis/checks/issue-65/2026-11-07-10k-hybrid/report.md "letopis:type=external;path=docs/zkit/letopis/checks/issue-65/2026-11-07-10k-hybrid/report.md")
 
 ## Optimization mechanisms {#optimizations}
-<!-- letopis: {"created_at":1794155240,"source_snapshot":"91961631e000754f6a0e1e589a54042248f540ee"} -->
+<!-- letopis: {"created_at":1794155240,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 
 Five changes produced the measurements above; their campaigns are separate and
 must not be pooled.
@@ -79,7 +79,7 @@ must not be pooled.
 object, verifies its kind and identity, syncs the object file and parent chain
 and rechecks write activity before reuse. Packed or absent objects and any
 integrity or I/O failure keep the ordinary staging path.
-[reuse](../../src/git/durability.rs#L183-L222 "letopis:type=external;path=src/git/durability.rs#L183-L222")
+[reuse](../../src/git/durability.rs#L186-L214 "letopis:type=external;path=src/git/durability.rs#L186-L214")
 [call site](../../src/git/repository.rs "letopis:type=external;path=src/git/repository.rs")
 
 **Tree validation.** After a fresh read verifies an object's type and identity,
@@ -87,17 +87,17 @@ integrity or I/O failure keep the ordinary staging path.
 in a bounded reader-owned set of 4096 identities. Full snapshot audits still
 validate tree structure directly; overflow stops retaining rather than skipping
 fresh checks.
-[reader](../../src/git/reader.rs#L150-L165 "letopis:type=external;path=src/git/reader.rs#L150-L165")
+[reader](../../src/git/reader.rs#L148-L164 "letopis:type=external;path=src/git/reader.rs#L148-L164")
 
 **Markdown scanning.** Element bounds advance the line offset incrementally and
 count line breaks only over the new byte range. Search independently reuses one
 bounded successful `ParsedFile` when a binding's fresh capture has the same path
 and SHA-256; missing, invalid, unmarked or oversized observations clear it.
-[layout](../../src/markdown/parser.rs#L204-L237 "letopis:type=external;path=src/markdown/parser.rs#L204-L237")
-[parse reuse](../../src/service/search.rs#L325-L361 "letopis:type=external;path=src/service/search.rs#L325-L361")
+[layout](../../src/markdown/parser.rs#L200-L237 "letopis:type=external;path=src/markdown/parser.rs#L200-L237")
+[parse reuse](../../src/service/search.rs#L290-L320 "letopis:type=external;path=src/service/search.rs#L290-L320")
 
 ## Retrieval optimizations {#retrieval-optimizations}
-<!-- letopis: {"created_at":1794155240,"source_snapshot":"91961631e000754f6a0e1e589a54042248f540ee"} -->
+<!-- letopis: {"created_at":1794155240,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 
 **Vector index.** New databases build a packed exact flat/cos index. Preparation
 rebuilds any non-flat model in one immediate transaction, rechecks after taking
@@ -109,15 +109,15 @@ the writer and leaves read-only or query-only handles unchanged.
 at 100. Both FTS and vector SQL apply the bound after joins and deterministic
 ordering, before Rust decoding; filtering and fusion use only that union, with
 no refill.
-[limit](../../src/service/types.rs#L21-L24 "letopis:type=external;path=src/service/types.rs#L21-L24")
+[limit](../../src/service/types.rs#L21-L25 "letopis:type=external;path=src/service/types.rs#L21-L25")
 [service cap](../../src/service/search.rs#L105-L105 "letopis:type=external;path=src/service/search.rs#L105-L105")
-[text SQL](../../src/storage/cache.rs#L549-L575 "letopis:type=external;path=src/storage/cache.rs#L549-L575")
+[text SQL](../../src/storage/cache.rs#L604-L640 "letopis:type=external;path=src/storage/cache.rs#L604-L640")
 [vector SQL](../../src/storage/vector.rs#L673-L712 "letopis:type=external;path=src/storage/vector.rs#L673-L712")
 
 [measurements](#measurements "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#measurements")
 
 ## Ignore-directory pruning {#ignore-pruning}
-<!-- letopis: {"created_at":1794251269,"source_snapshot":"91961631e000754f6a0e1e589a54042248f540ee"} -->
+<!-- letopis: {"created_at":1794251269,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 
 Discovery passes the `.letopis/ignore` bytes to the `gix_dir::walk` exclude stack,
 so a matching directory is pruned before its entries are read; the post-walk
@@ -135,7 +135,7 @@ samples, not the controlled campaigns above, and are not pooled with them.
 [Discovery measurements and search](performance-bottlenecks.md#search "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#search")
 
 ## November 10 command profiles and refresh candidate {#command-profiles-2026-11-10}
-<!-- letopis: {"created_at":1794260240,"source_snapshot":"d427b2746a0502450f64ef2caf12ca49f9476e27"} -->
+<!-- letopis: {"created_at":1794260240,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 
 On 2026-11-10, an optimized build of commit `cc9a021` was measured on macOS
 with a synthetic 10,000-element corpus and embeddings disabled. Unprofiled
@@ -148,9 +148,12 @@ and shared-host load were uncontrolled; these are not production measurements.
 One Samply profile per workload attributed 57.3% and 55.0% of sampled CPU for
 one- and two-file refreshes respectively to `collect_source_references`.
 For each source edge it scans the knowledge IDs to detect a conflict. Replacing
-that scan with an equivalent indexed lookup is a candidate, not a measured
-speedup: preserve conflict detection and validate behavior and scaling first.
-The refresh scenarios execute search after editing the fixture, not `index`.
+that scan with an equivalent indexed lookup was a candidate, not a measured
+speedup. PR #117 later replaced the repeated scans with ordered ID lookups and
+per-owner declarations; see
+[the November CLI campaign](#cli-optimization-2026-11). Conflict detection and
+ordering remain required. The refresh scenarios execute search after editing
+the fixture, not `index`.
 
 Search, traverse and unchanged index profiles mainly showed refresh and file
 change detection. Inspect showed Git blob writing, staging and synchronization.
@@ -171,7 +174,7 @@ Raw captures and receipts are local ignored artifacts under
 [Earlier check and status findings](performance-bottlenecks.md#check-status "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#check-status")
 
 ## Historical range reuse after issue 108 {#historical-range-reuse-2026-11-10}
-<!-- letopis: {"created_at":1794274714,"source_snapshot":"331ae0dd190b2aa304e1476fe8726bd016f3d4d8"} -->
+<!-- letopis: {"created_at":1794274714,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 
 The issue 108 candidate `557d8ef` was measured on synthetic embeddings-disabled
 shared-source corpora. Three alternating pairs measured check/status medians
@@ -356,10 +359,11 @@ cold/warm equivalence, tail-percentile estimates or production capacity limits.
 [Publication hypothesis](#graph-publication-2026-11-17 "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#graph-publication-2026-11-17")
 
 ## Remaining status and check bottleneck at 100k {#check-status-2026-11-17}
-<!-- letopis: {"created_at":1794952486,"source_snapshot":"74cb6deb2991a61e70cd572f72fb95db3b92643c"} -->
+<!-- letopis: {"created_at":1794952486,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 
-Status/check consume approximately ten CPU-seconds and 370 MiB RSS at 100k,
-not merely ten seconds waiting on disk. Three complete 10k check profiles
+At the measured 0.3.1 revision, status/check consumed approximately ten
+CPU-seconds and 370 MiB RSS at 100k, not merely ten seconds waiting on disk.
+Three complete 10k check profiles
 placed `observe_sources_batch` at 81.99%, 81.38%, 84.55% and
 `directory_verify_root` at 55.73%, 54.72%, 57.19% of observed CPU.
 They contained 1,114 / 1,134 / 1,349 usable stacks.
@@ -389,18 +393,20 @@ Preserve fresh per-binding observations, first-error order, typed failures,
 confinement, no-follow checks, concurrent replacement detection and pinned views.
 
 [Focused optimization issue #111](https://github.com/zdkadiev/letopis/issues/111)
-is open; it records baselines, reproduction, code links and acceptance criteria.
-It is a scoped follow-up to #100, not another historical-read reuse proposal.
+recorded the baseline, reproduction, code links and acceptance criteria. PR #117
+later addressed this path; current results are in
+[the November CLI campaign](#cli-optimization-2026-11). The measurements above
+remain the pre-optimization baseline.
 
 [CPU findings](../../docs/research/Letopis%20comprehensive%20performance%20profiling.md#sampled-bottlenecks-and-code-locations "letopis:type=external;path=docs/research/Letopis comprehensive performance profiling.md")
-[Shared diagnostics](../../src/service/utils.rs#L279-L360 "letopis:type=external;path=src/service/utils.rs#L279-L360")
-[Provenance contract](../../src/service/mod.rs#L747-L778 "letopis:type=external;path=src/service/mod.rs#L747-L778")
-[Confined capture](../../src/filesystem/local.rs#L557-L703 "letopis:type=external;path=src/filesystem/local.rs#L557-L703")
-[Root identity check](../../src/filesystem/local.rs#L1220-L1227 "letopis:type=external;path=src/filesystem/local.rs#L1220-L1227")
+[Shared diagnostics](../../src/service/utils.rs#L290-L358 "letopis:type=external;path=src/service/utils.rs#L290-L358")
+[Provenance contract](../../src/service/mod.rs#L721-L784 "letopis:type=external;path=src/service/mod.rs#L721-L784")
+[Confined capture](../../src/filesystem/local.rs#L560-L704 "letopis:type=external;path=src/filesystem/local.rs#L560-L704")
+[Root identity check](../../src/filesystem/local.rs#L1223-L1232 "letopis:type=external;path=src/filesystem/local.rs#L1223-L1232")
 [Prior historical reuse](#historical-range-reuse-2026-11-10 "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#historical-range-reuse-2026-11-10")
 
 ## Full-index graph publication bottleneck {#graph-publication-2026-11-17}
-<!-- letopis: {"created_at":1794952486,"source_snapshot":"74cb6deb2991a61e70cd572f72fb95db3b92643c"} -->
+<!-- letopis: {"created_at":1794952486,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 
 The complete 100k symbolized full-index capture contained 183,971 usable stacks
 and 177.888334 s observed CPU; sampler-wrapper elapsed was 185.133 s.
@@ -419,13 +425,14 @@ These percentages overlap. Native `_platform_memcmp` appeared in 27.63% and
 `sqlite3_step` in 6.96% at 100k, overlapping their enclosing paths.
 Source locations describe enclosing/optimized scopes, not exclusive line cost.
 
-The publication loop applies each prepared changed file before final source
-reconciliation. `EffectiveGraph::apply` calls `edges.retain` across effective
-edges per file. Work can grow with the sum of edge-set sizes across F changed
-files, approximately O(FE) for an E-sized graph. `collect_source_references`
-uses `knowledge.keys().any(...)` per source edge to reject source/knowledge
-address conflicts, suggesting worst-case O(SN) comparisons. Neither actual
-iteration counts nor counterfactual savings were measured.
+At the measured revision, the publication loop applied each prepared changed
+file before final source reconciliation. `EffectiveGraph::apply` called
+`edges.retain` across effective edges per file. Work could grow with the sum of
+edge-set sizes across F changed files, approximately O(FE) for an E-sized graph.
+`collect_source_references` used `knowledge.keys().any(...)` per source edge to
+reject source/knowledge address conflicts, suggesting worst-case O(SN)
+comparisons. Neither actual iteration counts nor counterfactual savings were
+measured.
 
 `reconcile_sources` has another knowledge-key scan for unreferenced touched
 sources. It already groups local source paths for one capture per path.
@@ -435,16 +442,18 @@ atomic rollback and source/discovery integrity when testing simpler lookups.
 Do not transfer provenance's fresh-per-binding contract blindly to publication.
 
 [Focused optimization issue #112](https://github.com/zdkadiev/letopis/issues/112)
-is open. It covers repeated graph scans and memory, separate from #111.
-No optimization, numeric speedup or new representation has been accepted.
+recorded these targets. PR #117 replaced the repeated graph scans with ordered
+ID lookups, per-owner declarations and streaming validation; current results are
+in [the November CLI campaign](#cli-optimization-2026-11). The measurements
+above remain the pre-optimization baseline.
 
 [Publication profile results](../../docs/research/Letopis%20comprehensive%20performance%20profiling.md#sampled-bottlenecks-and-code-locations "letopis:type=external;path=docs/research/Letopis comprehensive performance profiling.md")
-[Publication loop](../../src/service/document_refresher.rs#L365-L406 "letopis:type=external;path=src/service/document_refresher.rs#L365-L406")
-[Graph scans](../../src/service/document_refresher.rs#L947-L1007 "letopis:type=external;path=src/service/document_refresher.rs#L947-L1007")
-[Source publication](../../src/service/document_refresher.rs#L731-L811 "letopis:type=external;path=src/service/document_refresher.rs#L731-L811")
+[Publication loop](../../src/service/document_refresher.rs#L370-L432 "letopis:type=external;path=src/service/document_refresher.rs#L370-L432")
+[Graph scans](../../src/service/document_refresher.rs#L982-L1014 "letopis:type=external;path=src/service/document_refresher.rs#L982-L1014")
+[Source publication](../../src/service/document_refresher.rs#L751-L845 "letopis:type=external;path=src/service/document_refresher.rs#L751-L845")
 
 ## Inspect writes and unchanged-query overhead {#inspect-change-detection-2026-11-17}
-<!-- letopis: {"created_at":1794952486,"source_snapshot":"74cb6deb2991a61e70cd572f72fb95db3b92643c"} -->
+<!-- letopis: {"created_at":1794952486,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 
 A complete 10k inspect capture placed Git object writing at 62.40%,
 object synchronization at 24.64% and native `__fcntl` at 22.17% inclusive
@@ -551,7 +560,7 @@ before/after with 100 covered, zero missing and 32 dimensions.
 [Drain scale and CPU results](../../docs/research/Letopis%20comprehensive%20performance%20profiling.md#mock-embedding-drain-results "letopis:type=external;path=docs/research/Letopis comprehensive performance profiling.md")
 
 ## Live allocation snapshots and memory limits {#profiling-memory-2026-11-17}
-<!-- letopis: {"created_at":1794952486,"source_snapshot":"74cb6deb2991a61e70cd572f72fb95db3b92643c"} -->
+<!-- letopis: {"created_at":1794952486,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 
 Four valid 10k live snapshots were collected: early full index plus later
 check, inspect and full index. Full history means recorded history only
@@ -593,7 +602,7 @@ They were independent invocations, not exact paired-accounting equivalence.
 [Graph materialization](../../src/service/graph_diagnostics.rs "letopis:type=external;path=src/service/graph_diagnostics.rs")
 
 ## Profiling reproduction and retained evidence {#profiling-reproduction-2026-11-17}
-<!-- letopis: {"created_at":1794952486,"source_snapshot":"74cb6deb2991a61e70cd572f72fb95db3b92643c"} -->
+<!-- letopis: {"created_at":1794952486,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 
 The final report is `docs/research/Letopis comprehensive performance profiling.md`;
 intermediate notes and raw receipts remain local under
@@ -660,13 +669,13 @@ Soft pre/post disk/RSS checks were not instantaneous hard resource limits.
 Historical unexecuted Python-wrapper preparation and unstarted drain preflights
 are not additional measurements; later completed receipts supersede them.
 
-Interactive priority is shared status/check source observation:
-[issue #111](https://github.com/zdkadiev/letopis/issues/111).
-Next focused priority is full-index graph publication:
-[issue #112](https://github.com/zdkadiev/letopis/issues/112).
-Both include pinned code, baselines, reproduction, invariants and acceptance.
-Inspect's variable write/synchronization path remains a separate investigation.
-These are open work items, not implemented fixes or accepted architecture changes.
+[Issues #111](https://github.com/zdkadiev/letopis/issues/111) and
+[#112](https://github.com/zdkadiev/letopis/issues/112) recorded the next
+priorities with pinned code, baselines, reproduction, invariants and acceptance.
+PR #117 later addressed both; current results are in
+[the November CLI campaign](#cli-optimization-2026-11). The measurements above
+remain the pre-optimization baseline. Inspect's variable write/synchronization
+path remains a separate investigation.
 
 For each optimization, count actual hot-path operations, change one mechanism,
 use matched inputs/builds and at least three alternating 10k/100k pairs plus
