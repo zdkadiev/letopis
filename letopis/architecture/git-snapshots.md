@@ -1,7 +1,7 @@
 # Git snapshots and write cleanup
 
 ## Git snapshot storage {#snapshot-storage}
-<!-- letopis: {"created_at":1793278392,"source_snapshot":"91961631e000754f6a0e1e589a54042248f540ee"} -->
+<!-- letopis: {"created_at":1793278392,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 `GitRepository` discovers a non-bare worktree in process through the pinned gix
 library. Product snapshot operations do not invoke the Git executable. The adapter
 rejects object stores configured with Git alternates and rechecks this condition
@@ -21,8 +21,8 @@ object appears as soon as it is written and disappears when Git packs the store.
 A snapshot write computes the object ID and reuses an existing loose object after
 verifying its kind and identity and syncing its file and parent directories;
 packed or absent objects take the ordinary staging path.
-[Loose-object reuse](../../src/git/durability.rs#L183-L222 "letopis:type=external;path=src/git/durability.rs#L183-L222")
-[Blob write entry](../../src/git/repository.rs#L190-L193 "letopis:type=external;path=src/git/repository.rs#L190-L193")
+[Loose-object reuse](../../src/git/durability.rs#L186-L214 "letopis:type=external;path=src/git/durability.rs#L186-L214")
+[Blob write entry](../../src/git/repository.rs#L198-L201 "letopis:type=external;path=src/git/repository.rs#L198-L201")
 
 `ref_update_by_oid` validates one exact root and updates its direct ref without
 auditing descendants; a later GC therefore protects healthy reachable objects but
@@ -40,7 +40,7 @@ state of one exact root and never creates, writes or retains objects.
 [Shared-permission test oracle](#shared-permissions "letopis:type=related_to;path=letopis/architecture/git-snapshots.md#shared-permissions")
 
 ## Git write cleanup ownership {#write-cleanup}
-<!-- letopis: {"created_at":1793816837,"source_snapshot":"331ae0dd190b2aa304e1476fe8726bd016f3d4d8"} -->
+<!-- letopis: {"created_at":1793816837,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 Composition shares one `Arc<GitWriteCleanup>` across the writing Git adapters of
 a command. It owns the actual temporary resources independently of the foreground
 stack, so a handled interruption can release them before process exit.
@@ -108,7 +108,7 @@ historical failure or prove physical power-loss behavior.
 
 [Durability test in the recorded snapshot](../../src/git/durability.rs "letopis:type=external;path=src/git/durability.rs")
 
-[Current linked-worktree mode comparison](../../src/git/durability_test.rs#L459-L517)
+[Current linked-worktree mode comparison](../../src/git/durability_test.rs#L460-L517)
 
 [Object publication](../../src/git/cleanup.rs "letopis:type=external;path=src/git/cleanup.rs")
 

@@ -44,7 +44,7 @@ shared HTTP decoding.
 [Provider dispatch, protocols and HTTP transport](../../src/embedding/provider.rs "letopis:type=external;path=src/embedding/provider.rs")
 
 ## Drain execution {#drain-execution}
-<!-- letopis: {"created_at":1793728137,"source_snapshot":"fe8c6d1c0a1a8dcef5745c7939daecf43050c3a7"} -->
+<!-- letopis: {"created_at":1793728137,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 
 Drain fills missing document embeddings independently of query embedding in
 `search`. The synchronous implementation processes one work item at a time.
@@ -66,7 +66,7 @@ during processing ends the run. A busy lock lets the existing drain continue.
 [Embedding execution](#service "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#service")
 
 ## Work selection and failures {#work-and-failures}
-<!-- letopis: {"created_at":1793728137,"source_snapshot":"fe8c6d1c0a1a8dcef5745c7939daecf43050c3a7"} -->
+<!-- letopis: {"created_at":1793728137,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
 
 Pending work is derived from current non-source knowledge nodes: select a
 `search_hash` without a stored vector and without an exhausted attempt budget.
