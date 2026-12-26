@@ -35,8 +35,8 @@ READING_CONTROLS = [
      'assertion failed:'),
     # Nested owner scopes join; restart the actual SQLite snapshot before FTS instead.
     ('reopen-cache', 'src/storage/cache.rs',
-     '    fn text_index_get_by_expression(&self, expression: &str) -> StorageResult<Vec<TextMatch>> {\n        let db = self.get_connection()?;',
-     '    fn text_index_get_by_expression(&self, expression: &str) -> StorageResult<Vec<TextMatch>> {\n        let db = self.get_connection()?;\n        db.execute_batch("commit; begin deferred").map_err(map_sqlite)?;',
+     '        let expression = build_fts_expression(tokens)?;',
+     '        let expression = build_fts_expression(tokens)?;\n        db.execute_batch("commit; begin deferred")?;',
      ['--test', 'search_consistency'], 'concurrent_publication_preserves_old_membership_coordinates_and_revision',
      'CommandError { kind: InternalError, message: "invalid search index data", .. }'),
     # Keep captured metadata: reparsing this fixture's unmarked second read would panic first.

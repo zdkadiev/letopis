@@ -601,12 +601,16 @@ impl StorageRead for CacheStorage {
         Ok(files)
     }
 
-    fn text_index_get_by_expression(
+    fn text_index_get_by_any_token(
         &self,
-        expression: &str,
+        tokens: &[&str],
         limit: NonZeroUsize,
     ) -> StorageResult<Vec<TextMatch>> {
         let db = self.get_connection()?;
+        if tokens.is_empty() {
+            return Ok(Vec::new());
+        }
+        let expression = build_fts_expression(tokens)?;
         let mut stmt = db.prepare(
             "select nodes.uri, nodes.id, bm25(text_index) as score
                  from text_index
@@ -615,30 +619,22 @@ impl StorageRead for CacheStorage {
                  order by score, nodes.uri
                  limit ?3",
         )?;
-        let mut rows = stmt
-            .query(params![
-                expression,
-                SOURCE_KIND,
-                i64::try_from(limit.get()).map_err(|error| {
-                    StorageError::new_with_cause(
-                        StorageErrorKind::InternalError,
-                        "invalid persisted storage value",
-                        error,
-                    )
-                })?
-            ])
-            .map_err(map_fts_error_to_storage_error)?;
+        let mut rows = stmt.query(params![
+            expression,
+            SOURCE_KIND,
+            i64::try_from(limit.get()).map_err(|error| {
+                StorageError::new_with_cause(
+                    StorageErrorKind::InternalError,
+                    "invalid persisted storage value",
+                    error,
+                )
+            })?
+        ])?;
         let mut found = Vec::new();
-        while let Some(row) = rows.next().map_err(map_fts_error_to_storage_error)? {
+        while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             found.push(TextMatch {
-                id: KnowledgeId::parse(&id).map_err(|error| {
-                    StorageError::new_with_cause(
-                        StorageErrorKind::InternalError,
-                        "invalid persisted storage value",
-                        error,
-                    )
-                })?,
+                id: KnowledgeId::parse(&id)?,
                 row_id: row.get(1)?,
                 bm25: row.get(2)?,
             });
@@ -1447,17 +1443,23 @@ fn map_mutation_error_to_storage_error(error: rusqlite::Error) -> StorageError {
     }
 }
 
-fn map_fts_error_to_storage_error(error: rusqlite::Error) -> StorageError {
-    if matches!(&error,rusqlite::Error::SqliteFailure(e,_) if e.code==rusqlite::ErrorCode::Unknown)
-    {
-        StorageError::new_with_cause(
-            StorageErrorKind::InvalidRequest,
-            "invalid full-text expression",
-            error,
-        )
-    } else {
-        StorageError::new_with_cause(StorageErrorKind::InternalError, STORAGE_FAILURE, error)
+fn build_fts_expression(tokens: &[&str]) -> StorageResult<String> {
+    let mut expression = String::new();
+    for token in tokens {
+        if token.is_empty() || token.contains('\0') {
+            return Err(StorageError::new(
+                StorageErrorKind::InvalidRequest,
+                "invalid full-text token",
+            ));
+        }
+        if !expression.is_empty() {
+            expression.push_str(" OR ");
+        }
+        expression.push('"');
+        expression.push_str(&token.replace('"', "\"\""));
+        expression.push('"');
     }
+    Ok(expression)
 }
 
 fn edges_get_by_row_id_and_type(request: &NeighborPageRequest<'_>) -> SelectStatement {

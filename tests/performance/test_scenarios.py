@@ -8,11 +8,25 @@ from unittest.mock import patch
 from types import SimpleNamespace
 import json
 
-from scenarios import (ROOT, build_release, build_traversal_oracle, prepare_existing_fixture, prepare_fixture, prepare_scenario,
+from scenarios import (ROOT, build_request, build_release, build_traversal_oracle, prepare_existing_fixture, prepare_fixture, prepare_scenario,
                        read_product_inputs, run_git, verify_build)
 
 
 class ScenarioTests(unittest.TestCase):
+    def test_search_uses_one_distinctive_token_before_and_after_refresh(self):
+        # Given: a generated corpus with repeated words in every heading.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            fixture = prepare_fixture(root / "fixture", 60)
+            # When: preparing the unedited request and a one-file refresh.
+            _, original = build_request("search")
+            refreshed = prepare_scenario(fixture, "refresh_one", root / "changed")
+            # Then: neither request can match every document through a shared token.
+            self.assertEqual(original, {"query": "000000", "limit": 10})
+            self.assertEqual(json.loads(refreshed["stdin"]), {"query": "caseX000000", "limit": 10})
+            document = (refreshed["repository"] / "knowledge/part-0000.md").read_text()
+            self.assertEqual(document.count("caseX000000"), 1)
+
     def test_full_rebuild_uses_current_index_command(self):
         # Given: the historical reindex scenario on a fresh synthetic repository.
         with tempfile.TemporaryDirectory() as directory:
@@ -132,7 +146,7 @@ class ScenarioTests(unittest.TestCase):
                 for relative in scenario["changed_paths"]:
                     original = (fixture["repository"] / relative).read_bytes()
                     actual = (scenario["repository"] / relative).read_bytes()
-                    self.assertEqual(actual, original.replace(b"Synthetic case", b"Altered___case"))
+                    self.assertEqual(actual, original.replace(b"Synthetic case ", b"Altered___caseX"))
             with self.assertRaises(ValueError):
                 prepare_fixture(root / "fixture", 60)
             with self.assertRaises(ValueError):

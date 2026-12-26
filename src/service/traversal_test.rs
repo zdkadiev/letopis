@@ -1000,9 +1000,9 @@ mod traced_storage {
             self.inner.files_get()
         }
 
-        fn text_index_get_by_expression(
+        fn text_index_get_by_any_token(
             &self,
-            _: &str,
+            _: &[&str],
             _limit: NonZeroUsize,
         ) -> StorageResult<Vec<TextMatch>> {
             panic!("query text")

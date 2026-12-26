@@ -897,12 +897,12 @@ impl StorageRead for Reads {
         StorageRead::files_get(&self.inner)
     }
 
-    fn text_index_get_by_expression(
+    fn text_index_get_by_any_token(
         &self,
-        expression: &str,
+        tokens: &[&str],
         limit: NonZeroUsize,
     ) -> StorageResult<Vec<TextMatch>> {
-        StorageRead::text_index_get_by_expression(&self.inner, expression, limit)
+        StorageRead::text_index_get_by_any_token(&self.inner, tokens, limit)
     }
 
     fn vector_keys_get_by_search_hash(

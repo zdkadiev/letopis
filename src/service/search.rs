@@ -18,6 +18,10 @@ use std::{
 };
 use std::{fmt, rc::Rc};
 
+const FTS_WEIGHT: f64 = 0.425;
+const SEMANTIC_WEIGHT: f64 = 1.0 - FTS_WEIGHT;
+const RRF_K: f64 = 5.0;
+
 const REVISION_COMPARISON_LIMIT: usize = 4096;
 
 const MAX_REUSED_FILE_BYTES: usize = 256 * 1024;
@@ -119,16 +123,17 @@ impl<
                 let read: &dyn StorageRead = self.cache.as_ref();
                 let candidates = CandidateReads { storage_read: read };
                 let captured = candidates.capture_vector_config(&config)?;
-                let Some(expression) = build_fts_expression(&request.query) else {
+                let tokens = tokenize_query(&request.query);
+                if tokens.is_empty() {
                     return Ok(Vec::new());
-                };
+                }
                 let vector_matches = QueryCandidates {
                     storage_read: read,
                     embeddings: &mut self.embeddings,
                 }
                 .find_vector_candidates(captured, &request.query, limit)?;
                 let text_matches = read
-                    .text_index_get_by_expression(&expression, limit)
+                    .text_index_get_by_any_token(&tokens, limit)
                     .map_err(map_error_to_search_command_error)?;
                 validate_metrics(&text_matches, &vector_matches)?;
                 let metadata = candidates
@@ -503,23 +508,11 @@ impl fmt::Debug for RevisionComparisons<'_> {
     }
 }
 
-/// Builds an FTS expression from alphanumeric query segments.
-///
-/// Punctuation never becomes FTS grammar.
-///
-/// # Arguments
-///
-/// * `query` — User query split into quoted alphanumeric segments.
-fn build_fts_expression(query: &str) -> Option<String> {
-    let tokens: Vec<_> = query
+fn tokenize_query(query: &str) -> Vec<&str> {
+    query
         .split(|ch: char| !ch.is_alphanumeric())
         .filter(|token| !token.is_empty())
-        .map(|token| format!("\"{token}\""))
-        .collect();
-    if tokens.is_empty() {
-        return None;
-    }
-    Some(tokens.join(" AND "))
+        .collect()
 }
 
 fn map_snapshot_error_to_command_error(cause: SnapshotError) -> CommandError {
@@ -549,6 +542,7 @@ fn rank_candidates(
     let text_ranks = rank_channel(
         text_matches.iter().map(|hit| (&hit.id, hit.bm25)).collect(),
         eligible,
+        FTS_WEIGHT,
     )?;
     let vector_ranks = rank_channel(
         vector_matches
@@ -556,6 +550,7 @@ fn rank_candidates(
             .map(|hit| (&hit.id, hit.distance))
             .collect(),
         eligible,
+        SEMANTIC_WEIGHT,
     )?;
     let mut scores = BTreeMap::new();
     for (id, weight) in text_ranks.into_iter().chain(vector_ranks) {
@@ -630,6 +625,7 @@ fn validate_metrics(
 fn rank_channel<'a>(
     mut channel: Vec<(&'a KnowledgeId, f64)>,
     eligible: &BTreeSet<KnowledgeId>,
+    channel_weight: f64,
 ) -> CommandResult<Vec<(&'a KnowledgeId, f64)>> {
     channel.retain(|(id, _)| eligible.contains(*id));
     channel.sort_by(|(left_id, left), (right_id, right)| {
@@ -647,21 +643,22 @@ fn rank_channel<'a>(
             .checked_add(1)
             .and_then(NonZeroUsize::new)
             .ok_or_else(build_invalid_search_index_error)?;
-        *weight = calculate_rank_weight(rank)?;
+        *weight = calculate_rank_weight(rank, channel_weight)?;
     }
     Ok(channel)
 }
 
-/// Returns the reciprocal of the rank as the channel weight.
+/// Calculates the contribution of one channel to weighted reciprocal rank fusion.
 ///
 /// Ranks that do not fit a `u32` are rejected.
 ///
 /// # Arguments
 ///
-/// * `rank` — Positive one-based rank whose reciprocal becomes the channel weight.
-fn calculate_rank_weight(rank: NonZeroUsize) -> CommandResult<f64> {
+/// * `rank` — One-based position after filtering and deduplication.
+/// * `channel_weight` — Relative weight of this channel.
+fn calculate_rank_weight(rank: NonZeroUsize, channel_weight: f64) -> CommandResult<f64> {
     let rank = u32::try_from(rank.get()).map_err(map_error_to_search_command_error)?;
-    Ok(1.0 / f64::from(rank))
+    Ok(channel_weight / (RRF_K + f64::from(rank)))
 }
 
 /// Converts a failure raised while searching knowledge to a command error.

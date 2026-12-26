@@ -82,7 +82,8 @@ fn replace_sections_and_preserve_stable_ids_and_corpus_bytes() {
     for id in ["whole.md", "under_% score.markdown#one"] {
         assert_eq!(original.get_node(id).row_id, current.get_node(id).row_id);
     }
-    assert!(repo.search("OriginalToken OR SecondToken").is_empty());
+    assert!(repo.search("OriginalToken").is_empty());
+    assert!(repo.search("SecondToken").is_empty());
     assert_eq!(repo.search("ReplacementToken"), ["whole.md"]);
     assert_eq!(
         repo.search("ChangedSection"),
@@ -162,7 +163,8 @@ fn retain_invalid_projection_while_publishing_valid_peer_and_repair() {
     assert!(!invalid.get_file("new-invalid.md").valid);
     assert_eq!(repo.search("RetainedToken"), ["a.md"]);
     assert_eq!(repo.search("AfterToken"), ["b.md"]);
-    assert!(repo.search("BeforeToken OR BadToken").is_empty());
+    assert!(repo.search("BeforeToken").is_empty());
+    assert!(repo.search("BadToken").is_empty());
     assert!(!documents.refresh(&[]).unwrap().is_published);
     assert_eq!(repo.get_state(), invalid);
     repo.write("a.md", build_whole(1, "RepairedToken"));

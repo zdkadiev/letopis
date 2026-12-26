@@ -33,10 +33,10 @@ fn filtered_failure_then_success_clears_query_error_without_identity_reset() {
     prepare_vectors(&repo, &config, 2);
     let input = build_input(&basis);
 
-    // When: both searches run under one identity.
+    // When: the provider rejects a query with one matching word.
     let fallback = invoke_search(&repo, &input);
 
-    // Then: success clears the query error without resetting identity.
+    // Then: filtered text results remain available and the failure is recorded.
     assert_eq!(get_ids(&fallback), ["a.md", "b.md"]);
     let error = {
         let scope_databases = repo.open_storage();
@@ -52,9 +52,10 @@ fn filtered_failure_then_success_clears_query_error_without_identity_reset() {
     assert!(!error.error.contains("fixture-secret"));
     assert_unchanged_vector_state(&repo, &config);
 
+    // When: the same query succeeds under the original identity.
     let recovered = invoke_search(&repo, &input);
 
-    // Successful query inference includes the eligible semantic-only note.
+    // Then: the semantic-only note joins the results and the error clears.
     assert_eq!(get_ids(&recovered), ["a.md", "b.md", "semantic.md"]);
     assert!(
         {
@@ -73,8 +74,8 @@ fn filtered_failure_then_success_clears_query_error_without_identity_reset() {
     assert_eq!(
         server.take_requests(),
         vec![
-            json!({"model":"fixture","input":["needle"],"truncate":false}),
-            json!({"model":"fixture","input":["needle"],"truncate":false}),
+            json!({"model":"fixture","input":["needle absent"],"truncate":false}),
+            json!({"model":"fixture","input":["needle absent"],"truncate":false}),
         ]
     );
 }
@@ -276,6 +277,7 @@ fn successful_query_clears_the_query_problem() {
         get_query_problems(&get_status(&repo)),
         vec![expected_query_problem()]
     );
+    // When: the same query succeeds under the original identity.
     let recovered = invoke_search(&repo, &input);
 
     // Then: semantic results appear and status no longer reports the problem.
@@ -332,7 +334,7 @@ fn prepare_vectors(repo: &ReadingRepo, config: &EmbeddingConfig, dimensions: usi
     );
 }
 fn build_input(basis: &TreeOid) -> Value {
-    json!({"query":"needle","limit":10,"filters":{
+    json!({"query":"needle absent","limit":10,"filters":{
         "sources":["code.rs"],"source_revisions":[basis.as_str()],"needs_recheck":false}})
 }
 fn invoke_search(repo: &ReadingRepo, input: &Value) -> Value {

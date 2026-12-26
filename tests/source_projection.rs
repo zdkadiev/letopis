@@ -192,7 +192,10 @@ fn get_repaired_projection(repo: &ReadingRepo) -> (usize, usize, usize) {
                 storage.cache.edges_get_by_source_id(None)?.len(),
                 storage
                     .cache
-                    .text_index_get_by_expression("RepairedToken", NonZeroUsize::new(100).unwrap())?
+                    .text_index_get_by_any_token(
+                        &["RepairedToken"],
+                        NonZeroUsize::new(100).unwrap(),
+                    )?
                     .len(),
             ))
         })

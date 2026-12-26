@@ -90,7 +90,7 @@ whole-file и range различны. Revision — полный Git tree OID. П
 source identity и равенство адресованных bytes должны совпасть в одной binding.
 Все requested revisions проверяются до inference и пустых candidate exits:
 missing tree — not_found, wrong type/format — invalid_request, corruption — internal_error.
-Eligible candidates ранжируются внутри полных FTS/vector каналов перед fusion/limit.
+Ранги пересчитываются внутри ограниченной выборки каждого канала после фильтрации (D-108, D-109).
 Query failure сохраняет эти же filters и обычный FTS success без query warning;
 безопасная singleton query_error удаляется следующим успешным query при неизменной
 config identity. Missing/bad config и несовместимая размерность дают filtered FTS.
@@ -161,3 +161,16 @@ and [verification report](../checks/issue-97/report.md).
 Метаданные и provenance непопавших в SQL-пул кандидатов не проверяются. Ошибки
 выбранных кандидатов и preflight всех requested revisions остаются ошибками.
 Внутреннее сканирование и рабочая память SQLite не равны числу выданных строк.
+
+### Поиск по любому токену и Weighted RRF ([D-109](../decisions.md#D-109))
+
+FTS5 ищет хотя бы один литеральный токен из букв и цифр Unicode. Пунктуация
+разделяет токены, AND, OR и NEAR считаются словами. Запрос без токенов даёт
+пустой список без MATCH и вызова провайдера. Остальные запросы передаются
+доступному провайдеру в исходном виде.
+
+После фильтрации в каждом канале остаётся лучшая позиция каждого ID.
+Ранги назначаются заново с единицы. Для каждого ID суммируются вклады
+`0.425 / (5 + rank_fts)` и `(1 - 0.425) / (5 + rank_semantic)` при наличии
+соответствующей позиции. Ссылки идут по убыванию оценки, при точном равенстве
+`f64` — по возрастанию ID. Оценка в ответ не включается.

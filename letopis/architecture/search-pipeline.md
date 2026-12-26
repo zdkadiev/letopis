@@ -27,15 +27,19 @@ links and metadata, not the Markdown body.
 [Traversal service](../../src/service/traversal.rs "letopis:type=external;path=src/service/traversal.rs")
 
 ## Request bounds and retrieval {#request-bounds}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"55e01a3c79ab0430582c7dd5603de7f9d70a5521"} -->
 
 A search request requires a query. An omitted limit defaults to 100; an explicit
 positive limit uses min(limit, 100). Zero/null/invalid numeric forms are errors.
 The same effective L bounds each SQL channel and the final response.
 
 Search refreshes the projection, validates all requested source revisions and
-captures configuration before its pinned read. Query tokens form a bound literal
-FTS AND expression; unavailable query embeddings retain the FTS fallback.
+captures configuration before its pinned read. `SearchService` splits the query
+into Unicode alphanumeric words. Without words it skips matching and inference.
+The provider receives the original query. If it fails, text results remain available.
+`StorageRead::text_index_get_by_any_token` takes borrowed literal tokens.
+`CacheStorage` escapes double quotes, quotes each token (including operator
+names), joins them with OR and binds the expression to MATCH.
 FTS5/BM25 and vec1 cosine matching, joins, ordering and top-L selection execute
 inside SQLite. Rust decodes only selected knowledge IDs and ranking metadata:
 at most L per channel, at most 2L unique candidates. It loads no complete vector
@@ -44,8 +48,11 @@ vectors; final SQL limiting follows current-node joins and URI tie ordering.
 
 Only selected candidates receive fresh knowledge/provenance observations. Filters
 apply inside that pool without refill; lower candidates cannot fill an excluded
-head. Eligible ranks are recomputed per channel, fused by sum(1/rank), then limited.
-Ties use knowledge ID. This replaces full-corpus eligible RRF and tail-candidate
+head. Each channel keeps the best hit per ID and renumbers survivors from one.
+Weighted reciprocal rank fusion adds `weight / (5 + rank)` per present channel
+with text weight 0.425 and semantic weight 1 − 0.425. Results are limited after
+sorting by descending computed score. Only exact floating-point ties use ascending
+knowledge ID. This replaces full-corpus eligible RRF and tail-candidate
 error observation; global refresh/revision/SQL failures still apply. No new ANN,
 runtime, embedding identity reset or physical vector ownership change is involved.
 

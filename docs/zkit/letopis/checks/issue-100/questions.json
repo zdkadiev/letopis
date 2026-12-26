@@ -1,0 +1,141 @@
+[
+  [
+    "addressed",
+    "QueryCandidates search_hash",
+    {
+      "Only current hashes join vectors": "letopis/architecture/search-pipeline.md#request-bounds",
+      "Inference requires matching identity": "letopis/architecture/embedding-execution.md#service"
+    }
+  ],
+  [
+    "addressed",
+    "GitWorktreeListing",
+    {
+      "Explain directory pruning": "letopis/architecture/markdown-projection.md#discovery"
+    }
+  ],
+  [
+    "addressed",
+    "MarkdownCodec file_parse",
+    {
+      "Identify parser inputs": "letopis/architecture/markdown-projection.md#pipeline",
+      "Explain publication on invalid Markdown": "letopis/architecture/markdown-projection.md#diagnostics"
+    }
+  ],
+  [
+    "addressed",
+    "StatusService backlog",
+    {
+      "Explain how disabled embeddings affect backlog": "letopis/architecture/cli-observation.md#status"
+    }
+  ],
+  [
+    "addressed",
+    "SourceUri диапазон строк",
+    {
+      "Describe local ranges and remote addresses": "letopis/architecture/source-addresses.md"
+    }
+  ],
+  [
+    "addressed",
+    "vec1 flat cos",
+    {
+      "Explain exact modes": "letopis/architecture/storage.md#vec1-modes",
+      "Explain the SQL candidate bound": "letopis/architecture/storage.md#bounded-sql"
+    }
+  ],
+  [
+    "natural",
+    "Why can search return fewer links than the requested limit?",
+    {
+      "Explain filtering without refill": "letopis/architecture/search-pipeline.md#request-bounds"
+    }
+  ],
+  [
+    "natural",
+    "Как выполняется фоновое построение векторов и что происходит при ошибках?",
+    {
+      "Describe drain locking": "letopis/architecture/embedding-execution.md#drain-execution",
+      "Describe failure tracking": "letopis/architecture/embedding-execution.md#work-and-failures"
+    }
+  ],
+  [
+    "natural",
+    "Как получить текст знания из одного снимка Git?",
+    {
+      "Locate inspect coordinates": "letopis/architecture/cli-observation.md#inspect-results",
+      "Explain snapshot storage": "letopis/architecture/git-snapshots.md#snapshot-storage"
+    }
+  ],
+  [
+    "natural",
+    "Which layer connects the CLI to services and what does the domain own?",
+    {
+      "Locate command wiring": "letopis/architecture/component-boundaries.md#command-wiring",
+      "Identify component boundaries": "letopis/architecture/component-boundaries.md#component-boundaries"
+    }
+  ],
+  [
+    "natural",
+    "Как исключить каталог из индексации при инициализации репозитория?",
+    {
+      "Explain ignore creation": "letopis/architecture/cli-observation.md#initialization",
+      "Explain directory exclusions": "letopis/architecture/markdown-projection.md#discovery"
+    }
+  ],
+  [
+    "natural",
+    "How are links traversed and how does the depth limit work?",
+    {
+      "Explain breadth-first traversal and limits": "letopis/architecture/search-pipeline.md#graph-and-traversal"
+    }
+  ],
+  [
+    "frequent",
+    "search",
+    {
+      "Explain result limits": "letopis/architecture/search-pipeline.md#request-bounds",
+      "Explain query embedding fallback": "letopis/architecture/embedding-execution.md#service"
+    }
+  ],
+  [
+    "frequent",
+    "storage",
+    {
+      "Describe schemas": "letopis/architecture/storage.md#schemas",
+      "Describe transactions": "letopis/architecture/storage.md#scopes"
+    }
+  ],
+  [
+    "frequent",
+    "knowledge source",
+    {
+      "Explain source addresses": "letopis/architecture/source-addresses.md",
+      "Explain knowledge identities": "letopis/architecture/search-pipeline.md#graph-and-traversal"
+    }
+  ],
+  [
+    "frequent",
+    "Git snapshot",
+    {
+      "Describe snapshot objects": "letopis/architecture/git-snapshots.md#snapshot-storage",
+      "Describe inspection": "letopis/architecture/cli-observation.md#inspect-results"
+    }
+  ],
+  [
+    "frequent",
+    "embedding configuration",
+    {
+      "Describe configuration setup": "letopis/architecture/cli-observation.md#initialization",
+      "Explain provider selection": "letopis/architecture/embedding-execution.md#providers"
+    }
+  ],
+  [
+    "frequent",
+    "check status",
+    {
+      "Describe check scope": "letopis/architecture/cli-observation.md#check-scope",
+      "Describe status observation": "letopis/architecture/cli-observation.md#status"
+    }
+  ]
+]

@@ -1037,20 +1037,22 @@ pub trait StorageRead {
     /// # Errors
     /// Reports an internal error for I/O or malformed persisted values.
     fn files_get(&self) -> StorageResult<Vec<FileRow>>;
-    /// Selects at most `limit` FTS knowledge hits ordered by BM25 then identity.
-    ///
-    /// Only selected rows are decoded; filtering and fusion operate on this bounded pool.
+    /// Selects knowledge matching any literal search token in the current read scope.
     ///
     /// # Arguments
     ///
-    /// * `expression` — Prepared FTS5 expression to execute.
-    /// * `limit` — Maximum number of knowledge hits to select.
+    /// * `tokens` — Literal terms without query syntax. Each must be nonempty and contain no zero byte.
+    /// * `limit` — Maximum number of hits to select before filtering and fusion.
+    ///
+    /// # Returns
+    /// At most `limit` hits ordered by BM25 score then identity, or no hits for an empty slice.
+    /// Only selected rows are decoded.
     ///
     /// # Errors
-    /// Reports an invalid request for malformed expressions, or an internal error for I/O.
-    fn text_index_get_by_expression(
+    /// Reports an invalid request for an invalid token or an internal error for a failed read.
+    fn text_index_get_by_any_token(
         &self,
-        expression: &str,
+        tokens: &[&str],
         limit: NonZeroUsize,
     ) -> StorageResult<Vec<TextMatch>>;
 

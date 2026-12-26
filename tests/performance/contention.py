@@ -14,7 +14,7 @@ import time
 
 from measure import measure_process
 from provider import start_provider
-from scenarios import (ROOT, encode_json, get_environment, hash_file, initialize_projection,
+from scenarios import (ROOT, build_request, encode_json, get_environment, hash_file, initialize_projection,
                        prepare_fixture, read_product_inputs, run_git, verify_new_output, write_json)
 
 
@@ -190,7 +190,7 @@ def run_campaign(args, build: dict, evidence: Path) -> None:
             invoke_cli(Path(build["executable"]), repository,
                        {"args": ["search"], "request": {"query": "", "limit": 1}})
         scenario = {"repository": repository, "argv": ["search"],
-                    "stdin": b'{"query":"\\"case 000000\\"","limit":10}\n',
+                    "stdin": encode_json(build_request("search")[1]),
                     "expected": {"command": "search", "id": "knowledge/part-0000.md#node-000000",
                                  "counts": fixture["counts"]}, "timeout": args.timeout}
         run_drain_overlap(scenario, build, provider, evidence / "drain-overlap")

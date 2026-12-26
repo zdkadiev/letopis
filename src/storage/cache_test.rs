@@ -815,9 +815,9 @@ mod cancellation_tests {
                         revision,
                         nodes,
                         files,
-                        old: get_text_matches_by_expression(read, "OldToken"),
-                        new: get_text_matches_by_expression(read, "NewToken"),
-                        later: get_text_matches_by_expression(read, "LaterToken"),
+                        old: get_text_matches_by_token(read, "OldToken"),
+                        new: get_text_matches_by_token(read, "NewToken"),
+                        later: get_text_matches_by_token(read, "LaterToken"),
                     }
                 })
             })
@@ -832,9 +832,9 @@ mod cancellation_tests {
         }
     }
 
-    fn get_text_matches_by_expression(read: &dyn StorageRead, expression: &str) -> Vec<String> {
-        read.text_index_get_by_expression(expression, std::num::NonZeroUsize::new(100).unwrap())
-            .expect("FTS expression")
+    fn get_text_matches_by_token(read: &dyn StorageRead, token: &str) -> Vec<String> {
+        read.text_index_get_by_any_token(&[token], std::num::NonZeroUsize::new(100).unwrap())
+            .expect("literal token lookup")
             .into_iter()
             .map(|found| found.id.as_str().to_owned())
             .collect()
