@@ -105,7 +105,7 @@ fn missing_and_zero_length_vectors_preserve_published_cache() {
                 assert_eq!(view.project_get_by_id().unwrap(), 1);
                 assert_eq!(view.meta_get_by_id().unwrap(), None);
                 let matches = view
-                    .text_index_get_by_expression("searchable", NonZeroUsize::new(100).unwrap())
+                    .text_index_get_by_any_token(&["searchable"], NonZeroUsize::new(100).unwrap())
                     .unwrap();
                 assert_eq!(matches.len(), 1);
                 assert_eq!(matches[0].id.as_str(), NODE_ID);
@@ -250,7 +250,7 @@ fn assert_healthy(cache: &Path, vectors: &Path, identity: &Sha256, search_hash: 
             assert_eq!(view.project_get_by_id().unwrap(), 1);
             assert_eq!(view.meta_get_by_id().unwrap(), Some(*identity));
             let matches = view
-                .text_index_get_by_expression("searchable", NonZeroUsize::new(100).unwrap())
+                .text_index_get_by_any_token(&["searchable"], NonZeroUsize::new(100).unwrap())
                 .unwrap();
             assert_eq!(matches.len(), 1);
             assert_eq!(matches[0].id.as_str(), NODE_ID);

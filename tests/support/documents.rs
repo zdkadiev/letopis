@@ -68,7 +68,7 @@ impl DocumentRepo {
                 Ok::<_, StorageError>(
                     storage
                         .cache
-                        .text_index_get_by_expression(text, NonZeroUsize::new(100).unwrap()),
+                        .text_index_get_by_any_token(&[text], NonZeroUsize::new(100).unwrap()),
                 )
             })
             .unwrap()

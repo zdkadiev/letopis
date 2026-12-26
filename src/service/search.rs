@@ -123,16 +123,17 @@ impl<
                 let read: &dyn StorageRead = self.cache.as_ref();
                 let candidates = CandidateReads { storage_read: read };
                 let captured = candidates.capture_vector_config(&config)?;
-                let Some(expression) = build_fts_expression(&request.query) else {
+                let tokens = tokenize_query(&request.query);
+                if tokens.is_empty() {
                     return Ok(Vec::new());
-                };
+                }
                 let vector_matches = QueryCandidates {
                     storage_read: read,
                     embeddings: &mut self.embeddings,
                 }
                 .find_vector_candidates(captured, &request.query, limit)?;
                 let text_matches = read
-                    .text_index_get_by_expression(&expression, limit)
+                    .text_index_get_by_any_token(&tokens, limit)
                     .map_err(map_error_to_search_command_error)?;
                 validate_metrics(&text_matches, &vector_matches)?;
                 let metadata = candidates
@@ -507,23 +508,11 @@ impl fmt::Debug for RevisionComparisons<'_> {
     }
 }
 
-/// Builds a full-text expression matching any alphanumeric query segment.
-///
-/// Punctuation never becomes query syntax.
-///
-/// # Arguments
-///
-/// * `query` — User query split into quoted alphanumeric segments.
-fn build_fts_expression(query: &str) -> Option<String> {
-    let tokens: Vec<_> = query
+fn tokenize_query(query: &str) -> Vec<&str> {
+    query
         .split(|ch: char| !ch.is_alphanumeric())
         .filter(|token| !token.is_empty())
-        .map(|token| format!("\"{token}\""))
-        .collect();
-    if tokens.is_empty() {
-        return None;
-    }
-    Some(tokens.join(" OR "))
+        .collect()
 }
 
 fn map_snapshot_error_to_command_error(cause: SnapshotError) -> CommandError {

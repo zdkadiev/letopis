@@ -36,7 +36,7 @@ fn fts_limits_rows_in_sql_before_decoding() {
         .with_read_tx(|| {
             storage
                 .cache
-                .text_index_get_by_expression("alpha", NonZeroUsize::MIN)
+                .text_index_get_by_any_token(&["alpha"], NonZeroUsize::MIN)
         })
         .unwrap();
     // Then: the database returns only the first URI, with no unbounded result decoding.
@@ -168,10 +168,10 @@ fn cache_commit_preserves_node_row_id() {
             let read = &storage.cache;
             assert_eq!(second, first);
             let alpha = read
-                .text_index_get_by_expression("alpha", NonZeroUsize::MIN)
+                .text_index_get_by_any_token(&["alpha"], NonZeroUsize::MIN)
                 .unwrap();
             let beta = read
-                .text_index_get_by_expression("beta", NonZeroUsize::MIN)
+                .text_index_get_by_any_token(&["beta"], NonZeroUsize::MIN)
                 .unwrap();
             assert!(alpha.is_empty());
             assert_eq!(beta.len(), 1);
@@ -193,7 +193,6 @@ fn cache_commit_preserves_node_row_id() {
 use letopis::domain::{Edge, EdgeType, ElementKind, LineRange, RepoPath, Sha256, TreeOid};
 use letopis::service::{NodeMetadata, StorageErrorKind, StoredNode};
 use rusqlite::Connection;
-use std::error::Error;
 #[test]
 fn source_missing_bytes_and_declared_targets_round_trip() {
     // Given: source metadata with missing bytes and declared targets.
@@ -678,6 +677,68 @@ fn duplicate_edges_and_invalid_checks_are_rejected() {
     }
 }
 #[test]
+fn text_index_matches_any_literal_token_without_parsing_operators() {
+    // Given: only one document contains the literal operator name.
+    let root = TempDir::new().unwrap();
+    let storage = open_storage(&root.path().join("c"), &root.path().join("v")).unwrap();
+    let cache = &storage.cache;
+    cache
+        .with_write_tx(|| {
+            for (path, text) in [("a.md", "OR"), ("b.md", "alpha"), ("c.md", "beta")] {
+                cache.nodes_upsert_by_id(&build_knowledge(path, text))?;
+                cache.replace_text(&KnowledgeId::parse(path).unwrap(), text)?;
+            }
+            Ok::<_, StorageError>(())
+        })
+        .unwrap();
+
+    // When: request two alternatives, a quoted string that resembles syntax, and no tokens.
+    let limit = NonZeroUsize::new(3).unwrap();
+    cache
+        .with_read_tx(|| {
+            let hits = cache.text_index_get_by_any_token(&["alpha", "OR"], limit)?;
+            let quoted = cache.text_index_get_by_any_token(&["alpha\" OR \"beta"], limit)?;
+            let empty = cache.text_index_get_by_any_token(&[], limit)?;
+
+            // Then: both alternatives match, embedded quotes cannot add alternatives, and no tokens give no hits.
+            assert_eq!(
+                hits.iter().map(|hit| hit.id.as_str()).collect::<Vec<_>>(),
+                ["a.md", "b.md"]
+            );
+            assert!(quoted.is_empty());
+            assert!(empty.is_empty());
+            Ok::<_, StorageError>(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn invalid_full_text_tokens_keep_private_text_out_of_diagnostics() {
+    // Given: one empty token or a zero byte inside sensitive text.
+    let root = TempDir::new().unwrap();
+    let storage = open_storage(&root.path().join("c"), &root.path().join("v")).unwrap();
+    for token in ["", "privatepayload\0Authorization:Bearer-secret"] {
+        // When: a caller supplies a token that cannot be represented as a search term.
+        let error = storage
+            .cache
+            .with_read_tx(|| {
+                storage
+                    .cache
+                    .text_index_get_by_any_token(&[token], NonZeroUsize::MIN)
+            })
+            .unwrap_err()
+            .into_inner();
+
+        // Then: the error identifies the request problem without disclosing token contents.
+        assert_eq!(error.get_kind(), StorageErrorKind::InvalidRequest);
+        for marker in ["privatepayload", "Authorization", "Bearer-secret"] {
+            assert!(!error.to_string().contains(marker));
+            assert!(!error.get_message().contains(marker));
+        }
+    }
+}
+
+#[test]
 fn contentless_fts_does_not_return_original_text() {
     // Given: a published private search token in a contentless FTS index.
     let root = TempDir::new().unwrap();
@@ -714,25 +775,14 @@ fn contentless_fts_does_not_return_original_text() {
         .with_read_tx(|| {
             let read = &db.cache;
             assert_eq!(
-                read.text_index_get_by_expression(
-                    "privatepayload",
+                read.text_index_get_by_any_token(
+                    &["privatepayload"],
                     NonZeroUsize::new(100).unwrap()
                 )
                 .unwrap()
                 .len(),
                 1
             );
-            let expression = "privatepayload Authorization:Bearer-secret \"";
-            let error = read
-                .text_index_get_by_expression(expression, NonZeroUsize::new(100).unwrap())
-                .unwrap_err();
-            assert_eq!(error.get_kind(), StorageErrorKind::InvalidRequest);
-            assert!(error.source().is_some());
-            for marker in ["privatepayload", "Authorization", expression] {
-                // When / Then: malformed-query diagnostics expose none of the private input markers.
-                assert!(!error.to_string().contains(marker));
-                assert!(!error.get_message().contains(marker));
-            }
             Ok::<_, StorageError>(())
         })
         .unwrap();
@@ -820,7 +870,7 @@ fn fts_matches_use_native_score_then_id_with_an_explicit_bound() {
         .with_read_tx(|| {
             Ok::<_, StorageError>(
                 db.cache
-                    .text_index_get_by_expression("alpha", NonZeroUsize::new(100).unwrap()),
+                    .text_index_get_by_any_token(&["alpha"], NonZeroUsize::new(100).unwrap()),
             )
         })
         .unwrap()
@@ -1027,7 +1077,7 @@ fn deleting_node_removes_fts_and_refuses_remaining_outgoing_edges() {
         db.cache
             .with_read_tx(|| db
                 .cache
-                .text_index_get_by_expression("alpha", NonZeroUsize::new(100).unwrap()))
+                .text_index_get_by_any_token(&["alpha"], NonZeroUsize::new(100).unwrap()))
             .unwrap()
             .len(),
         1
@@ -1047,7 +1097,7 @@ fn deleting_node_removes_fts_and_refuses_remaining_outgoing_edges() {
         .with_read_tx(|| {
             let read = &db.cache;
             assert!(
-                read.text_index_get_by_expression("alpha", NonZeroUsize::new(100).unwrap())
+                read.text_index_get_by_any_token(&["alpha"], NonZeroUsize::new(100).unwrap())
                     .unwrap()
                     .is_empty()
             );
@@ -1335,7 +1385,7 @@ fn assert_empty<C: CacheDatabase, V: VectorDatabase>(db: &Databases<C, V>) {
                     .is_none()
             );
             assert!(
-                read.text_index_get_by_expression("alpha", NonZeroUsize::new(100).unwrap())
+                read.text_index_get_by_any_token(&["alpha"], NonZeroUsize::new(100).unwrap())
                     .unwrap()
                     .is_empty()
             );

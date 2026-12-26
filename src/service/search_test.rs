@@ -3,8 +3,8 @@ use crate::service::TransactionError;
 use crate::storage::get_current;
 
 use super::{
-    CandidateReads, FTS_WEIGHT, QueryCandidates, SEMANTIC_WEIGHT, build_fts_expression,
-    calculate_rank_weight, rank_candidates,
+    CandidateReads, FTS_WEIGHT, QueryCandidates, SEMANTIC_WEIGHT, calculate_rank_weight,
+    rank_candidates, tokenize_query,
 };
 use crate::{
     domain::{ElementKind, KnowledgeId, LineRange, Sha256},
@@ -33,23 +33,26 @@ mockall::mock! {
 }
 
 #[test]
-fn literal_query_quotes_unicode_tokens_without_fts_operators() {
+fn query_tokenization_preserves_unicode_words_and_operator_names() {
     // Given: Unicode words, operator names and punctuation-only queries.
     for (query, expected) in [
         (
             "SQLite AND OR блокировки",
-            Some("\"SQLite\" OR \"AND\" OR \"OR\" OR \"блокировки\""),
+            &["SQLite", "AND", "OR", "блокировки"][..],
         ),
         (
             "\"NEAR(x*)\" title:café 42",
-            Some("\"NEAR\" OR \"x\" OR \"title\" OR \"café\" OR \"42\""),
+            &["NEAR", "x", "title", "café", "42"],
         ),
-        ("a-b_١２", Some("\"a\" OR \"b\" OR \"١２\"")),
-        ("", None),
-        (" * : () \" ", None),
+        ("a-b_١２", &["a", "b", "١２"]),
+        ("", &[]),
+        (" * : () \" ", &[]),
     ] {
-        // When / Then: quote each word literally and join alternatives, skipping empty queries.
-        assert_eq!(build_fts_expression(query).as_deref(), expected);
+        // When: split the original query into literal search tokens.
+        let tokens = tokenize_query(query);
+
+        // Then: each token retains its spelling and carries no query syntax.
+        assert_eq!(tokens, expected);
     }
 }
 

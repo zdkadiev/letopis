@@ -678,8 +678,8 @@ fn reject_candidate_reappearing_before_publication() {
             assert_eq!(read.project_get_by_id().unwrap(), 1);
             assert_eq!(read.files_get().unwrap().len(), 1);
             assert_eq!(
-                read.text_index_get_by_expression(
-                    "AlphaToken",
+                read.text_index_get_by_any_token(
+                    &["AlphaToken"],
                     std::num::NonZeroUsize::new(100).unwrap(),
                 )
                 .unwrap()
@@ -717,8 +717,8 @@ fn fatal_read_is_not_an_invalid_markdown_publication() {
             assert_eq!(read.project_get_by_id().unwrap(), 1);
             assert_eq!(read.files_get().unwrap(), before);
             assert_eq!(
-                read.text_index_get_by_expression(
-                    "AlphaToken",
+                read.text_index_get_by_any_token(
+                    &["AlphaToken"],
                     std::num::NonZeroUsize::new(100).unwrap(),
                 )
                 .unwrap()
@@ -816,7 +816,7 @@ fn get_matches(service: &mut TestService, text: &str) -> Vec<String> {
         .with_read_tx(|| {
             service
                 .cache
-                .text_index_get_by_expression(text, std::num::NonZeroUsize::new(100).unwrap())
+                .text_index_get_by_any_token(&[text], std::num::NonZeroUsize::new(100).unwrap())
         })
         .unwrap()
         .into_iter()
@@ -2664,12 +2664,12 @@ mod reading {
             self.inner.files_get()
         }
 
-        fn text_index_get_by_expression(
+        fn text_index_get_by_any_token(
             &self,
-            expression: &str,
+            tokens: &[&str],
             limit: NonZeroUsize,
         ) -> StorageResult<Vec<TextMatch>> {
-            self.inner.text_index_get_by_expression(expression, limit)
+            self.inner.text_index_get_by_any_token(tokens, limit)
         }
 
         fn vector_keys_get_by_search_hash(
@@ -2837,8 +2837,8 @@ mod reindex {
                 assert_eq!(read.project_get_by_id().unwrap(), 1);
                 assert_eq!(read.files_get().unwrap(), before);
                 assert_eq!(
-                    read.text_index_get_by_expression(
-                        "AlphaToken",
+                    read.text_index_get_by_any_token(
+                        &["AlphaToken"],
                         std::num::NonZeroUsize::new(100).unwrap(),
                     )
                     .unwrap()[0]

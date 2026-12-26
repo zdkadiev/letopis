@@ -36,7 +36,7 @@ fn files_get_by_path(&$receiver, path: &$crate::domain::RepoPath) -> $crate::ser
 
 fn files_get(&$receiver) -> $crate::service::StorageResult<Vec<$crate::service::FileRow>> { $crate::service::StorageRead::files_get($target) }
 
-fn text_index_get_by_expression(&$receiver, expression: &str, limit: std::num::NonZeroUsize) -> $crate::service::StorageResult<Vec<$crate::service::TextMatch>> { $crate::service::StorageRead::text_index_get_by_expression($target, expression, limit) }
+fn text_index_get_by_any_token(&$receiver, tokens: &[&str], limit: std::num::NonZeroUsize) -> $crate::service::StorageResult<Vec<$crate::service::TextMatch>> { $crate::service::StorageRead::text_index_get_by_any_token($target, tokens, limit) }
 
 fn vector_keys_get_by_search_hash(
     &$receiver,

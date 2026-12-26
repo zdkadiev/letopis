@@ -81,7 +81,7 @@ fn verify_text(cache: &impl CacheDatabase) -> Result<(), Box<dyn Error>> {
     let limit = NonZeroUsize::new(2).ok_or("invalid fixture limit")?;
     cache.with_read_tx(|| {
         assert_eq!(cache.project_get_by_id()?, 1);
-        let matches = cache.text_index_get_by_expression("shared", limit)?;
+        let matches = cache.text_index_get_by_any_token(&["shared"], limit)?;
         assert_eq!(
             matches
                 .iter()

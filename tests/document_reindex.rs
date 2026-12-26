@@ -117,7 +117,8 @@ fn reindex_preserves_invalid_owner_and_publishes_other_file() {
     );
     assert_eq!(repo.search("AlphaToken"), ["a.md"]);
     assert_eq!(repo.search("CharlieToken"), ["b.md"]);
-    assert!(repo.search("BravoToken OR BadToken").is_empty());
+    assert!(repo.search("BravoToken").is_empty());
+    assert!(repo.search("BadToken").is_empty());
     // A subsequent valid change must not be hidden by the invalid owner's fingerprint.
     repo.write("b.md", build_whole(2, "DeltaToken"));
     assert_eq!(service.refresh(&[]).unwrap().revision, 3);
@@ -203,7 +204,8 @@ fn reindex_removes_deleted_unmarked_and_orphaned_projections() {
     assert!(state.edges.is_empty());
     assert!(state.get_file("b.md").valid);
     assert_eq!(repo.search("CharlieToken"), ["c.md"]);
-    assert!(repo.search("AlphaToken OR BravoToken").is_empty());
+    assert!(repo.search("AlphaToken").is_empty());
+    assert!(repo.search("BravoToken").is_empty());
 }
 
 #[test]
