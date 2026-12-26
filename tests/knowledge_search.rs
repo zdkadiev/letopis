@@ -83,26 +83,26 @@ fn search_refreshes_and_returns_only_knowledge_links() {
 }
 #[test]
 fn fts_literals_work_on_native_tokenizer() {
-    // Given
+    // Given: separate documents match one Unicode word or one operator name.
     let repo = ReadingRepo::new();
-    repo.write_knowledge("all.md", "SQLite OR блокировки NEAR x title café 42");
-    repo.write_knowledge("partial.md", "SQLite");
+    repo.write_knowledge("partial.md", "блокировки");
+    repo.write_knowledge("accent.md", "café");
+    repo.write_knowledge("operators.md", "AND OR NEAR");
     let mut search = wire_searcher(repo.get_root()).unwrap();
-    for query in [
-        "SQLite OR блокировки",
-        "\"NEAR(x*)\" title:café 42",
-        "CAFÉ блокировки 42",
+
+    for (query, expected) in [
+        ("SQLite, блокировки!", "partial.md"),
+        ("title:CAFÉ 42", "accent.md"),
+        ("AND", "operators.md"),
+        ("OR", "operators.md"),
+        ("NEAR(x*)", "operators.md"),
     ] {
-        // When
+        // When: execute the expression against the native full-text index.
         let links = search.search(&make_request(query, 10)).unwrap();
-        // Then
-        assert_eq!(
-            links
-                .iter()
-                .map(|x| x.element_id.as_str())
-                .collect::<Vec<_>>(),
-            ["all.md"]
-        );
+
+        // Then: any literal word suffices and punctuation adds no operators.
+        assert_eq!(links.len(), 1, "{query}");
+        assert_eq!(links[0].element_id.as_str(), expected);
     }
 }
 #[test]
@@ -146,7 +146,7 @@ fn empty_query_never_calls_match_or_provider() {
 }
 #[test]
 fn search_uses_prepared_vectors_and_actual_query_client() {
-    // Given
+    // Given: text ranks a then b, while prepared vectors rank c then b.
     let repo = ReadingRepo::new();
     repo.write_knowledge("a.md", "sqlite sqlite sqlite");
     repo.write_knowledge("b.md", "sqlite plus padding words");
@@ -169,18 +169,18 @@ fn search_uses_prepared_vectors_and_actual_query_client() {
             ("c.md", &[1.0, 0.0]),
         ],
     );
-    // When
+    // When: a second query token matches no document.
     let links = wire_searcher(repo.get_root())
         .unwrap()
-        .search(&make_request("sqlite", 2))
+        .search(&make_request("sqlite, отсутствует!", 2))
         .unwrap();
-    // Then
+    // Then: the shared hit and semantic head win, and the provider sees the original query.
     assert_eq!(
         links
             .iter()
             .map(|x| x.element_id.as_str())
             .collect::<Vec<_>>(),
-        ["a.md", "b.md"]
+        ["b.md", "c.md"]
     );
     assert!(
         links
@@ -189,7 +189,7 @@ fn search_uses_prepared_vectors_and_actual_query_client() {
     );
     assert_eq!(
         server.take_requests()[0]["input"],
-        serde_json::json!(["sqlite"])
+        serde_json::json!(["sqlite, отсутствует!"])
     );
 }
 #[test]

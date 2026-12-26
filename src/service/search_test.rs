@@ -3,7 +3,8 @@ use crate::service::TransactionError;
 use crate::storage::get_current;
 
 use super::{
-    CandidateReads, QueryCandidates, build_fts_expression, calculate_rank_weight, rank_candidates,
+    CandidateReads, FTS_WEIGHT, QueryCandidates, SEMANTIC_WEIGHT, build_fts_expression,
+    calculate_rank_weight, rank_candidates,
 };
 use crate::{
     domain::{ElementKind, KnowledgeId, LineRange, Sha256},
@@ -33,21 +34,21 @@ mockall::mock! {
 
 #[test]
 fn literal_query_quotes_unicode_tokens_without_fts_operators() {
-    // Given
+    // Given: Unicode words, operator names and punctuation-only queries.
     for (query, expected) in [
         (
-            "SQLite OR блокировки",
-            Some("\"SQLite\" AND \"OR\" AND \"блокировки\""),
+            "SQLite AND OR блокировки",
+            Some("\"SQLite\" OR \"AND\" OR \"OR\" OR \"блокировки\""),
         ),
         (
             "\"NEAR(x*)\" title:café 42",
-            Some("\"NEAR\" AND \"x\" AND \"title\" AND \"café\" AND \"42\""),
+            Some("\"NEAR\" OR \"x\" OR \"title\" OR \"café\" OR \"42\""),
         ),
-        ("a-b_١２", Some("\"a\" AND \"b\" AND \"١２\"")),
+        ("a-b_١２", Some("\"a\" OR \"b\" OR \"١２\"")),
         ("", None),
         (" * : () \" ", None),
     ] {
-        // When / Then
+        // When / Then: quote each word literally and join alternatives, skipping empty queries.
         assert_eq!(build_fts_expression(query).as_deref(), expected);
     }
 }
@@ -78,22 +79,54 @@ fn signed_zero_metrics_tie_by_identity_in_both_channels() {
 
 #[test]
 fn reciprocal_rank_unions_channels_before_limit() {
-    // Given
+    // Given: the second result in each channel is the only overlap.
     let fts = [make_text_match("a.md", -2.0), make_text_match("b.md", -1.0)];
     let vectors = [
         make_vector_match("c.md", 0.0),
         make_vector_match("b.md", 0.5),
-        make_vector_match("a.md", 1.0),
     ];
-    for (limit, expected) in [(3, vec!["a.md", "b.md", "c.md"]), (2, vec!["a.md", "b.md"])] {
-        // When / Then
-        assert_eq!(rank_ids(&fts, &vectors, limit), expected);
+
+    // When / Then: the overlap precedes the semantic head even at the smaller limit.
+    assert_eq!(rank_ids(&fts, &vectors, 3), ["b.md", "c.md", "a.md"]);
+    assert_eq!(rank_ids(&fts, &vectors, 2), ["b.md", "c.md"]);
+}
+
+#[test]
+fn exact_fused_ties_use_identity_but_rounded_scores_keep_numeric_order() {
+    // Given: ranks (12,18) and (15,15) tie exactly. Ranks (3,35) and (5,18)
+    // differ by one rounding step despite equal mathematical scores.
+    for (first, second, expected) in [
+        ((12, 18), (15, 15), ["a.md", "z.md"]),
+        ((3, 35), (5, 18), ["z.md", "a.md"]),
+    ] {
+        let mut fts = (1..=15)
+            .map(|i| make_text_match(&format!("text{i}.md"), f64::from(i)))
+            .collect::<Vec<_>>();
+        let mut vectors = (1..=35)
+            .map(|i| make_vector_match(&format!("vector{i}.md"), f64::from(i)))
+            .collect::<Vec<_>>();
+        for ((text, vector), path) in [(first, "z.md"), (second, "a.md")] {
+            fts[text - 1].id = KnowledgeId::parse(path).unwrap();
+            vectors[vector - 1].id = KnowledgeId::parse(path).unwrap();
+        }
+
+        // When: fuse both channels and retain the two candidates under comparison.
+        let ranked = rank_ids(&fts, &vectors, 50);
+        let pair: Vec<_> = ranked
+            .iter()
+            .map(String::as_str)
+            .filter(|id| expected.contains(id))
+            .collect();
+
+        // Then: only the exact tie puts the lexicographically smaller identity first.
+        assert_eq!(pair, expected);
     }
 }
 
 #[test]
 fn ranking_orders_ties_deduplicates_and_keeps_disjoint_channels() {
-    // Given / When / Then
+    // Given: equal metrics within each channel.
+    // When / Then: single channels use identity order and the semantic head wins across channels.
     assert_eq!(
         rank_ids(
             &[make_text_match("b.md", 0.0), make_text_match("a.md", 0.0)],
@@ -121,11 +154,13 @@ fn ranking_orders_ties_deduplicates_and_keeps_disjoint_channels() {
         ),
         ["a.md", "b.md"]
     );
+    // Given: two text hits for the same identity.
     let fts = [
         make_text_match("a.md", -3.0),
         make_text_match("a.md", -2.0),
         make_text_match("b.md", -1.0),
     ];
+    // When / Then: only its best position contributes to the fused order.
     assert_eq!(
         rank_ids(
             &fts,
@@ -135,7 +170,7 @@ fn ranking_orders_ties_deduplicates_and_keeps_disjoint_channels() {
             ],
             9
         ),
-        ["a.md", "b.md", "c.md"]
+        ["b.md", "c.md", "a.md"]
     );
     assert!(rank_ids(&[], &[], 9).is_empty());
 }
@@ -161,15 +196,15 @@ fn ranking_rejects_nonfinite_native_metrics() {
 
 #[test]
 fn reciprocal_ranks_reward_overlap_before_applying_small_limit() {
-    // Given
+    // Given: the channels share their second result.
     let fts = [make_text_match("z.md", -2.0), make_text_match("a.md", -1.0)];
     let vectors = [
         make_vector_match("y.md", 0.0),
         make_vector_match("a.md", 1.0),
     ];
-    // When / Then
+    // When / Then: overlap wins the only slot.
     assert_eq!(rank_ids(&fts, &vectors, 1), ["a.md"]);
-    // Given
+    // Given: the channels also share their third result.
     let fts = [
         make_text_match("a.md", -3.0),
         make_text_match("b.md", -2.0),
@@ -180,10 +215,10 @@ fn reciprocal_ranks_reward_overlap_before_applying_small_limit() {
         make_vector_match("b.md", 0.5),
         make_vector_match("c.md", 1.0),
     ];
-    // When / Then
+    // When / Then: both overlaps beat single hits and repeated vector hits count once.
     assert_eq!(
         rank_ids(&fts, &vectors, 4),
-        ["a.md", "b.md", "d.md", "c.md"]
+        ["b.md", "c.md", "d.md", "a.md"]
     );
     assert_eq!(
         rank_ids(
@@ -262,15 +297,21 @@ fn candidate_metadata_rejects_wrong_rows_and_search_hashes() {
 }
 
 #[test]
-fn rank_weight_checks_integer_conversion_and_preserves_reciprocals() {
-    // Given / When / Then
-    assert_eq!(calculate_rank_weight(NonZeroUsize::MIN).unwrap(), 1.0);
+fn rank_weight_uses_channel_weights_and_checks_integer_conversion() {
+    // Given: the text head and the fourth semantic result.
+    let fourth = NonZeroUsize::new(4).unwrap();
+
+    // When: compute each contribution independently.
+    let text = calculate_rank_weight(NonZeroUsize::MIN, FTS_WEIGHT).unwrap();
+    let semantic = calculate_rank_weight(fourth, SEMANTIC_WEIGHT).unwrap();
+
+    // Then: each channel uses the agreed weight and offset.
+    assert_eq!(text, 0.07083333333333333);
+    assert_eq!(semantic, 0.06388888888888888);
+
+    // When / Then: a rank outside the conversion range signals invalid index data.
     assert_eq!(
-        calculate_rank_weight(NonZeroUsize::new(4).unwrap()).unwrap(),
-        0.25
-    );
-    assert_eq!(
-        calculate_rank_weight(NonZeroUsize::MAX)
+        calculate_rank_weight(NonZeroUsize::MAX, FTS_WEIGHT)
             .unwrap_err()
             .get_kind(),
         CommandErrorKind::InternalError
@@ -1199,21 +1240,25 @@ mod filters {
 
     #[test]
     fn eligible_channel_ranks_are_recomputed_before_fusion() {
-        // Given
+        // Given: the excluded candidate ranks first in text and third in vectors.
         let fts = [
-            make_text_match("excluded.md", -3.0),
-            make_text_match("a.md", -2.0),
-            make_text_match("b.md", -1.0),
+            make_text_match("excluded.md", -4.0),
+            make_text_match("a.md", -3.0),
+            make_text_match("b.md", -2.0),
+            make_text_match("c.md", -1.0),
         ];
         let vectors = [
             make_vector_match("b.md", 0.0),
-            make_vector_match("a.md", 1.0),
+            make_vector_match("c.md", 0.5),
+            make_vector_match("excluded.md", 1.0),
+            make_vector_match("a.md", 1.5),
         ];
-        // When / Then
-        assert_eq!(
-            rank_filtered(&fts, &vectors, &["a.md", "b.md"], 2),
-            ["a.md", "b.md"]
-        );
+
+        // When: filter before assigning one-based ranks in each channel.
+        let ranked = rank_filtered(&fts, &vectors, &["a.md", "b.md", "c.md"], 3);
+
+        // Then: closing the gaps moves the text head above the second vector hit.
+        assert_eq!(ranked, ["b.md", "a.md", "c.md"]);
     }
 
     #[test]

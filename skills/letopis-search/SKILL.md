@@ -10,7 +10,7 @@ Treat the text after `/search` as the question to answer. Ask for a query if it 
 ## Search the index
 
 - Use `letopis search` from the Git root when the CLI and a published index are available. If index availability is unclear, `letopis status` with `{}` on stdin reports `result.revision`, which is `null` before publication. Search, traverse, and inspect refresh the index from Markdown as part of the lookup.
-- Try the user's wording or its distinguishing terms first. If results are weak, try a few shorter variants with exact identifiers, synonyms, or terminology found in the corpus. Full-text search requires every query token, so try variants individually. Preserve the user's original question when interpreting results.
+- Try the user's wording or its distinguishing terms first. If results are weak, try a few shorter variants with exact identifiers, synonyms, or terminology found in the corpus. Full-text search matches any query token. Drop common words when results are noisy. Operators such as AND and OR are searched as literal words. Preserve the user's original question when interpreting results.
 - Serialize requests as JSON on stdin. Require exit 0 and `ok: true`. For a question about vector scoring, start with a query such as `vector ranking`.
 
   ```sh

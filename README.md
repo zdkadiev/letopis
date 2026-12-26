@@ -252,7 +252,11 @@ Input:
 {"query":"retry","limit":10}
 ```
 
-Both fields are required; `limit` must be at least `1`. Optional `filters` accepts `needs_recheck` (a boolean), `sources` (source addresses), and `source_revisions` (complete Git tree OIDs). For example, find knowledge that needs review:
+Only `query` is required. Full-text search matches **any** Unicode letter or number token. For example, `retry budget` can find a note containing only `retry`. Punctuation separates words. Words such as `AND`, `OR` and `NEAR` are literal. A query without tokens returns an empty list and skips the embedding provider.
+
+The optional positive `limit` defaults to 100 and is capped at 100. Each channel selects up to that many candidates, ordered by BM25 or cosine distance. Filters apply to their union without refilling gaps. Each channel then ranks its remaining unique hits from 1. Weighted reciprocal rank fusion adds `0.425 / (5 + text_rank)` and `0.575 / (5 + semantic_rank)` for the channels where a hit appears. Higher scores come first, with exact ties ordered by element ID. If embeddings are unavailable, results follow full-text order.
+
+Optional `filters` accepts `needs_recheck` (a boolean), `sources` (source addresses), and `source_revisions` (complete Git tree OIDs). For example, find knowledge that needs review:
 
 ```json
 {"query":"retry","limit":10,"filters":{"needs_recheck":true}}

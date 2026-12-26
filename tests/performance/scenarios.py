@@ -111,7 +111,7 @@ def prepare_scenario(fixture: dict, name: str, output: Path) -> dict:
     changed = files[:count]
     for relative in changed:
         path = output / relative
-        path.write_bytes(path.read_bytes().replace(b"Synthetic case", b"Altered___case"))
+        path.write_bytes(path.read_bytes().replace(b"Synthetic case ", b"Altered___caseX"))
     command, request = build_request(name)
     expected = {"command": command, "id": FIRST_ID,
                 "counts": fixture["counts"], "changed": bool(changed)}
@@ -158,7 +158,7 @@ def build_traversal_oracle() -> dict:
 
 
 def build_request(name: str) -> tuple[str, dict]:
-    """Return fixed requests; search edits use a unique FTS phrase."""
+    """Return fixed requests; search edits use a single distinctive token."""
     if name == "inspect":
         return name, {"element_ids": [FIRST_ID]}
     if name == "traverse":
@@ -168,8 +168,8 @@ def build_request(name: str) -> tuple[str, dict]:
         return "index", {}
     if name in ("check", "status"):
         return name, {}
-    return "search", {"query": '"case 000000"' if not name.startswith("refresh")
-                       else '"Altered___case 000000"', "limit": 10}
+    token = "caseX000000" if name.startswith("refresh") else "000000"
+    return "search", {"query": token, "limit": 10}
 
 
 def initialize_projection(repository: Path, binary: str, full_audit: bool = True) -> None:

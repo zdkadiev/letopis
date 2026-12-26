@@ -13,7 +13,7 @@ import time
 
 from measure import measure_process
 from report import validate_result, write_report
-from scenarios import (ROOT, SCENARIOS, build_release, encode_json, hash_file,
+from scenarios import (ROOT, build_request, SCENARIOS, build_release, encode_json, hash_file,
                        initialize_projection, prepare_fixture, prepare_scenario,
                        run_git, verify_build, verify_new_output, write_json)
 
@@ -132,7 +132,7 @@ def run_survey(args, build: dict, evidence: Path) -> None:
     coverage = []
     with (evidence / "samples.jsonl").open("xb") as stream:
         first = measure_process([build["executable"], "search"], fixture["repository"],
-                                b'{"query":"\\"case 000000\\"","limit":10}\n',
+                                encode_json(build_request("search")[1]),
                                 {"timeout": min(args.initial_timeout, deadline - time.monotonic())})
         first.update(name="search", nodes=args.nodes, phase="first_use", embedding_mode="fts_disabled",
                      profile_mode="none", cache_label="uninitialized_projection_os_cache_uncontrolled",
