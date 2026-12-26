@@ -1,7 +1,7 @@
 # Embedding execution
 
 ## Service and query behavior {#service}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"49d62108051d70f2c7a2ef1e33d1d368887ea9b8"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"55e01a3c79ab0430582c7dd5603de7f9d70a5521"} -->
 
 `EmbeddingService` connects configuration, Markdown-derived search text, storage
 and an embedding provider through application interfaces. A missing, invalid,

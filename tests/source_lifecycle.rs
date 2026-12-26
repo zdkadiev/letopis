@@ -160,7 +160,7 @@ fn reject_source_knowledge_collision_without_publishing_or_changing_fts() {
 
 #[test]
 fn rebuild_source_identity_from_canonical_files() {
-    // Given
+    // Given: local, ranged and remote references with two spellings of the same range.
     let repo = DocumentRepo::new();
     repo.write("source.txt", b"one\ntwo\nthree\n");
     repo.write(
@@ -173,6 +173,7 @@ fn rebuild_source_identity_from_canonical_files() {
         "remote.md",
         build_external(7, "https://Host/a", "RemoteToken"),
     );
+    // When: publish the marked documents.
     refresh_once(&repo);
     let before = collect_sources(&repo.get_state());
     let expected = vec![
@@ -180,20 +181,22 @@ fn rebuild_source_identity_from_canonical_files() {
         ("source.txt".to_owned(), 5),
         ("source.txt#L2-L3".to_owned(), 3),
     ];
-    // When / Then
+    // Then: the initial projection has one canonical range with the earliest timestamp.
     assert_eq!(before, expected);
     let vectors = fs::read(repo.get_root().join(".letopis/vectors.db")).unwrap();
 
-    // All connections/refresher/read views have left scope before removal.
+    // When: rebuild the cache after all connections and readers have left scope.
     remove_fixture_cache(&repo);
     refresh_once(&repo);
 
+    // Then: the rebuilt projection preserves sources, vectors and both searchable documents.
     assert_eq!(collect_sources(&repo.get_state()), expected);
     assert_eq!(
         fs::read(repo.get_root().join(".letopis/vectors.db")).unwrap(),
         vectors
     );
-    assert_eq!(repo.search("EarlyToken OR LaterToken"), ["a.md", "b.md"]);
+    assert_eq!(repo.search("EarlyToken"), ["a.md"]);
+    assert_eq!(repo.search("LaterToken"), ["b.md"]);
 }
 
 #[test]

@@ -71,7 +71,7 @@ not the parser.
 [Projection and publication](#publication "letopis:type=related_to;path=letopis/architecture/markdown-projection.md#publication")
 
 ## Refresh and publication {#publication}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"55e01a3c79ab0430582c7dd5603de7f9d70a5521"} -->
 
 `DocumentRefreshService` compares candidate file state with cached observations.
 A routine refresh can return early when nothing requires publication and the

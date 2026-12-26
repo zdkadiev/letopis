@@ -27,17 +27,19 @@ links and metadata, not the Markdown body.
 [Traversal service](../../src/service/traversal.rs "letopis:type=external;path=src/service/traversal.rs")
 
 ## Request bounds and retrieval {#request-bounds}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"49d62108051d70f2c7a2ef1e33d1d368887ea9b8"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"55e01a3c79ab0430582c7dd5603de7f9d70a5521"} -->
 
 A search request requires a query. An omitted limit defaults to 100; an explicit
 positive limit uses min(limit, 100). Zero/null/invalid numeric forms are errors.
 The same effective L bounds each SQL channel and the final response.
 
 Search refreshes the projection, validates all requested source revisions and
-captures configuration before its pinned read. Query tokens form a bound literal
-FTS OR expression. Punctuation separates Unicode alphanumeric words. Operator
-names are quoted too. Without words, search skips matching and inference.
+captures configuration before its pinned read. `SearchService` splits the query
+into Unicode alphanumeric words. Without words it skips matching and inference.
 The provider receives the original query. If it fails, text results remain available.
+`StorageRead::text_index_get_by_any_token` takes borrowed literal tokens.
+`CacheStorage` escapes double quotes, quotes each token (including operator
+names), joins them with OR and binds the expression to MATCH.
 FTS5/BM25 and vec1 cosine matching, joins, ordering and top-L selection execute
 inside SQLite. Rust decodes only selected knowledge IDs and ranking metadata:
 at most L per channel, at most 2L unique candidates. It loads no complete vector
