@@ -356,12 +356,14 @@ mod scoped {
         markdown::MarkdownParser,
         service::{
             CacheDatabase, CommandErrorKind, ConfigState, DocumentError, DocumentErrorKind,
-            DocumentResult, DrainOutcome, ElementAddress, Embedder, EmbeddingErrorKind,
-            EmbeddingResult, GraphService, KnowledgeMetadata, NodeMetadata, ProvenanceObservation,
-            ProvenanceRequest, QueryEmbedding, QueryEmbeddingRequest, RefreshOutcome, Refresher,
+            DocumentResult, DrainOutcome, ElementAddress, Embedder, EmbeddingConfig,
+            EmbeddingErrorKind, EmbeddingResult, GraphService, KnowledgeMetadata, NodeMetadata,
+            ProvenanceObservation, ProvenanceRequest, QueryEmbedding, QueryEmbeddingGroup,
+            QueryEmbeddingGroupError, QueryEmbeddingRequest, QueryError, RefreshOutcome, Refresher,
             SearchFlag, SnapshotError, SourceMetadata, SourceObservation, SourceProvenance,
             SourceReader, SourceRevisionComparison, SourceRevisionRequest, SourceService,
             StorageRead, TraversalDirection, TraversalMode, TraversalRequest, Traverser,
+            VectorOutcome,
         },
         storage::TestDatabases,
     };
@@ -696,6 +698,23 @@ mod scoped {
             _: QueryEmbeddingRequest<'_>,
         ) -> EmbeddingResult<QueryEmbedding> {
             panic!("query inference")
+        }
+
+        fn embed_query_group(
+            &mut self,
+            _: &EmbeddingConfig,
+            _: Option<NonZeroUsize>,
+            _: &[&str],
+        ) -> Result<QueryEmbeddingGroup, QueryEmbeddingGroupError> {
+            panic!("query inference")
+        }
+
+        fn publish_query_result(
+            &mut self,
+            _: &Sha256,
+            _: Option<&QueryError>,
+        ) -> EmbeddingResult<VectorOutcome<()>> {
+            panic!("unexpected query publication")
         }
     }
 

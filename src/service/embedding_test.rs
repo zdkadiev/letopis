@@ -16,8 +16,8 @@ use crate::{
     service::{
         CacheDatabase, ConfigState, Configuration, DrainOutcome, Embedder, EmbeddingConfig,
         EmbeddingError, EmbeddingErrorKind, EmbeddingFailure, EmbeddingProvider, EmbeddingResult,
-        KnowledgeMetadata, NodeMetadata, QueryEmbedding, QueryEmbeddingRequest, StorageRead,
-        VectorDatabase, VectorOutcome,
+        KnowledgeMetadata, NodeMetadata, QueryEmbedding, QueryEmbeddingGroup,
+        QueryEmbeddingRequest, QueryError, StorageRead, VectorDatabase, VectorOutcome,
     },
     storage::TestDatabases,
 };
@@ -57,6 +57,125 @@ fn strict_capture_preserves_input_and_os_failure_classifications() {
         assert_eq!(error.get_kind(), EmbeddingErrorKind::InternalError);
         assert_eq!(error.to_string(), "embedding operation failed");
     }
+}
+
+#[test]
+fn group_preserves_failure_until_publication() {
+    // Given: the first text fails at second 42 and an older diagnostic is stored.
+    let mut fixture = ReservedQueryFixture::new();
+    let previous = QueryError {
+        at: 1,
+        error: "previous".into(),
+    };
+    fixture.seed_query_error(&previous);
+    let service = &mut fixture.service;
+    service.clock = Box::new(TestClock {
+        waits: Rc::default(),
+        time: 42,
+        remaining_reads: Cell::new(None),
+    });
+    service.provider.failures_by_text =
+        BTreeMap::from([("a".into(), EmbeddingErrorKind::Connection)]);
+    let config = &fixture.captured;
+    let identity = config.get_identity();
+
+    // When: a successful vector follows the failure in the same group.
+    let group = service
+        .embed_query_group(config, NonZeroUsize::new(3), &["a", "b"])
+        .unwrap();
+
+    // Then: both positions survive and the stored error has not changed.
+    let QueryEmbeddingGroup::Ready {
+        embeddings,
+        last_error,
+    } = group
+    else {
+        panic!("ready group")
+    };
+    assert_eq!(embeddings.len(), 2);
+    assert!(matches!(embeddings[0], QueryEmbedding::Unavailable));
+    assert_eq!(
+        embeddings[1],
+        QueryEmbedding::Available {
+            identity,
+            vector: vec![1., 2., 3.]
+        }
+    );
+    assert_eq!(service.provider.calls.get(), 2);
+    assert_eq!(fixture.get_query_error(), Some(previous));
+    let failure = last_error.unwrap();
+    assert_eq!(failure.at, 42);
+    assert_eq!(failure.error, "embedding connection failed");
+
+    // When: search publishes the failure once and tries to clear it under a different identity.
+    let published = fixture
+        .service
+        .publish_query_result(&identity, Some(&failure))
+        .unwrap();
+    let other = Sha256::digest(b"other");
+    let rejected = fixture.service.publish_query_result(&other, None).unwrap();
+
+    // Then: only the matching publication changed the stored diagnostic.
+    assert_eq!(published, VectorOutcome::Current(()));
+    assert_eq!(rejected, VectorOutcome::ConfigChanged);
+    assert_eq!(fixture.get_query_error(), Some(failure));
+}
+
+#[test]
+fn group_clock_failure_keeps_the_previous_diagnostic() {
+    // Given: a provider failure cannot be timestamped.
+    let mut fixture = ReservedQueryFixture::new();
+    let previous = QueryError {
+        at: 1,
+        error: "previous".into(),
+    };
+    fixture.seed_query_error(&previous);
+    fixture.service.clock = Box::new(TestClock {
+        waits: Rc::default(),
+        time: 0,
+        remaining_reads: Cell::new(Some(0)),
+    });
+    fixture.service.provider.failure = Some(EmbeddingErrorKind::Connection);
+
+    // When: inference attempts to record the failure time.
+    let error = fixture
+        .service
+        .embed_query_group(&fixture.captured, None, &["a"])
+        .unwrap_err();
+
+    // Then: the clock error fails the operation without publishing any diagnostic.
+    assert_eq!(error.cause.get_kind(), EmbeddingErrorKind::InternalError);
+    assert_eq!(error.last_error, None);
+    assert_eq!(fixture.get_query_error(), Some(previous));
+}
+
+#[test]
+fn group_clock_failure_retains_the_last_timestamped_failure() {
+    // Given: two provider failures and a clock that succeeds only on the first observation.
+    let mut fixture = ReservedQueryFixture::new();
+    fixture.service.clock = Box::new(TestClock {
+        waits: Rc::default(),
+        time: 17,
+        remaining_reads: Cell::new(Some(1)),
+    });
+    fixture.service.provider.failure = Some(EmbeddingErrorKind::Connection);
+
+    // When: the clock fails while recording the second provider error.
+    let error = fixture
+        .service
+        .embed_query_group(&fixture.captured, None, &["a", "b"])
+        .unwrap_err();
+
+    // Then: the first failure is available for guarded publication by search.
+    assert_eq!(error.cause.get_kind(), EmbeddingErrorKind::InternalError);
+    assert_eq!(
+        error.last_error,
+        Some(QueryError {
+            at: 17,
+            error: "embedding connection failed".into()
+        })
+    );
+    assert_eq!(fixture.get_query_error(), None);
 }
 
 #[test]
@@ -452,6 +571,7 @@ impl FileLocker for Files {
 struct TestClock {
     waits: Rc<RefCell<Vec<Duration>>>,
     time: u64,
+    remaining_reads: Cell<Option<usize>>,
 }
 
 impl Clock for TestClock {
@@ -460,6 +580,12 @@ impl Clock for TestClock {
     }
 
     fn clock_get_time_secs(&self) -> std::io::Result<u64> {
+        if let Some(remaining) = self.remaining_reads.get() {
+            let reads = remaining
+                .checked_sub(1)
+                .ok_or_else(|| std::io::Error::other("clock unavailable"))?;
+            self.remaining_reads.set(Some(reads));
+        }
         Ok(self.time)
     }
 
@@ -474,6 +600,7 @@ struct Provider {
     max_calls: Option<usize>,
     is_config_invalid: bool,
     failure: Option<EmbeddingErrorKind>,
+    failures_by_text: BTreeMap<String, EmbeddingErrorKind>,
     vectors: Vec<Vec<f32>>,
     requests: RefCell<Vec<(Sha256, String, Option<NonZeroUsize>)>>,
 }
@@ -485,6 +612,7 @@ impl Provider {
             max_calls: None,
             is_config_invalid: false,
             failure: None,
+            failures_by_text: BTreeMap::new(),
             vectors: vec![vec![1., 2., 3.]],
             requests: RefCell::default(),
         }
@@ -514,7 +642,12 @@ impl EmbeddingProvider for Provider {
         self.requests
             .borrow_mut()
             .push((config.get_identity(), texts[0].into(), dimensions));
-        match self.failure {
+        match self
+            .failures_by_text
+            .get(texts[0])
+            .copied()
+            .or(self.failure)
+        {
             Some(kind) => Err(EmbeddingError::new(kind)),
             None => Ok(self.vectors.clone()),
         }
@@ -1645,6 +1778,7 @@ fn build_embedding_service<M: crate::service::MarkdownCodec, P: EmbeddingProvide
     let clock = Box::new(TestClock {
         waits: Rc::clone(&files.waits),
         time: files.time,
+        remaining_reads: Cell::new(None),
     });
     EmbeddingService::new(
         std::rc::Rc::new(cache),
@@ -1713,5 +1847,22 @@ impl ReservedQueryFixture {
             hash,
             captured,
         }
+    }
+
+    fn seed_query_error(&self, failure: &QueryError) {
+        let vectors = &self.service.vector_database;
+        vectors
+            .with_write_tx(&self.captured.get_identity(), || {
+                vectors.query_error_upsert_by_id(failure.at, &failure.error)
+            })
+            .map(get_current)
+            .unwrap();
+    }
+
+    fn get_query_error(&self) -> Option<QueryError> {
+        let cache = &self.service.cache;
+        cache
+            .with_read_tx(|| cache.query_error_get_by_id())
+            .unwrap()
     }
 }

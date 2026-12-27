@@ -1,7 +1,7 @@
 //! Shared application data, requests, results and pure value rules.
 use super::error::{
     CommandError, CommandErrorKind, CommandProblem, CommandResult, EmbeddingError,
-    EmbeddingErrorKind, EmbeddingResult,
+    EmbeddingErrorKind, EmbeddingResult, QueryError,
 };
 use crate::{
     domain::{
@@ -315,6 +315,20 @@ pub enum QueryEmbedding {
     /// A validated vector under its captured configuration identity.
     Available { identity: Sha256, vector: Vec<f32> },
     /// Search can continue without vector ranking.
+    Unavailable,
+}
+
+/// Transient query results awaiting one diagnostic publication for the search.
+#[derive(Debug, PartialEq)]
+pub enum QueryEmbeddingGroup {
+    /// One result per submitted text under the captured configuration.
+    Ready {
+        /// Ordered vectors with an unavailable position for each failed attempt.
+        embeddings: Vec<QueryEmbedding>,
+        /// Safe diagnostic for the last failed text in input order.
+        last_error: Option<QueryError>,
+    },
+    /// The configuration cannot be used. Skip all remaining groups.
     Unavailable,
 }
 

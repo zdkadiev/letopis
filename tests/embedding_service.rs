@@ -278,6 +278,55 @@ impl<T> Drop for Operation<T> {
 }
 
 #[test]
+fn search_preserves_provider_failure_when_dimensions_recheck_fails() {
+    use letopis::service::{CommandErrorKind, Refresher, SearchFilters, SearchRequest, Searcher};
+    // Given: the first dimensions read succeeds and the provider pauses before its invalid reply.
+    let repo = ReadingRepo::new();
+    let (server, barrier) = start_paused(r#"{"model":"fixture","embeddings":[]}"#);
+    let config = repo.write_config("ollama", &server.get_base_url(), "fixture");
+    repo.write_knowledge("a.md", "needle");
+    let root = repo.get_root().to_path_buf();
+    let mut refresher = letopis::wire_document_refresher(&root).unwrap();
+    refresher.refresh(&[]).unwrap();
+    let hash = seed_discovery_embedding_state(&repo, &config);
+    let connection = Connection::open(root.join(".letopis/vectors.db")).unwrap();
+    let worker = Operation::spawn(barrier.clone(), move || {
+        letopis::wire_searcher(&root)
+            .unwrap()
+            .search(&SearchRequest {
+                query: "needle".into(),
+                limit: NonZeroUsize::MIN,
+                filters: SearchFilters::default(),
+            })
+    });
+    barrier.wait_until_entered();
+
+    // When: the second dimensions read fails while identity and diagnostic storage remain valid.
+    let updated = connection
+        .execute(
+            "update vector_index_config set val = 'invalid' where id = 2",
+            [],
+        )
+        .unwrap();
+    let error = worker.join().unwrap().unwrap_err();
+    connection
+        .execute("update vector_index_config set val = 3 where id = 2", [])
+        .unwrap();
+
+    // Then: search reports the read error and publishes the provider failure under the original identity.
+    assert_eq!(updated, 1);
+    assert_eq!(error.get_kind(), CommandErrorKind::InternalError);
+    assert_eq!(error.get_message(), "cannot search knowledge");
+    assert_eq!(server.take_requests().len(), 1);
+    let state = get_discovery_embedding_state(&repo, &config, &hash);
+    assert_eq!(state.identity, Some(config.get_identity()));
+    assert_eq!(
+        state.query_error.unwrap().error,
+        "invalid embedding response"
+    );
+}
+
+#[test]
 fn discovery_only_changes_preserve_embedding_state() {
     use letopis::service::Refresher;
     // Given: two owners share a seeded vector, durable failure and query diagnostic.

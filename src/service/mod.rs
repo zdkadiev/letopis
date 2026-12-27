@@ -9,8 +9,9 @@ pub use error::{
     CommandError, CommandErrorKind, CommandProblem, CommandResult, Diagnostic, DiagnosticKind,
     DocumentError, DocumentErrorKind, DocumentResult, EmbeddingError, EmbeddingErrorKind,
     EmbeddingFailure, EmbeddingResult, FileError, FileErrorKind, FileResult, GitError, GitResult,
-    GitRevisionError, ProcessError, ProcessResult, QueryError, ServiceError, ServiceErrorKind,
-    ServiceResult, SnapshotError, SnapshotErrorKind, StorageError, StorageErrorKind, StorageResult,
+    GitRevisionError, ProcessError, ProcessResult, QueryEmbeddingGroupError, QueryError,
+    ServiceError, ServiceErrorKind, ServiceResult, SnapshotError, SnapshotErrorKind, StorageError,
+    StorageErrorKind, StorageResult,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -613,12 +614,13 @@ pub use types::{
     GraphNodeKey, GraphNodeRef, HeldLock, InspectedElement, Inspection, KnowledgeMetadata,
     KnowledgeProvenance, LockName, NeighborCursor, NeighborDirection, NeighborPageRequest,
     NodeMetadata, ParsedElement, ParsedFile, ProvenanceIssue, ProvenanceObservation,
-    ProvenanceRequest, ProviderKind, QueryEmbedding, QueryEmbeddingRequest, RecheckFilter,
-    RefreshOutcome, ResolvedRevision, SearchFilters, SearchFlag, SearchLink, SearchRequest,
-    SnapshotEntry, SnapshotFile, SnapshotFileContent, SnapshotState, SourceAvailability,
-    SourceMetadata, SourceObservation, SourceRevisionComparison, SourceRevisionRequest,
-    StatusReport, StoredNode, StoredVectorKey, TextMatch, TransactionRequirement, Traversal,
-    TraversalDirection, TraversalLink, TraversalMode, TraversalRequest, VectorMatch, VectorOutcome,
+    ProvenanceRequest, ProviderKind, QueryEmbedding, QueryEmbeddingGroup, QueryEmbeddingRequest,
+    RecheckFilter, RefreshOutcome, ResolvedRevision, SearchFilters, SearchFlag, SearchLink,
+    SearchRequest, SnapshotEntry, SnapshotFile, SnapshotFileContent, SnapshotState,
+    SourceAvailability, SourceMetadata, SourceObservation, SourceRevisionComparison,
+    SourceRevisionRequest, StatusReport, StoredNode, StoredVectorKey, TextMatch,
+    TransactionRequirement, Traversal, TraversalDirection, TraversalLink, TraversalMode,
+    TraversalRequest, VectorMatch, VectorOutcome,
 };
 pub(crate) use types::{
     GENERATED_CONFIG, GENERATED_IGNORE, MAX_DIMENSIONS, MAX_SEARCH_LIMIT, MIN_DIMENSIONS,
@@ -1483,6 +1485,55 @@ pub trait Embedder {
         &mut self,
         request: QueryEmbeddingRequest<'_>,
     ) -> EmbeddingResult<QueryEmbedding>;
+
+    /// Computes transient vectors without publishing diagnostics.
+    ///
+    /// The cache may have an active read. The vector database must be inactive.
+    /// No write spans inference. The configuration is neither reread nor reset.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` — Captured model and provider settings.
+    /// * `dimensions` — Native vector dimensions in the pinned view, if established.
+    /// * `texts` — Query texts in search order, each sent at most once.
+    ///
+    /// # Returns
+    ///
+    /// One position per text and the last safe failure in input order. Invalid provider
+    /// settings or an identity change make this and all subsequent groups unavailable.
+    ///
+    /// # Errors
+    ///
+    /// Reports incompatible transaction scopes, storage errors and clock failures.
+    /// A failure after inference retains the last known provider diagnostic for publication.
+    fn embed_query_group(
+        &mut self,
+        config: &EmbeddingConfig,
+        dimensions: Option<NonZeroUsize>,
+        texts: &[&str],
+    ) -> Result<QueryEmbeddingGroup, QueryEmbeddingGroupError>;
+
+    /// Publishes one query diagnostic in a separate guarded vector transaction.
+    ///
+    /// The cache may have an active read. The vector database must be inactive.
+    ///
+    /// # Arguments
+    ///
+    /// * `identity` — Captured model identity for the completed attempts.
+    /// * `failure` — Last safe failure in search order, or `None` to clear after full success.
+    ///
+    /// # Returns
+    ///
+    /// `Current` after publication or `ConfigChanged` without modifying another model's diagnostic.
+    ///
+    /// # Errors
+    ///
+    /// Reports incompatible transaction scopes and storage errors.
+    fn publish_query_result(
+        &mut self,
+        identity: &Sha256,
+        failure: Option<&QueryError>,
+    ) -> EmbeddingResult<VectorOutcome<()>>;
 }
 
 /// Compares local sources referenced by the current published knowledge corpus.

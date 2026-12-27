@@ -2,8 +2,9 @@ use super::{
     CacheDatabase, Clock, CommandError, CommandErrorKind, CommandResult, ConfigState,
     Configuration, DrainOutcome, Embedder, EmbeddingConfig, EmbeddingError, EmbeddingErrorKind,
     EmbeddingExecutor, EmbeddingProvider, EmbeddingResult, EmbeddingWork, FileLocker, FileReader,
-    MarkdownCodec, QueryEmbedding, QueryEmbeddingRequest, StorageError, StorageErrorKind,
-    TransactionError, TransactionRequirement, VectorDatabase, VectorOutcome,
+    MarkdownCodec, QueryEmbedding, QueryEmbeddingGroup, QueryEmbeddingGroupError,
+    QueryEmbeddingRequest, QueryError, StorageError, StorageErrorKind, TransactionError,
+    TransactionRequirement, VectorDatabase, VectorOutcome,
 };
 use crate::domain::{KnowledgeId, RepoPath, Sha256};
 use crate::service::{FileError, FileErrorKind};
@@ -184,23 +185,105 @@ impl<
         &mut self,
         request: QueryEmbeddingRequest<'_>,
     ) -> EmbeddingResult<QueryEmbedding> {
+        let identity = request.config.get_identity();
+        let group = self.embed_query_group(request.config, request.dimensions, &[request.text]);
+        let group = match group {
+            Ok(group) => group,
+            Err(error) => {
+                if let Some(failure) = &error.last_error {
+                    let _ = self.publish_query_result(&identity, Some(failure));
+                }
+                return Err(error.cause);
+            }
+        };
+        let QueryEmbeddingGroup::Ready {
+            embeddings,
+            last_error,
+        } = group
+        else {
+            return Ok(QueryEmbedding::Unavailable);
+        };
+        let Ok([embedding]) = <[_; 1]>::try_from(embeddings) else {
+            return Err(EmbeddingError::new(EmbeddingErrorKind::InternalError));
+        };
+        let outcome = self.publish_query_result(&identity, last_error.as_ref())?;
+        match outcome {
+            VectorOutcome::Current(()) => Ok(embedding),
+            VectorOutcome::ConfigChanged => Ok(QueryEmbedding::Unavailable),
+        }
+    }
+
+    fn embed_query_group(
+        &mut self,
+        config: &EmbeddingConfig,
+        dimensions: Option<NonZeroUsize>,
+        texts: &[&str],
+    ) -> Result<QueryEmbeddingGroup, QueryEmbeddingGroupError> {
         self.verify_query_scope()?;
-        if self.provider.config_validate(request.config).is_err() {
-            return Ok(QueryEmbedding::Unavailable);
-        }
-        let VectorOutcome::Current(_) = self.get_dimensions_by_config(request.config)? else {
-            return Ok(QueryEmbedding::Unavailable);
-        };
-        let mut result = self.compute_vector(request.config, request.text, request.dimensions);
-        let VectorOutcome::Current(current) = self.get_dimensions_by_config(request.config)? else {
-            return Ok(QueryEmbedding::Unavailable);
-        };
-        if let Ok(vector) = &result
-            && current.is_some_and(|size| vector.len() != size.get())
+        if self.provider.config_validate(config).is_err()
+            || matches!(
+                self.get_dimensions_by_config(config)?,
+                VectorOutcome::ConfigChanged
+            )
         {
-            result = Err(EmbeddingError::new(EmbeddingErrorKind::InvalidResponse));
+            return Ok(QueryEmbeddingGroup::Unavailable);
         }
-        self.publish_query(request.config, result)
+        let identity = config.get_identity();
+        let mut embeddings = Vec::with_capacity(texts.len());
+        let mut last_error = None;
+        for text in texts {
+            let embedding = match self.compute_vector(config, text, dimensions) {
+                Ok(vector) => QueryEmbedding::Available { identity, vector },
+                Err(error) => {
+                    last_error = Some(self.build_query_error(&error, last_error)?);
+                    QueryEmbedding::Unavailable
+                }
+            };
+            embeddings.push(embedding);
+        }
+        let current = match self.get_dimensions_by_config(config) {
+            Ok(VectorOutcome::Current(current)) => current,
+            Ok(VectorOutcome::ConfigChanged) => return Ok(QueryEmbeddingGroup::Unavailable),
+            Err(cause) => return Err(QueryEmbeddingGroupError { cause, last_error }),
+        };
+        // A newly established dimension can invalidate an earlier successful response.
+        // Only a later position may replace an already timestamped failure.
+        let last_failure = embeddings
+            .iter()
+            .rposition(|embedding| matches!(embedding, QueryEmbedding::Unavailable));
+        for (index, embedding) in embeddings.iter_mut().enumerate() {
+            let QueryEmbedding::Available { vector, .. } = embedding else {
+                continue;
+            };
+            if current.is_none_or(|size| vector.len() == size.get()) {
+                continue;
+            }
+            if last_failure.is_none_or(|position| index > position) {
+                let error = EmbeddingError::new(EmbeddingErrorKind::InvalidResponse);
+                last_error = Some(self.build_query_error(&error, last_error)?);
+            }
+            *embedding = QueryEmbedding::Unavailable;
+        }
+        Ok(QueryEmbeddingGroup::Ready {
+            embeddings,
+            last_error,
+        })
+    }
+
+    fn publish_query_result(
+        &mut self,
+        identity: &Sha256,
+        failure: Option<&QueryError>,
+    ) -> EmbeddingResult<VectorOutcome<()>> {
+        self.verify_query_scope()?;
+        self.vector_database
+            .with_write_tx(identity, || match failure {
+                Some(failure) => self
+                    .vector_database
+                    .query_error_upsert_by_id(failure.at, &failure.error),
+                None => self.vector_database.query_error_delete_by_id(),
+            })
+            .map_err(map_storage_transaction_error_to_embedding_error)
     }
 }
 
@@ -481,48 +564,23 @@ impl<
             .map_err(map_embedding_transaction_error_to_embedding_error)
     }
 
-    fn publish_query(
+    fn build_query_error(
         &self,
-        config: &EmbeddingConfig,
-        result: EmbeddingResult<Vec<f32>>,
-    ) -> EmbeddingResult<QueryEmbedding> {
-        let result = match result {
-            Ok(vector) => Ok(vector),
-            Err(error) => Err((
-                self.clock
-                    .clock_get_time_secs()
-                    .map_err(map_error_to_embedding_internal_error)?,
-                error,
-            )),
+        error: &EmbeddingError,
+        last_error: Option<QueryError>,
+    ) -> Result<QueryError, QueryEmbeddingGroupError> {
+        let at = match self.clock.clock_get_time_secs() {
+            Ok(at) => at,
+            Err(error) => {
+                return Err(QueryEmbeddingGroupError {
+                    cause: map_error_to_embedding_internal_error(error),
+                    last_error,
+                });
+            }
         };
-        let outcome = self
-            .vector_database
-            .with_write_tx(
-                &config.get_identity(),
-                || -> EmbeddingResult<QueryEmbedding> {
-                    match result {
-                        Ok(vector) => {
-                            self.vector_database
-                                .query_error_delete_by_id()
-                                .map_err(map_error_to_embedding_internal_error)?;
-                            Ok(QueryEmbedding::Available {
-                                identity: config.get_identity(),
-                                vector,
-                            })
-                        }
-                        Err((at, error)) => {
-                            self.vector_database
-                                .query_error_upsert_by_id(at, &error.to_string())
-                                .map_err(map_error_to_embedding_internal_error)?;
-                            Ok(QueryEmbedding::Unavailable)
-                        }
-                    }
-                },
-            )
-            .map_err(map_embedding_transaction_error_to_embedding_error)?;
-        Ok(match outcome {
-            VectorOutcome::Current(result) => result,
-            VectorOutcome::ConfigChanged => QueryEmbedding::Unavailable,
+        Ok(QueryError {
+            at,
+            error: error.to_string(),
         })
     }
 }

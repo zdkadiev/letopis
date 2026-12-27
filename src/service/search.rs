@@ -5,8 +5,8 @@ use super::utils::map_file_result_to_document_result;
 use super::{
     CacheDatabase, CommandError, CommandErrorKind, CommandResult, ConfigState, DocumentError,
     Embedder, EmbeddingConfig, FileReader, KnowledgeMetadata, MarkdownCodec, NodeMetadata,
-    ParsedFile, ProvenanceRequest, QueryEmbedding, QueryEmbeddingRequest, RecheckFilter, Refresher,
-    SearchFilters, SearchFlag, SearchLink, SearchRequest, Searcher, SnapshotError,
+    ParsedFile, ProvenanceRequest, QueryEmbedding, QueryEmbeddingGroup, QueryError, RecheckFilter,
+    Refresher, SearchFilters, SearchFlag, SearchLink, SearchRequest, Searcher, SnapshotError,
     SnapshotErrorKind, SourceProvenance, SourceRevisionComparison, SourceRevisionRequest,
     StorageRead, TextMatch, TransactionError, VectorMatch, VectorOutcome,
 };
@@ -45,6 +45,9 @@ struct ParsedKnowledge {
 struct QueryCandidates<'a, E> {
     storage_read: &'a dyn StorageRead,
     embeddings: &'a mut E,
+    is_unavailable: bool,
+    completed: usize,
+    last_error: Option<QueryError>,
 }
 
 /// Accumulates one contribution per identity in each complete, ordered channel.
@@ -151,10 +154,11 @@ impl<
             .embeddings
             .get_configuration()
             .map_err(map_error_to_search_command_error)?;
-        let cache = Rc::clone(&self.cache);
-        cache
+        let read: &dyn StorageRead = self.cache.as_ref();
+        let mut query = QueryCandidates::new(read, &mut self.embeddings);
+        let result = self
+            .cache
             .with_read_tx(|| {
-                let read: &dyn StorageRead = self.cache.as_ref();
                 let candidates = CandidateReads { storage_read: read };
                 let captured = candidates.capture_vector_config(&config)?;
                 let tokens = tokenize_query(&request.query);
@@ -171,10 +175,6 @@ impl<
                     },
                     comparisons: RevisionComparisons::new(&self.provenance),
                 });
-                let mut query = QueryCandidates {
-                    storage_read: read,
-                    embeddings: &mut self.embeddings,
-                };
                 let embedding = query.get_query_embedding(captured, &request.query)?;
                 let text_matches = read
                     .text_index_get_by_any_token(&tokens)
@@ -183,7 +183,11 @@ impl<
                 ranking.add_vector_matches(query.get_vector_matches(embedding)?)?;
                 ranking.into_links(limit)
             })
-            .map_err(map_transaction_error_to_search_command_error)
+            .map_err(map_transaction_error_to_search_command_error);
+        match config {
+            ConfigState::Ready(config) => query.finish_search(&config, 1, result),
+            _ => result,
+        }
     }
 }
 
@@ -530,7 +534,17 @@ impl CurrentKnowledge<'_> {
     }
 }
 
-impl<E: Embedder> QueryCandidates<'_, E> {
+impl<'a, E: Embedder> QueryCandidates<'a, E> {
+    fn new(storage_read: &'a dyn StorageRead, embeddings: &'a mut E) -> Self {
+        Self {
+            storage_read,
+            embeddings,
+            is_unavailable: false,
+            completed: 0,
+            last_error: None,
+        }
+    }
+
     fn get_query_embedding(
         &mut self,
         captured: Option<(&EmbeddingConfig, NonZeroUsize)>,
@@ -539,24 +553,47 @@ impl<E: Embedder> QueryCandidates<'_, E> {
         let Some((config, dimensions)) = captured else {
             return Ok(QueryEmbedding::Unavailable);
         };
-        let result = self
+        if self.is_unavailable {
+            return Ok(QueryEmbedding::Unavailable);
+        }
+        let group = self
             .embeddings
-            .embed_query_with_config(QueryEmbeddingRequest {
-                text: query,
-                config,
-                dimensions: Some(dimensions),
-            })
-            .map_err(map_error_to_search_command_error)?;
-        let QueryEmbedding::Available { identity, vector } = result else {
+            .embed_query_group(config, Some(dimensions), &[query]);
+        let group = match group {
+            Ok(group) => group,
+            Err(error) => {
+                if error.last_error.is_some() {
+                    self.last_error = error.last_error;
+                }
+                return Err(map_error_to_search_command_error(error.cause));
+            }
+        };
+        let QueryEmbeddingGroup::Ready {
+            embeddings,
+            last_error,
+        } = group
+        else {
+            self.is_unavailable = true;
             return Ok(QueryEmbedding::Unavailable);
         };
-        if identity != config.get_identity()
-            || vector.len() != dimensions.get()
-            || vector.iter().any(|value| !value.is_finite())
+        let Ok([embedding]) = <[_; 1]>::try_from(embeddings) else {
+            return Err(build_invalid_search_index_error());
+        };
+        if matches!(embedding, QueryEmbedding::Unavailable) != last_error.is_some() {
+            return Err(build_invalid_search_index_error());
+        }
+        if let QueryEmbedding::Available { identity, vector } = &embedding
+            && (*identity != config.get_identity()
+                || vector.len() != dimensions.get()
+                || vector.iter().any(|value| !value.is_finite()))
         {
             return Err(build_invalid_search_index_error());
         }
-        Ok(QueryEmbedding::Available { identity, vector })
+        self.completed += 1;
+        if last_error.is_some() {
+            self.last_error = last_error;
+        }
+        Ok(embedding)
     }
 
     fn get_vector_matches(&self, embedding: QueryEmbedding) -> CommandResult<Vec<VectorMatch>> {
@@ -571,6 +608,30 @@ impl<E: Embedder> QueryCandidates<'_, E> {
             VectorOutcome::Current(matches) => Ok(matches),
             VectorOutcome::ConfigChanged => Ok(Vec::new()),
         }
+    }
+
+    /// Publishes completed inference independently of later search failures.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` — Configuration captured before opening the search read.
+    /// * `expected` — Number of texts requiring inference.
+    /// * `result` — Search result after the pinned read has closed.
+    fn finish_search(
+        self,
+        config: &EmbeddingConfig,
+        expected: usize,
+        result: CommandResult<Vec<SearchLink>>,
+    ) -> CommandResult<Vec<SearchLink>> {
+        if self.last_error.is_none() && (self.completed == 0 || self.completed != expected) {
+            return result;
+        }
+        let publication = self
+            .embeddings
+            .publish_query_result(&config.get_identity(), self.last_error.as_ref());
+        let links = result?;
+        publication.map_err(map_error_to_search_command_error)?;
+        Ok(links)
     }
 }
 
