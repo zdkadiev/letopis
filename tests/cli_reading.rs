@@ -6,12 +6,6 @@ use letopis::service::{CacheDatabase, StorageRead};
 )]
 #[path = "support/cli.rs"]
 mod cli;
-#[expect(
-    dead_code,
-    reason = "Only detached ownership is needed from shared drain fixtures"
-)]
-#[path = "support/drain.rs"]
-mod drain;
 mod support;
 use letopis::{
     domain::{RepoPath, TreeOid},
@@ -28,7 +22,7 @@ use std::{
     time::Duration,
 };
 use support::{
-    embedding::{FixtureReply, HttpFixture, ResponseBarrier},
+    embedding::{FixtureReply, HttpFixture},
     git::isolate_command,
     reading::ReadingRepo,
 };
@@ -124,38 +118,32 @@ fn binary_search_refreshes_and_returns_links_with_empty_filter_equivalence() {
 }
 
 #[test]
-fn binary_search_refreshes_returns_links_and_triggers_existing_drain() {
-    // Given: published knowledge and pending embedding work.
+fn search_refreshes_but_only_embed_sends_the_document_to_the_provider() {
+    // Given: a new document and an empty vector index.
     let repo = ReadingRepo::new();
-    repo.write_knowledge("knowledge.md", "sqlite");
-    let barrier = ResponseBarrier::default();
-    let server = HttpFixture::start(FixtureReply::Barrier {
-        barrier: barrier.clone(),
+    repo.write_knowledge("knowledge.md", "sqlite document");
+    let server = HttpFixture::start(FixtureReply::Status {
+        status: 200,
         body: r#"{"model":"fixture","embeddings":[[1,0]]}"#.into(),
     });
     let config = repo.write_config("ollama", &server.get_base_url(), "fixture");
-    let mut child = cli::OwnedChild::spawn(
-        Command::new(env!("CARGO_BIN_EXE_letopis"))
-            .current_dir(repo.get_root())
-            .arg("search")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped()),
-    );
-    let mut owner = drain::DetachedOwner::new(repo.get_root(), child.get_id());
-    child.send_input(br#"{"queries":["sqlite"],"limit":1}"#);
-    // When: binary search refreshes and searches.
-    let response = get_response(&child.collect_output(Duration::from_secs(10)), 0);
-    // Then: links are returned and the existing drain starts.
+
+    // When: search publishes the new document and finds it by keyword.
+    let response = get_response(&repo.invoke(&["search"], br#"{"queries":["sqlite"]}"#), 0);
+
+    // Then: no document lock or provider call is needed.
     assert_eq!(response["result"][0]["element_id"], "knowledge.md");
-    assert!(response.get("warnings").is_none());
-    barrier.wait_until_entered();
-    assert!(owner.get_pid() > 0);
-    barrier.release();
-    owner.wait_for_exit();
+    assert!(!repo.get_root().join(".letopis/embed.lock").exists());
+    assert!(server.take_requests().is_empty());
+
+    // When: the user explicitly computes missing document vectors.
+    let result = get_response(&repo.invoke(&["embed"], b"{}"), 0);
+
+    // Then: the command returns only after the vector has been stored.
+    assert_eq!(result, json!({"ok":true,"result":{}}));
     assert_eq!(
         server.take_requests(),
-        vec![json!({"model":"fixture","input":["sqlite"],"truncate":false})]
+        vec![json!({"model":"fixture","input":["sqlite document"],"truncate":false})]
     );
     let storage = repo.open_storage();
     storage
@@ -175,6 +163,42 @@ fn binary_search_refreshes_returns_links_and_triggers_existing_drain() {
             Ok::<_, StorageError>(())
         })
         .unwrap();
+}
+
+#[test]
+fn hybrid_search_sends_only_queries_when_another_document_needs_a_vector() {
+    // Given: one indexed vector, a new document and an enabled local provider.
+    let repo = ReadingRepo::new();
+    repo.write_knowledge("seed.md", "indexed document");
+    let server = HttpFixture::start(FixtureReply::Status {
+        status: 200,
+        body: r#"{"model":"fixture","embeddings":[[1,0]]}"#.into(),
+    });
+    let config = repo.write_config("ollama", &server.get_base_url(), "fixture");
+    get_response(&repo.invoke(&["index"], b"{}"), 0);
+    repo.seed_vectors(&config, &[("seed.md", &[1.0, 0.0])]);
+    repo.write_knowledge("pending.md", "pending document");
+
+    // When: the binary refreshes before a multi-query search.
+    let response = get_response(
+        &repo.invoke(&["search"], br#"{"queries":["pending","other","pending"]}"#),
+        0,
+    );
+
+    // Then: lexical and semantic results both survive. Only unique queries reach the model.
+    assert_eq!(response["result"].as_array().unwrap().len(), 2);
+    let requests = server.take_requests();
+    assert_eq!(requests.len(), 2);
+    for text in ["other", "pending"] {
+        assert!(requests.iter().any(|body| body["input"] == json!([text])));
+    }
+    assert!(!repo.get_root().join(".letopis/embed.lock").exists());
+    assert!(
+        wire_embedding_executor(repo.get_root())
+            .unwrap()
+            .is_work_available()
+            .unwrap()
+    );
 }
 
 #[test]
@@ -412,7 +436,7 @@ fn lost_output_then_retry_preserves_corpus_user_state_and_revision() {
 }
 
 #[test]
-fn nested_read_commands_honor_root_lock_and_ignore_poisoned_child_service_path() {
+fn nested_read_commands_ignore_embed_lock_and_poisoned_child_service_path() {
     let mut warnings = Vec::new();
     for (command, input) in [
         ("search", br#"{"queries":["sqlite"],"limit":1}"#.as_slice()),
@@ -447,7 +471,7 @@ fn nested_read_commands_honor_root_lock_and_ignore_poisoned_child_service_path()
         let mut child = spawn_nested_reading(&repo, command);
         child.send_input(input);
         let response = get_response(&child.collect_output(Duration::from_secs(10)), 0);
-        // Then: root exclusion avoids both provider calls and launch warnings.
+        // Then: reads succeed without requesting background work.
         assert_eq!(response["ok"], true);
         warnings.push((command, response.get("warnings").cloned()));
         assert_eq!(
@@ -466,47 +490,56 @@ fn nested_read_commands_honor_root_lock_and_ignore_poisoned_child_service_path()
 }
 
 #[test]
-fn nested_search_and_inspect_launch_the_existing_drain_only_at_repository_root() {
-    // Given: a nested invocation with pending work and a blocked provider.
-    let mut child_service_paths = Vec::new();
-    for (command, input) in [
-        ("search", br#"{"queries":["sqlite"],"limit":1}"#.as_slice()),
-        ("inspect", br#"{"element_ids":["knowledge.md"]}"#.as_slice()),
+fn nested_commands_use_the_root_index_and_leave_documents_for_embed() {
+    // Given: a configured model, a new document and a nested invocation directory.
+    let repo = ReadingRepo::new();
+    repo.write_knowledge("knowledge.md", "sqlite");
+    let http = HttpFixture::start(FixtureReply::Status {
+        status: 200,
+        body: r#"{"model":"fixture","embeddings":[[1,0]]}"#.into(),
+    });
+    repo.write_config("ollama", &http.get_base_url(), "fixture");
+    let nested = repo.get_root().join("subdir");
+
+    // When: foreground commands refresh an index with no vector dimensions yet.
+    for (command, request) in [
+        ("index", json!({})),
+        ("check", json!({})),
+        ("diff", json!({})),
+        ("search", json!({"queries":["sqlite"]})),
+        ("inspect", json!({"element_ids":["knowledge.md"]})),
     ] {
-        let repo = ReadingRepo::new();
-        repo.write_knowledge("knowledge.md", "sqlite");
-        let barrier = ResponseBarrier::default();
-        let http = HttpFixture::start(FixtureReply::Barrier {
-            barrier: barrier.clone(),
-            body: r#"{"model":"fixture","embeddings":[[1,0]]}"#.into(),
-        });
-        repo.write_config("ollama", &http.get_base_url(), "fixture");
-        let mut child = spawn_nested_reading(&repo, command);
-        let mut owner = drain::DetachedOwner::new(repo.get_root(), child.get_id());
-        child.send_input(input);
-        // When: the command returns and the drain reaches the provider.
-        let response = get_response(&child.collect_output(Duration::from_secs(10)), 0);
-        // HTTP arrival establishes ownership before inspecting the root PID receipt.
-        barrier.wait_until_entered();
-        // Then: the root drain owns the process and completes exactly one request.
-        assert!(owner.get_pid() > 0);
-        barrier.release();
-        owner.wait_for_exit();
+        let response = get_response(
+            &repo.invoke_in(&nested, &[command], request.to_string().as_bytes()),
+            0,
+        );
+
+        // Then: none probes the embedding lock or dispatches document work.
         assert_eq!(response["ok"], true);
-        assert!(response.get("warnings").is_none(), "{response}");
-        child_service_paths.push((command, repo.get_root().join("subdir/.letopis").exists()));
-        assert_eq!(
-            http.take_requests(),
-            vec![json!({"model":"fixture","input":["sqlite"],"truncate":false})]
-        );
+        assert!(response.get("warnings").is_none());
         assert!(
-            !wire_embedding_executor(repo.get_root())
-                .unwrap()
-                .is_work_available()
-                .unwrap()
+            !repo.get_root().join(".letopis/embed.lock").exists(),
+            "{command}"
         );
+        assert!(http.take_requests().is_empty(), "{command}");
     }
-    assert_eq!(child_service_paths, [("search", false), ("inspect", false)]);
+
+    // When: the nested caller explicitly requests embedding, then repeats the old spelling.
+    get_response(&repo.invoke_in(&nested, &["embed"], b""), 0);
+    get_response(&repo.invoke_in(&nested, &["embed", "--drain"], b"{}"), 0);
+
+    // Then: the root index covers the document after a single request.
+    assert!(!nested.join(".letopis").exists());
+    assert_eq!(
+        http.take_requests(),
+        vec![json!({"model":"fixture","input":["sqlite"],"truncate":false})]
+    );
+    assert!(
+        !wire_embedding_executor(repo.get_root())
+            .unwrap()
+            .is_work_available()
+            .unwrap()
+    );
 }
 
 fn spawn_nested_reading(repo: &ReadingRepo, command: &str) -> cli::OwnedChild {

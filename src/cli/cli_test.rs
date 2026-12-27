@@ -137,22 +137,20 @@ mod input_tests {
     }
 
     #[test]
-    fn drain_accepts_only_eof_or_empty_object() {
-        // Given
-        for body in ["", " \n\t", "{}"] {
-            // When / Then
-            assert!(matches!(
-                parse(&["embed", "--drain"], body).unwrap(),
-                Request::Drain
-            ));
-        }
-        // Given
-        for body in ["null", "[]", r#"{"extra":1}"#, "{} {}", "\u{b}", "\u{c}"] {
-            // When / Then
-            assert_eq!(
-                parse(&["embed", "--drain"], body).unwrap_err().get_kind(),
-                CommandErrorKind::InvalidRequest
-            );
+    fn embed_accepts_only_empty_input_or_an_empty_object() {
+        // Given: both supported spellings of the document embedding command.
+        for args in [&["embed"][..], &["embed", "--drain"]] {
+            // When / Then: empty input and an empty object select the same operation.
+            for body in ["", " \n\t", "{}"] {
+                assert!(matches!(parse(args, body).unwrap(), Request::Embed));
+            }
+            // When / Then: unsupported fields and malformed requests are rejected.
+            for body in ["null", "[]", r#"{"extra":1}"#, "{} {}", "\u{b}", "\u{c}"] {
+                assert_eq!(
+                    parse(args, body).unwrap_err().get_kind(),
+                    CommandErrorKind::InvalidRequest
+                );
+            }
         }
     }
 
@@ -170,7 +168,7 @@ mod input_tests {
         let mut cases = vec![
             vec![],
             vec!["unknown".into()],
-            vec!["embed".into()],
+            vec!["embed".into(), "--unknown".into()],
             vec!["embed".into(), "--drain".into(), "--drain".into()],
             vec!["inspect".into(), "--drain".into()],
             vec!["check".into(), "extra".into()],
@@ -429,7 +427,7 @@ mod transport_tests {
         assert_eq!(value, json!({"ok":true,"result":{"problems":[]}}));
     }
     #[test]
-    fn check_with_background_warning_preserves_findings() {
+    fn check_with_warning_preserves_findings() {
         // Given: a check finding and a warning to include in the response.
         let result = ResponseResult::Check(build_report());
         let warning = build_problem();
@@ -602,9 +600,8 @@ mod config_tests {
 
 mod search_tests {
     //! Injected transport doubles only; real service behavior lives in binary tests.
-    use crate::cli::{
-        Request, ResponseResult, build_command_response, request_parse, response_write,
-    };
+    use crate::cli::response::build_command_response;
+    use crate::cli::{Request, ResponseResult, request_parse, response_write};
     use crate::{
         domain::{KnowledgeId, LineRange, RepoPath},
         service::{CommandErrorKind, CommandResult, RecheckFilter, SearchFlag, SearchLink},
@@ -847,9 +844,8 @@ mod search_tests {
 
 mod traversal_tests {
     //! Strict traversal transport; graph semantics are exercised through the real binary.
-    use crate::cli::{
-        Request, ResponseResult, build_command_response, request_parse, response_write,
-    };
+    use crate::cli::response::build_command_response;
+    use crate::cli::{Request, ResponseResult, request_parse, response_write};
     use crate::domain::{Edge, EdgeTarget, EdgeType, KnowledgeId, SourceUri};
     use crate::service::{
         CommandErrorKind, CommandProblem, CommandResult, ElementAddress, ElementLocation,
@@ -1122,10 +1118,10 @@ mod traversal_tests {
 
     #[test]
     fn traversal_response_preserves_nonfatal_warning() {
-        // Given: an empty traversal and a warning from a failed background launch.
+        // Given: an empty traversal and a separate nonfatal diagnostic.
         let warning = CommandProblem {
             code: CommandErrorKind::InternalError,
-            message: "cannot start background embedding drain",
+            message: "optional operation unavailable",
             details: Default::default(),
         };
         let result = ResponseResult::Traverse(Traversal {
@@ -1140,7 +1136,7 @@ mod traversal_tests {
             (
                 0,
                 json!({"ok":true,"result":{"elements":[]},
-            "warnings":[{"code":"internal_error","message":"cannot start background embedding drain","details":{}}]})
+            "warnings":[{"code":"internal_error","message":"optional operation unavailable","details":{}}]})
             )
         );
     }
@@ -1183,8 +1179,9 @@ mod help_tests {
         os::unix::ffi::OsStringExt,
     };
 
-    const COMMAND_NAMES: [&str; 9] = [
-        "init", "check", "diff", "inspect", "search", "traverse", "index", "status", "config",
+    const COMMAND_NAMES: [&str; 10] = [
+        "init", "check", "diff", "inspect", "search", "traverse", "index", "embed", "status",
+        "config",
     ];
 
     #[test]
@@ -1238,7 +1235,7 @@ mod help_tests {
             &["--help", "search"],
             &["search", "--help", "x"],
             &["--version", "x"],
-            &["embed", "--help"],
+            &["embed", "--unknown"],
             &["embed", "--drain"],
             &["--bogus"],
             &["status"],
@@ -1367,7 +1364,7 @@ mod help_tests {
     fn general_help_covers_contract() {
         // Given / When: the exact --help form requests general help.
         let text = help_get_by_args(&to_args(&["--help"])).unwrap();
-        // Then: the text describes public commands and transport without exposing drain.
+        // Then: the text describes public commands, explicit document embedding and transport.
         for needle in COMMAND_NAMES.into_iter().chain([
             "invalid_request",
             "not_found",
@@ -1381,7 +1378,7 @@ mod help_tests {
         ]) {
             assert!(text.contains(needle), "{needle}");
         }
-        assert!(!text.contains("--drain"));
+        assert!(text.contains("Only letopis embed"));
     }
 
     #[test]

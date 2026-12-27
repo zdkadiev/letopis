@@ -2,29 +2,29 @@
 
 use crate::cli::{
     CommandResponse, IndexMode, IndexRequest, Request, ResponseResult, ResponseWriter,
-    build_command_response, is_cancellation_handler_required, request_parse, response_write,
+    is_cancellation_handler_required, request_parse, response_write,
 };
 use crate::domain::RepoPath;
 use crate::git::GitWriteCleanup;
 use crate::process::{ProcessInput, SigintListener};
 use crate::service::{
-    BackgroundRunner, Checker, CommandError, CommandErrorKind, CommandResult, DiffRequest,
-    DocumentError, DocumentErrorKind, ElementAddress, Initializer, Inspector, Refresher,
+    Checker, CommandError, CommandErrorKind, CommandResult, DiffRequest, DocumentError,
+    DocumentErrorKind, ElementAddress, EmbeddingExecutor, Initializer, Inspector, Refresher,
     SearchRequest, Searcher, ServiceError, ServiceErrorKind, SourceDiffer, TraversalRequest,
     Traverser,
 };
 use crate::{
-    open_repository_with_cleanup, wire_background_runner, wire_checker_with_repository,
-    wire_document_refresher_with_repository, wire_embedding_executor,
-    wire_embedding_executor_at_root, wire_initializer, wire_inspector_with_repository,
-    wire_searcher_with_repository, wire_source_differ_with_repository,
-    wire_traverser_with_repository, with_configuration_service, with_status_service,
+    open_repository_with_cleanup, wire_checker_with_repository,
+    wire_document_refresher_with_repository, wire_embedding_executor, wire_initializer,
+    wire_inspector_with_repository, wire_searcher_with_repository,
+    wire_source_differ_with_repository, wire_traverser_with_repository, with_configuration_service,
+    with_status_service,
 };
 use std::{
     env,
     ffi::OsString,
     io::{self, Read, Write},
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -53,8 +53,8 @@ impl CommandCancellation {
 /// requests that print plain text without reading `input` or touching any service.
 /// Returns 0 only when success output is written in full, otherwise 1.
 /// Check, diff, search, traverse and inspect refresh the corpus through their services.
-/// Index provides incremental, verified and full publication. Index, check, search,
-/// traverse and inspect may start a detached embedding drain after success.
+/// Index provides incremental, verified and full publication. Only an explicit
+/// embed request computes missing document vectors.
 ///
 /// # Arguments
 ///
@@ -190,8 +190,7 @@ fn execute_request(
     request_parse(args, input).and_then(|request| run_request(request, cancellation))
 }
 
-/// Dispatches a parsed request to its command handler. Help and version can succeed even when
-/// locating the current directory or executable fails.
+/// Dispatches a parsed request. Help and version require no working directory.
 ///
 /// # Arguments
 ///
@@ -208,33 +207,20 @@ fn run_request(
     request: Request,
     cancellation: CommandCancellation,
 ) -> CommandResult<CommandResponse> {
-    // A failed lookup only fails the commands that need the environment, so help works anywhere.
-    let environment = locate_environment();
+    // Help and version must succeed even if the working directory was removed.
+    let directory = env::current_dir().map_err(map_directory_error_to_command_error);
     match request {
         Request::Help(text) => Ok(CommandResponse::new(ResponseResult::Help(text))),
-        Request::Init => environment.and_then(|(directory, _)| run_init(&directory)),
-        Request::Status => environment.and_then(|(directory, _)| run_status(&directory)),
-        Request::Config => environment.and_then(|(directory, _)| run_config(&directory)),
-        Request::Index(request) => environment.and_then(|(directory, executable)| {
-            run_index(&request, &directory, &executable, cancellation.cleanup)
-        }),
-        Request::Diff(request) => environment
-            .and_then(|(directory, _)| run_diff(&request, &directory, cancellation.cleanup)),
-        Request::Check(paths) => environment.and_then(|(directory, executable)| {
-            run_check(&paths, &directory, &executable, cancellation.cleanup)
-        }),
-        Request::Drain => {
-            environment.and_then(|(directory, executable)| run_drain(&directory, &executable))
-        }
-        Request::Search(request) => environment.and_then(|(directory, executable)| {
-            run_search(&request, &directory, &executable, cancellation)
-        }),
-        Request::Traverse(request) => environment.and_then(|(directory, executable)| {
-            run_traverse(&request, &directory, &executable, cancellation.cleanup)
-        }),
-        Request::Inspect(ids) => environment.and_then(|(directory, executable)| {
-            run_inspect(&ids, &directory, &executable, cancellation.cleanup)
-        }),
+        Request::Init => run_init(&directory?),
+        Request::Status => run_status(&directory?),
+        Request::Config => run_config(&directory?),
+        Request::Index(request) => run_index(&request, &directory?, cancellation.cleanup),
+        Request::Diff(request) => run_diff(&request, &directory?, cancellation.cleanup),
+        Request::Check(paths) => run_check(&paths, &directory?, cancellation.cleanup),
+        Request::Embed => run_embed(&directory?),
+        Request::Search(request) => run_search(&request, &directory?, cancellation),
+        Request::Traverse(request) => run_traverse(&request, &directory?, cancellation.cleanup),
+        Request::Inspect(ids) => run_inspect(&ids, &directory?, cancellation.cleanup),
     }
 }
 
@@ -254,32 +240,25 @@ fn run_init(directory: &Path) -> CommandResult<CommandResponse> {
     Ok(CommandResponse::new(ResponseResult::Initialized))
 }
 
-/// Publishes the corpus using the requested index mode. After publication it checks whether to
-/// start a detached embedding drain.
+/// Publishes the corpus using the requested index mode.
 ///
 /// # Arguments
 ///
 /// * `request` — index mode and selected owner paths.
 /// * `directory` — invocation directory from which Git worktree discovery starts.
-/// * `executable` — Letopis executable used for a detached drain.
 /// * `cleanup` — owner of Git write resources shared with cancellation.
 ///
 /// # Returns
-/// The publication outcome and any nonfatal background warning.
+/// The publication outcome.
 ///
 /// # Errors
-/// Reports setup, corpus publication or embedding readiness failures.
+/// Reports setup or corpus publication failures.
 fn run_index(
     request: &IndexRequest,
     directory: &Path,
-    executable: &Path,
     cleanup: Arc<GitWriteCleanup>,
 ) -> CommandResult<CommandResponse> {
     let git = open_repository_with_cleanup(directory, cleanup)?;
-    let root = git.worktree_root_get().to_path_buf();
-    let mut embedding_executor = wire_embedding_executor_at_root(&root)?;
-    let mut background_runner =
-        wire_background_runner(&root, executable, Some(&mut embedding_executor))?;
     let mut document_refresher = wire_document_refresher_with_repository(git)
         .map_err(|cause| ServiceError::new_with_cause(ServiceErrorKind::Reindex, cause))?;
     let refresh_outcome = match request.mode {
@@ -288,11 +267,7 @@ fn run_index(
         IndexMode::Full => document_refresher.reindex(&request.paths),
     }
     .map_err(map_document_error_to_command_error)?;
-    let background_warning = background_runner.start_if_needed()?;
-    Ok(build_command_response(
-        ResponseResult::Index(refresh_outcome),
-        background_warning,
-    ))
+    Ok(CommandResponse::new(ResponseResult::Index(refresh_outcome)))
 }
 
 /// Reads the latest published status without refreshing the corpus or starting background work.
@@ -327,48 +302,20 @@ fn run_config(directory: &Path) -> CommandResult<CommandResponse> {
     Ok(CommandResponse::new(ResponseResult::Config(config)))
 }
 
-/// Gets the current directory and executable path for command handlers.
-///
-/// # Returns
-/// The invocation directory followed by the executable path.
-///
-/// # Errors
-/// Reports an internal command error if either path cannot be obtained.
-fn locate_environment() -> CommandResult<(PathBuf, PathBuf)> {
-    let directory = env::current_dir().map_err(|cause| {
-        CommandError::new_with_cause(
-            CommandErrorKind::InternalError,
-            "cannot locate command directory",
-            cause,
-        )
-    })?;
-    let executable = env::current_exe().map_err(|cause| {
-        CommandError::new_with_cause(
-            CommandErrorKind::InternalError,
-            "cannot locate command executable",
-            cause,
-        )
-    })?;
-    Ok((directory, executable))
-}
-
-/// Executes the embedding drain in the current process and waits for it to finish.
+/// Computes missing document vectors from the published index in this process.
 ///
 /// # Arguments
 ///
-/// * `root` — invocation directory from which the executor discovers the Git worktree.
-/// * `executable` — Letopis executable path supplied when constructing the runner.
+/// * `directory` — invocation directory from which Git worktree discovery starts.
 ///
 /// # Returns
-/// The drain acknowledgment.
+/// An empty acknowledgment after processing the available work.
 ///
 /// # Errors
-/// Reports executor setup or drain failures.
-fn run_drain(root: &Path, executable: &Path) -> CommandResult<CommandResponse> {
-    let mut embedding_executor = wire_embedding_executor(root)?;
-    let mut background_runner =
-        wire_background_runner(root, executable, Some(&mut embedding_executor))?;
-    background_runner.drain()?;
+/// Reports setup, storage or locking failures.
+fn run_embed(directory: &Path) -> CommandResult<CommandResponse> {
+    let mut executor = wire_embedding_executor(directory)?;
+    EmbeddingExecutor::drain(&mut executor)?;
     Ok(CommandResponse::new(ResponseResult::Drained))
 }
 
@@ -397,147 +344,111 @@ fn run_diff(
     Ok(CommandResponse::new(ResponseResult::Diff(diff_report)))
 }
 
-/// Validates the current corpus and filters the findings by owner path. After validation it
-/// checks whether to start a detached embedding drain.
+/// Validates the current corpus and filters the findings by owner path.
 ///
 /// # Arguments
 ///
 /// * `paths` — exact owner paths to report, with an empty list selecting the whole corpus.
 /// * `directory` — invocation directory from which Git worktree discovery starts.
-/// * `executable` — Letopis executable used for a detached drain.
 /// * `cleanup` — owner of Git write resources shared with cancellation.
 ///
 /// # Returns
-/// The validation report and any nonfatal background warning.
+/// The validation report.
 ///
 /// # Errors
-/// Reports setup, validation execution or embedding readiness failures.
+/// Reports setup or validation failures.
 fn run_check(
     paths: &[RepoPath],
     directory: &Path,
-    executable: &Path,
     cleanup: Arc<GitWriteCleanup>,
 ) -> CommandResult<CommandResponse> {
     let git = open_repository_with_cleanup(directory, cleanup)?;
-    let root = git.worktree_root_get().to_path_buf();
-    let mut embedding_executor = wire_embedding_executor_at_root(&root)?;
-    let mut background_runner =
-        wire_background_runner(&root, executable, Some(&mut embedding_executor))?;
     let mut checker = wire_checker_with_repository(git)?;
     let check_report = checker.check(paths)?;
-    let background_warning = background_runner.start_if_needed()?;
-    Ok(build_command_response(
-        ResponseResult::Check(check_report),
-        background_warning,
-    ))
+    Ok(CommandResponse::new(ResponseResult::Check(check_report)))
 }
 
-/// Searches the refreshed corpus. After the search it checks whether to start a detached
-/// embedding drain.
+/// Searches the refreshed corpus.
 ///
 /// # Arguments
 ///
 /// * `request` — independent queries, final result limit and filters.
 /// * `directory` — invocation directory from which Git worktree discovery starts.
-/// * `executable` — Letopis executable used for a detached drain.
 /// * `cancellation` — state shared with the signal listener.
 ///
 /// # Returns
-/// The matching links and any nonfatal background warning.
+/// The matching links.
 ///
 /// # Errors
-/// Reports cancellation or setup, search or embedding readiness failures.
+/// Reports cancellation, setup or search failures.
 fn run_search(
     request: &SearchRequest,
     directory: &Path,
-    executable: &Path,
     cancellation: CommandCancellation,
 ) -> CommandResult<CommandResponse> {
     let git = open_repository_with_cleanup(directory, cancellation.cleanup)?;
-    let root = git.worktree_root_get().to_path_buf();
-    let mut embedding_executor = wire_embedding_executor_at_root(&root)?;
-    let mut background_runner =
-        wire_background_runner(&root, executable, Some(&mut embedding_executor))?;
     let mut searcher = wire_searcher_with_repository(git, Arc::clone(&cancellation.is_cancelled))?;
     let links = searcher.search(request)?;
     if cancellation.is_cancelled.load(Ordering::SeqCst) {
         return Err(CommandError::CANCELLED);
     }
-    let background_warning = background_runner.start_if_needed()?;
-    Ok(build_command_response(
-        ResponseResult::Search(links),
-        background_warning,
-    ))
+    Ok(CommandResponse::new(ResponseResult::Search(links)))
 }
 
-/// Traverses the refreshed knowledge graph. After traversal it checks whether to start a
-/// detached embedding drain.
+/// Traverses the refreshed knowledge graph.
 ///
 /// # Arguments
 ///
 /// * `request` — starting elements, traversal selection and result bounds.
 /// * `directory` — invocation directory from which Git worktree discovery starts.
-/// * `executable` — Letopis executable used for a detached drain.
 /// * `cleanup` — owner of Git write resources shared with cancellation.
 ///
 /// # Returns
-/// The selected elements and links and any nonfatal background warning.
+/// The selected elements and links.
 ///
 /// # Errors
-/// Reports setup, traversal or embedding readiness failures.
+/// Reports setup or traversal failures.
 fn run_traverse(
     request: &TraversalRequest,
     directory: &Path,
-    executable: &Path,
     cleanup: Arc<GitWriteCleanup>,
 ) -> CommandResult<CommandResponse> {
     let git = open_repository_with_cleanup(directory, cleanup)?;
-    let root = git.worktree_root_get().to_path_buf();
-    let mut embedding_executor = wire_embedding_executor_at_root(&root)?;
-    let mut background_runner =
-        wire_background_runner(&root, executable, Some(&mut embedding_executor))?;
     let mut traverser = wire_traverser_with_repository(git)?;
     let traversal = traverser.traverse(request)?;
-    let background_warning = background_runner.start_if_needed()?;
-    Ok(build_command_response(
-        ResponseResult::Traverse(traversal),
-        background_warning,
-    ))
+    Ok(CommandResponse::new(ResponseResult::Traverse(traversal)))
 }
 
-/// Inspects the requested elements in one retained Git tree. After inspection it checks whether
-/// to start a detached embedding drain.
+/// Inspects the requested elements in one retained Git tree.
 ///
 /// # Arguments
 ///
 /// * `ids` — element addresses to inspect in the same snapshot.
 /// * `directory` — invocation directory from which Git worktree discovery starts.
-/// * `executable` — Letopis executable used for a detached drain.
 /// * `cleanup` — owner of Git write resources shared with cancellation.
 ///
 /// # Returns
-/// The element metadata and any nonfatal background warning.
+/// The element metadata.
 ///
 /// # Errors
-/// Reports setup, inspection or embedding readiness failures.
+/// Reports setup or inspection failures.
 fn run_inspect(
     ids: &[ElementAddress],
     directory: &Path,
-    executable: &Path,
     cleanup: Arc<GitWriteCleanup>,
 ) -> CommandResult<CommandResponse> {
     let git = open_repository_with_cleanup(directory, cleanup)?;
-    let root = git.worktree_root_get().to_path_buf();
-    let mut embedding_executor = wire_embedding_executor_at_root(&root)?;
-    let mut background_runner =
-        wire_background_runner(&root, executable, Some(&mut embedding_executor))?;
     let mut inspector = wire_inspector_with_repository(git)?;
     let inspection = inspector.inspect(ids)?;
-    let background_warning = background_runner.start_if_needed()?;
-    Ok(build_command_response(
-        ResponseResult::Inspect(inspection),
-        background_warning,
-    ))
+    Ok(CommandResponse::new(ResponseResult::Inspect(inspection)))
+}
+
+fn map_directory_error_to_command_error(cause: io::Error) -> CommandError {
+    CommandError::new_with_cause(
+        CommandErrorKind::InternalError,
+        "cannot locate command directory",
+        cause,
+    )
 }
 
 /// Converts a publication failure to a command error with a fixed message and a private cause.

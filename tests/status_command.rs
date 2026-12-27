@@ -296,64 +296,43 @@ fn status_reports_busy_index_lock_without_waiting_or_writing_pid() {
 }
 
 #[test]
-fn drain_start_failure_warns_and_keeps_fts() {
-    // Given: pending embedding work, a valid config, and an unsafe embed lock.
+fn document_embedding_is_explicit_even_with_a_pending_document() {
+    // Given: eligible text, a local provider and a lock path that would reject a launch.
     let repo = ReadingRepo::new();
     let (_outside, canary, listener) = prepare_failed_drain(&repo);
+    let traversal = json!({"element_ids":["known.md"], "mode":"both",
+        "direction":"both", "depth":0, "limit":1});
+    for (args, body) in [
+        (vec!["index"], json!({})),
+        (vec!["index", "--verify"], json!({})),
+        (vec!["index", "--full"], json!({})),
+        (vec!["check"], json!({})),
+        (vec!["inspect"], json!({"element_ids":["known.md"]})),
+        (vec!["traverse"], traversal),
+        (vec!["search"], json!({"queries":["needle"]})),
+        (vec!["diff"], json!({})),
+    ] {
+        // When: the command runs with pending documents and no vector dimensions yet.
+        let output = repo.invoke(&args, body.to_string().as_bytes());
+        let response: Value = serde_json::from_slice(&output.stdout).unwrap();
 
-    // When: a real product search runs and the drain cannot start.
-    let output = repo.invoke(
-        &["search"],
-        json!({"queries":["needle"],"limit":10})
-            .to_string()
-            .as_bytes(),
-    );
+        // Then: no command touches the embedding lock or attempts document inference.
+        assert!(output.status.success(), "{args:?} {response}");
+        assert!(response.get("warnings").is_none(), "{args:?} {response}");
+        assert!(matches!(listener.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock));
+        assert_eq!(fs::read(&canary).unwrap(), b"DRAIN_CANARY");
+    }
 
-    // Then: FTS succeeds with one safe warning and no provider call.
-    assert!(output.status.success(), "{output:?}");
-    assert!(output.stderr.is_empty(), "{output:?}");
-    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(value["ok"], true);
-    assert_eq!(value["result"].as_array().unwrap().len(), 1);
-    assert_eq!(value["result"][0]["element_id"], "known.md");
-    assert_eq!(
-        value["warnings"],
-        json!([{
-            "code": "internal_error",
-            "message": "cannot start background embedding drain",
-            "details": {}
-        }])
-    );
-    assert!(matches!(listener.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock));
+    // When: the user explicitly requests embeddings with the unsafe lock still present.
+    let output = repo.invoke(&["embed"], b"{}");
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+
+    // Then: only embed reports the lock failure, without changing external files or status.
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(response["error"]["code"], "internal_error");
     assert_eq!(fs::read(&canary).unwrap(), b"DRAIN_CANARY");
-    assert!(!String::from_utf8_lossy(&output.stdout).contains("DRAIN_CANARY"));
-}
-
-#[test]
-fn drain_start_failure_is_absent_from_status() {
-    // Given: a search that could not start the drain.
-    let repo = ReadingRepo::new();
-    let (_outside, canary, _listener) = prepare_failed_drain(&repo);
-    let output = repo.invoke(
-        &["search"],
-        json!({"queries":["needle"],"limit":10})
-            .to_string()
-            .as_bytes(),
-    );
-    assert!(output.status.success(), "{output:?}");
-
-    // When: the lock fault is removed and status is read afresh.
     fs::remove_file(repo.get_root().join(".letopis/embed.lock")).unwrap();
-    let status = get_status(&repo);
-
-    // Then: no launch warning is persisted and the canary is untouched.
-    assert_eq!(status["result"]["problems"], json!([]));
-    assert!(
-        !status
-            .to_string()
-            .contains("cannot start background embedding drain")
-    );
-    assert_eq!(fs::read(&canary).unwrap(), b"DRAIN_CANARY");
+    assert_eq!(get_status(&repo)["result"]["problems"], json!([]));
 }
 
 #[test]

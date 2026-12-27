@@ -99,6 +99,8 @@ def capture_transport(root, evidence, execute, binary, catalogue):
         (['inspect'], b'{"element_ids":["knowledge.md"]}', 'not_found', False),
         (['check'], b'{"extra":1}', 'invalid_request', True),
         (['inspect'], b'{}', 'invalid_request', True),
+        (['embed'], b'{"extra":1}', 'invalid_request', True),
+        (['embed'], b'{}', None, False),
         (['embed', '--drain'], b'{"extra":1}', 'invalid_request', True),
         (['search'], b'{"queries":["absent"],"limit":1}', None, False),
         (['embed', '--drain'], b'', None, False),
@@ -150,7 +152,7 @@ def capture_handler_responses(evidence, catalogue):
             if response.get('ok') and 'revision' in result:
                 command = 'status' if 'embedding_backlog' in result else 'index'
             if response.get('ok') and not result:
-                command = 'embed --drain'
+                command = 'embed'
         validate_response(catalogue, command, response, record['exit'])
         responses.append({'source': 'injected handler unit test', 'command': command, **record})
     assert any(r['command'] == 'check' and r['exit'] == 0 for r in responses)
@@ -273,7 +275,7 @@ def capture_lock_tests(evidence, execute):
 
 def capture_thin_slice_responses(evidence, catalogue):
     expected = {case: ('search', 0, None) for case in
-                ('load', 'background', 'provider_failure', 'invalid_neighbor', 'text_race')}
+                ('load', 'explicit_embed', 'provider_failure', 'invalid_neighbor', 'text_race')}
     expected.update(inspect=('inspect', 0, None),
                     invalid_inspect=('inspect', 1, 'validation_failed'))
     responses = []

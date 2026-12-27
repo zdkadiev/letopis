@@ -10,8 +10,8 @@ use std::{
 };
 use tempfile::TempDir;
 
-const COMMANDS: [&str; 9] = [
-    "init", "check", "diff", "inspect", "search", "traverse", "index", "status", "config",
+const COMMANDS: [&str; 10] = [
+    "init", "check", "diff", "inspect", "search", "traverse", "index", "embed", "status", "config",
 ];
 
 #[test]
@@ -106,6 +106,36 @@ fn help_and_version_work_without_repository_stdin_or_files() {
             assert_eq!(stdout, "letopis 0.6.0\n");
         }
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0, "{args:?}");
+    }
+}
+
+#[test]
+fn help_discloses_index_refresh_and_explicit_embedding() {
+    // Given: help must work without a repository or a configured model.
+    let root = tempfile::tempdir().unwrap();
+    for command in [
+        "check", "diff", "search", "inspect", "traverse", "index", "embed",
+    ] {
+        // When: a caller asks which data the command updates.
+        let output = spawn_without_input(&root, &[command, "--help"]);
+        let text = String::from_utf8(output.stdout).unwrap();
+
+        // Then: each command describes its effects and exposes the explicit embedding command.
+        assert!(output.status.success(), "{command}");
+        assert!(text.contains("letopis embed"), "{command}");
+        match command {
+            "embed" => {
+                assert!(text.contains("--drain"));
+                assert!(text.contains("does not refresh"));
+                assert!(text.contains("provider"));
+            }
+            "index" => assert!(text.contains("--full") && text.contains("--verify")),
+            _ => assert!(text.contains("refreshes the index"), "{command}"),
+        }
+        if command == "diff" {
+            assert!(text.contains("to requires from"));
+            assert!(text.contains("hunks_omitted"));
+        }
     }
 }
 

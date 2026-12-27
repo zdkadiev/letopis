@@ -353,7 +353,7 @@ class RunnerTests(unittest.TestCase):
                     self.assertEqual(json.loads(stdin), {'queries': ['absent'], 'limit': 1})
                     (cwd / '.letopis').mkdir(exist_ok=True)
                     response = {'ok': True, 'result': []}
-                elif argv[1:] == ['embed', '--drain'] and not stdin:
+                elif (argv[1:], stdin) in [(['embed'], b'{}'), (['embed', '--drain'], b'')]:
                     response = {'ok': True, 'result': {}}
                 else:
                     self.assertEqual(expected, 1)
@@ -371,6 +371,7 @@ class RunnerTests(unittest.TestCase):
             observed = json.loads((evidence / 'product-transport-responses.json').read_text())
             self.assertEqual(observed[0]['response'], {'ok': True, 'result': {'problems': []}})
             self.assertEqual([r['exit'] for r in observed if r['command'] == 'index'], [0, 0, 1])
+            self.assertEqual([r['exit'] for r in observed if r['command'] == 'embed'], [1, 0])
             terminator = "\n{}\n"
             # When / Then: an extra response line invalidates the run.
             with self.assertRaises(AssertionError):
@@ -420,7 +421,7 @@ class RunnerTests(unittest.TestCase):
         search = {'ok': True, 'result': [{'element_id': 'knowledge/cache.md',
             'path': 'knowledge/cache.md', 'lines': [1, 3], 'revision': 1, 'flags': []}]}
         records = [{'case': case, 'command': 'search', 'exit': 0, 'response': search}
-                   for case in ['load', 'background', 'provider_failure', 'invalid_neighbor', 'text_race']]
+                   for case in ['load', 'explicit_embed', 'provider_failure', 'invalid_neighbor', 'text_race']]
         records.append({'case': 'inspect', 'command': 'inspect', 'exit': 0,
                         'response': {'ok': True, 'result': {'snapshot': 'a' * 40,
                             'elements': {'knowledge/cache.md': {'path': 'knowledge/cache.md',

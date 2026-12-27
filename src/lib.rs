@@ -695,24 +695,7 @@ pub fn wire_embedding_executor(
 ) -> ServiceResult<impl EmbeddingExecutor + Embedder + use<>> {
     let git = GitRepository::open(start_path, &[SERVICE_DIRECTORY])
         .map_err(map_error_to_service_embedding_error)?;
-    wire_embedding_executor_at_root(git.worktree_root_get())
-}
-
-/// Builds an embedding executor for the given worktree. Opens and initializes the cache and
-/// vector databases as needed.
-///
-/// # Arguments
-///
-/// * `root` — already discovered Git worktree root.
-///
-/// # Returns
-/// An executor for embedding readiness, inference and drain operations.
-///
-/// # Errors
-/// Reports filesystem, storage or provider setup failures.
-fn wire_embedding_executor_at_root(
-    root: &Path,
-) -> ServiceResult<impl EmbeddingExecutor + Embedder + use<>> {
+    let root = git.worktree_root_get();
     let filesystem = LocalFileSystem::new(root).map_err(map_error_to_service_embedding_error)?;
     let directory = filesystem
         .directory_create_by_path(Path::new(SERVICE_DIRECTORY))
@@ -724,7 +707,9 @@ fn wire_embedding_executor_at_root(
         .map_err(map_error_to_service_embedding_error)
 }
 
-/// Builds a background runner with an optional embedding executor.
+/// Builds an optional background runner for explicit library callers.
+///
+/// Command handlers never start this runner. The embed command runs the executor directly.
 ///
 /// # Arguments
 ///

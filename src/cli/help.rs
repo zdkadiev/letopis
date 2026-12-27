@@ -1,12 +1,12 @@
 //! Plain-text `--help` and `--version`, recognised before any input is read.
-use super::{INDEX_FULL_FLAG, INDEX_VERIFY_FLAG};
+use super::{EMBED_DRAIN_FLAG, INDEX_FULL_FLAG, INDEX_VERIFY_FLAG};
 use std::ffi::OsString;
 
 const HELP_FLAG: &str = "--help";
 const VERSION_FLAG: &str = "--version";
 
-/// Public commands in display order; `embed --drain` is internal and absent.
-pub(super) const COMMANDS: [CommandHelp; 9] = [
+/// Public commands in display order.
+pub(super) const COMMANDS: [CommandHelp; 10] = [
     CommandHelp {
         name: "init",
         summary: "initialize service state in this repository",
@@ -72,6 +72,16 @@ pub(super) const COMMANDS: [CommandHelp; 9] = [
         example: "{}",
     },
     CommandHelp {
+        name: "embed",
+        summary: "compute missing document vectors from the published index",
+        flags: &[CommandFlag {
+            name: EMBED_DRAIN_FLAG,
+            details: &["equivalent to running embed without flags"],
+        }],
+        details: EMBED_DETAILS,
+        example: "{}",
+    },
+    CommandHelp {
         name: "status",
         summary: "show the current index state",
         flags: &[],
@@ -105,6 +115,7 @@ Result:
   element with all changed addresses in details.targets. A symlink or directory
   at a bound source path produces details.reason not_regular_file.
   For every request, check refreshes the index cache for the whole corpus.
+  Run letopis embed separately to compute missing document vectors.
   Nonempty paths filter findings by owner file and skip the full snapshot
   audit. Empty or omitted paths audit complete source snapshots.
   A report with findings still exits 0. Command failure exits 1.
@@ -113,17 +124,22 @@ Result:
 const DIFF_DETAILS: &str = r#"Input (JSON object):
   source_paths, element_ids  optional arrays; empty or omitted selects all
   from, to                  optional full commit OID, HEAD or full refs/... name
+  to requires from. The two filters intersect when both are supplied.
   With both revisions, from must be a strict ancestor of to. With from alone,
   compare HEAD or one of its ancestors to working files. With neither, compare
   each knowledge element's source_snapshot to the working tree.
 
 Result:
   {"comparison":{"from","to"},"elements":[{"element_id","path","lines",
-   "source_snapshot","sources":[{"address","before","after","hunks"}]}],
+   "source_snapshot","sources":[{"address","before","after","hunks",
+   "hunks_omitted"?}]}],
    "problems":[]}
   Hunks contain old_line_num, new_line_num, old_lines and new_lines. Whole-file
   bindings match changed bytes. Line bindings match edits inside the range.
-  Binary changes omit hunk text. Unavailable bindings produce findings (exit 0).
+  Binary changes return hunks:[] and hunks_omitted:"binary".
+  before and after contain state and, when available, a SHA-256 hash.
+  Unavailable bindings produce findings (exit 0).
+  diff refreshes the index. Run letopis embed separately for document vectors.
   A command failure returns one error (exit 1).
 "#;
 
@@ -136,6 +152,8 @@ Result:
   {"snapshot": "<git tree oid>",
    "elements": {"<id>": {"path", "lines"?, "hash": <sha256 hex or null>}}}
   Metadata only, never file text. An unknown id rejects the whole batch.
+  inspect refreshes the index and retains a Git snapshot.
+  Run letopis embed separately for document vectors.
 "#;
 
 const SEARCH_DETAILS: &str = r#"Input (JSON object):
@@ -147,6 +165,10 @@ const SEARCH_DETAILS: &str = r#"Input (JSON object):
                       an http(s) URL
     source_revisions  array of full Git tree OIDs
 
+  Use queries even for one string. The old query field is invalid.
+  search refreshes the index and may send query strings to the configured
+  provider. Only letopis embed sends document text for embedding.
+  Model changes may reset cached vectors. Check letopis status for failures.
   Each distinct string contributes once. Strings without letters or numbers
   are skipped. A model failure drops only that string's semantic matches.
   Filters apply before ranking. One limit covers all results without quotas.
@@ -172,6 +194,8 @@ Result:
   {"elements": [link], "edges"?: [{"source", "target", "type"}]}
   link: {"element_id", "path", "lines"?, "revision", "flags"}
   The starting ids are excluded from the result.
+  traverse refreshes the index and checks the model configuration.
+  Model changes may reset cached vectors. Run letopis embed separately.
 "#;
 
 const INDEX_DETAILS: &str = r#"Input (JSON object):
@@ -186,6 +210,19 @@ Result:
   A scoped run leaves outside file projections and removals untouched; source
   closure auditing remains global. Use check for findings: check paths filter
   findings only and never scope its refresh.
+  Run letopis embed separately to compute missing document vectors.
+"#;
+
+const EMBED_DETAILS: &str = r#"Input (JSON object): {} (no fields)
+
+Result: {}
+  Sends eligible document text to the configured provider and stores vectors.
+  Uses the published index and does not refresh it. Run letopis index first
+  to include recent edits. The command waits for its own work to finish.
+  If embeddings are disabled, no work is eligible or another worker holds
+  embed.lock, the command succeeds without processing documents.
+  Each run covers the whole published index, even after a scoped index.
+  Check letopis status for pending work and provider failures.
 "#;
 
 const STATUS_DETAILS: &str = r#"Input (JSON object): {} (no fields)
@@ -215,6 +252,11 @@ Result: {"embedding_model": {"enabled", "provider", "model",
 "#;
 
 const CONTRACT: &str = r#"
+Document vectors:
+  Only letopis embed computes missing document vectors. No command starts a
+  background worker automatically. Run letopis index before letopis embed
+  to include current Markdown changes.
+
 Input and output:
   Input is one JSON object on stdin. A terminal means {}.
   A pipe that sends no data within 250 ms also means {}.
