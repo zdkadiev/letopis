@@ -17,8 +17,7 @@ survived. Treat the outcome as uncertain, read `status` or retry the same
 idempotent command, and do not claim that SIGINT edited authored knowledge.
 
 There is no cancel subcommand and no PID-based cancel API. Signal only a process
-you started; never signal another writer. A detached `embed --drain` is an
-independent process in its own session. It has no cancellation response, keeps
-its durable attempt reservation, may finish after your cancelled caller, and never
-edits authored Markdown. Leave it alone; the next foreground command observes its
-work.
+you started; never signal another writer. An explicit `letopis embed`
+runs in its own invocation. Interrupting another command leaves it alone.
+Interrupting `embed` itself uses the default signal action without a cancellation
+response. Its durable attempt reservation survives. Check `status` before retrying.

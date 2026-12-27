@@ -28,6 +28,6 @@ Refreshing commands use the same policy, including all index modes. An exclusion
 removes cached owner rows/projections at the next relevant refresh. Scoped index
 leaves outside owners untouched; `check.paths` only filters findings. External
 source bindings and retained historical snapshots are separate from discovery.
-Config/status/init/drain do not refresh membership. A policy edit during prepared
+Config/status/init/embed do not refresh membership. A policy edit during prepared
 publication or inspection causes a safe failure/retry; it cannot publish a mixed
 policy. Discovery changes never enter embedding identity or reset retained state.

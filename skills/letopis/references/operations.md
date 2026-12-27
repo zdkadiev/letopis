@@ -5,4 +5,4 @@
 - [Initialize, configure, observe, and index](setup.md)
 - [Mandatory-path upgrade (issue #69)](link-format-upgrade.md)
 - [Cancel your own foreground call](cancellation.md)
-- [Explicit index publication](indexing.md)
+- [Explicit index publication and document embedding](indexing.md)

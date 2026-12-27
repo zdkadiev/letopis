@@ -33,4 +33,8 @@ Reuse evidence while the inputs are unchanged. Keep questions and review-only re
 When a task uncovers reusable knowledge, [propose](references/propose.md)
 what to keep and [capture](references/capture.md) the user's selections.
 
+Use [`letopis embed`](references/indexing.md#compute-document-vectors) only for
+requested document vectorization. Searches refresh the text index and may send
+queries to the model. They never start document embedding work.
+
 For setup, discovery rules, indexing, or cancellation, see [operations](references/operations.md).

@@ -83,7 +83,10 @@ It excludes the starting IDs and includes `edges` only if `edge_limit` is sent.
 `search` supports `filters.needs_recheck`, `filters.sources` and `filters.source_revisions`.
 Treat a recheck flag as a prompt to examine current source bytes and provenance.
 
-Search/traverse/inspect automatically refresh the database without editing Markdown.
+Search, traverse, inspect, check and diff automatically refresh the graph and text
+index without editing Markdown. Search may send query strings to the configured
+provider. Newly published text may have only lexical matches until someone runs
+[`letopis embed`](indexing.md#compute-document-vectors).
 Routine reads verify addressed source objects; a full source-snapshot audit needs
 unscoped `check` or `index --full`. For audit guarantees and rebuild behavior, read
 [source-snapshot audits](snapshot-audit.md).

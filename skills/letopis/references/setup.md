@@ -72,4 +72,5 @@ printf '%s\n' '{}' | letopis index --full
 It rebuilds the graph and full-text index under `index.lock`. The result
 reports `revision`, `published`, `files_updated`, `files_removed` and
 `invalid_files_updated`. See [index publication](indexing.md) for the other
-modes. Ordinary edits need only the next refreshing command.
+modes. The next refreshing command publishes ordinary edits to the graph and full-text index.
+Use [explicit embedding](indexing.md#compute-document-vectors) to update document vectors.

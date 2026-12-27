@@ -134,7 +134,7 @@ reindex, затем check; fallback и автоматической миграц
 | stored (final) | — | — | — | одинаковые тексты делят вектор |
 | failed (final) | — | — | — | сбрасывается только сменой config или удалением vectors.db |
 
-Drain (`letopis embed --drain`, MC-5) обрабатывает один текст за раз и повторяет запрос работы после каждого шага, поэтому видит работу, опубликованную во время своего запуска; каждый устаревший текст пропускается не более одного раза за запуск, иначе drain зациклился бы (guard skip_once). Вычисление идёт вне write tx. Сбой после резервирования может потратить попытку без запроса; рестарт не обнуляет attempts. Ошибка подготовки входа, отказ авторизации и неверный вектор используют тот же конечный бюджет. Внешняя модель может получить повторный запрос после потери ответа, exactly-once не обещается. Когда работы нет, drain удаляет векторы и строки embed_failures, на search_hash которых не ссылается ни один узел, и завершается.
+Drain (`letopis embed`, MC-5) обрабатывает один текст за раз и повторяет запрос работы после каждого шага, поэтому видит работу, опубликованную во время своего запуска; каждый устаревший текст пропускается не более одного раза за запуск, иначе drain зациклился бы (guard skip_once). Вычисление идёт вне write tx. Сбой после резервирования может потратить попытку без запроса; рестарт не обнуляет attempts. Ошибка подготовки входа, отказ авторизации и неверный вектор используют тот же конечный бюджет. Внешняя модель может получить повторный запрос после потери ответа, exactly-once не обещается. Когда работы нет, drain удаляет векторы и строки embed_failures, на search_hash которых не ссылается ни один узел, и завершается.
 
 Векторы хранятся в `.letopis/vectors.db` ([D-92](decisions.md#D-92)), подключаемом через ATTACH: vector_keys(row_id, search_hash UNIQUE), vec1 vector_index с тем же rowid, meta(config_identity), embed_failures(search_hash PK, attempts, error). Удаление кэша не затрагивает vectors.db: после пересборки работа — только новые тексты. Удаление или повреждение vectors.db — полный пересчёт векторов и попыток без потери знаний. В выдачу попадают только векторы, соединённые с nodes.search_hash текущего read view.
 
@@ -199,17 +199,13 @@ source_snapshot знания пишет агент в метаданные ([D-9
 
 Постоянного процесса нет ([D-94](decisions.md#D-94)). Каждый вызов CLI — отдельный процесс: открывает кэш и подключает `.letopis/vectors.db`, выполняет команду, пишет один JSON и завершается. Координация — две advisory-блокировки ядра (flock) на устойчивых файлах в `.letopis/` (права 0700/0600): index.lock — публикация и reindex (MC-2), embed.lock — drain embeddings. Файлы блокировок не удаляются; владение определяет только ядро и исчезает при завершении процесса, в том числе аварийном. Держатель записывает в файл блокировки свой PID после получения блокировки.
 
-| State | Event | Guard | Next state | Effects |
-|---|---|---|---|---|
-| command (initial) | finished | есть тексты без вектора (MC-3) | probing | попробовать try-lock embed.lock |
-| command | finished | работы нет | exited | — |
-| probing | try-lock busy | drain уже работает | exited | ничего не запускать |
-| probing | try-lock free | — | spawning | отпустить пробную блокировку; запустить `letopis embed --drain` отсоединённо (`libc::setsid`, fd 0/1/2 → /dev/null) |
-| spawning | drain started | — | exited | ответ команды не ждёт drain |
-| spawning | spawn failure / crash | — | exited | предупреждение в ответе; работу найдёт следующий вызов |
-| exited (final) | — | — | — | процесс завершён |
+По [D-110](decisions.md#D-110) ни одна команда CLI не запускает другой
+процесс для векторизации. `letopis embed` и совместимая форма `letopis embed --drain`
+выполняют MC-3 синхронно над опубликованным индексом. Вызов не обновляет
+состав документов. Граница `paths` предыдущего `index` на него не распространяется.
+Отдельный клиент библиотеки по-прежнему может явно вызвать `BackgroundRunner`.
 
-#### MC-5 — процесс drain
+#### MC-5 — выполнение embed
 
 | State | Event | Guard | Next state | Effects |
 |---|---|---|---|---|
@@ -221,7 +217,7 @@ source_snapshot знания пишет агент в метаданные ([D-9
 
 Гонка двух вызывающих процессов при запуске drain безопасна: лишний drain не получит embed.lock и сразу завершится. Блокировку определяет только ядро: наличие lock-файла или PID в нём ничего не значит (model_runtime.py, guard owner).
 
-**Отмена.** SIGINT отменяет собственный процесс (search, traverse, inspect, check, reindex); незафиксированная транзакция откатывается, частичного результата нет. Отмена обрабатывается (D-96): поток `signal-hook` принимает SIGINT, печатает единственный ответ ok:false/cancelled (once-guard на stdout: если результат уже напечатан, второй JSON не печатается) и завершает процесс с exit 1 в любой точке — SQL-шаг, ожидание flock, локальное чтение Git-объекта, HTTP. Незафиксированная транзакция SQLite откатывается как после сбоя (WAL, доказано TK-2), flock снимает ядро, оставленные git-объекты безвредны и чистятся как после сбоя; зафиксированная публикация остаётся (late SIGINT). InterruptHandle не используется. У отсоединённого drain обработчика нет: сигнал завершает его по умолчанию, ответа нет, attempts в embed_failures сохранены. Обработанный ответ во всех пяти командах, в том числе во время ожидания flock, git и HTTP, и ровно один JSON проверяет TK-29. Отмены чужого процесса по PID нет ([D-95](decisions.md#D-95)); status показывает PID держателя index.lock, и пользователь при необходимости завершает его средствами ОС.
+**Отмена.** SIGINT отменяет собственный процесс (search, traverse, inspect, check, reindex); незафиксированная транзакция откатывается, частичного результата нет. Отмена обрабатывается (D-96): поток `signal-hook` принимает SIGINT, печатает единственный ответ ok:false/cancelled (once-guard на stdout: если результат уже напечатан, второй JSON не печатается) и завершает процесс с exit 1 в любой точке — SQL-шаг, ожидание flock, локальное чтение Git-объекта, HTTP. Незафиксированная транзакция SQLite откатывается как после сбоя (WAL, доказано TK-2), flock снимает ядро, оставленные git-объекты безвредны и чистятся как после сбоя; зафиксированная публикация остаётся (late SIGINT). InterruptHandle не используется. У отдельной команды `embed` обработчика нет: сигнал завершает его по умолчанию, ответа нет, attempts в embed_failures сохранены. Обработанный ответ во всех пяти командах, в том числе во время ожидания flock, git и HTTP, и ровно один JSON проверяет TK-29. Отмены чужого процесса по PID нет ([D-95](decisions.md#D-95)); status показывает PID держателя index.lock, и пользователь при необходимости завершает его средствами ОС.
 
 Нет общего execution timeout в 1 секунду, TTL, lifecycle-команд, TCP API, IPC и process registry. Команды letopis не меняют корпус, поэтому потеря ответа безопасна: повтор вызова идемпотентен.
 
@@ -256,7 +252,7 @@ TK-28 UI, пилоты и gates этой проверкой не сертифи�
 обновляет индекс и проверяет все запрошенные ревизии. Как и `traverse`, он
 синхронизирует конфигурацию по MC-3. По [I-8](contracts/I-8-read-view.md)
 основной поток фиксирует ревизию знаний и читает метаданные. Задачи получают
-отдельные чтения той же ревизии и могут видеть новые векторы фоновой индексации.
+отдельные чтения той же ревизии и могут видеть новые векторы параллельного вызова `embed`.
 Несовместимая конфигурация оставляет только текстовый поиск.
 
 Точные дубли после декодирования JSON участвуют один раз. Сервис обходит строки
@@ -313,7 +309,7 @@ Inspect пакетно получает у B-2 один Git snapshot текущ�
 
 ### MC-7 — текущие проблемы и status
 
-Диагностика не хранится отдельно ([D-95](decisions.md#D-95)): status и check вычисляют текущие проблемы из данных одного read snapshot. Невалидный файл — files.valid=0 и files.error (path, причина; пишется в той же unit, что и строка files). Висячая ссылка — ребро, цель которого отсутствует в nodes (path источника, цель, тип). Includes-цикл — поиск в глубину по подграфу includes. Исчерпанные попытки embeddings — embed_failures с attempts ≥ 1+max_retries. Невалидный или нечитаемый config.json — проверка при вызове. Валидный disabled config даёт backlog=0/failed=0 и скрывает embed_failures/query_error, не удаляя их; после включения те же настройки снова показывают execution-проблемы. Проблема исчезает вместе с причиной; истории, active/owner, errors --clear и TTL нет, команда errors входит в status. Последняя ошибка query embedding — строка vec.query_error ([D-62](decisions.md#D-62)), до полного успеха вычислений следующей команды с попытками при той же identity ([I-11](contracts/I-11-diagnostics.md)). Ошибка запуска drain возвращается в ответе команды как предупреждение и не сохраняется. Текст файла не копируется; ключи окружения и HTTP Authorization никогда не сериализуются.
+Диагностика не хранится отдельно ([D-95](decisions.md#D-95)): status и check вычисляют текущие проблемы из данных одного read snapshot. Невалидный файл — files.valid=0 и files.error (path, причина; пишется в той же unit, что и строка files). Висячая ссылка — ребро, цель которого отсутствует в nodes (path источника, цель, тип). Includes-цикл — поиск в глубину по подграфу includes. Исчерпанные попытки embeddings — embed_failures с attempts ≥ 1+max_retries. Невалидный или нечитаемый config.json — проверка при вызове. Валидный disabled config даёт backlog=0/failed=0 и скрывает embed_failures/query_error, не удаляя их; после включения те же настройки снова показывают execution-проблемы. Проблема исчезает вместе с причиной; истории, active/owner, errors --clear и TTL нет, команда errors входит в status. Последняя ошибка query embedding — строка vec.query_error ([D-62](decisions.md#D-62)), до полного успеха вычислений следующей команды с попытками при той же identity ([I-11](contracts/I-11-diagnostics.md)). Ошибки запуска `embed` возвращаются в ответе на явный вызов. Текст файла не копируется; ключи окружения и HTTP Authorization никогда не сериализуются.
 
 Status наблюдает последнюю опубликованную ревизию одним read snapshot кэша и vectors.db: project.revision, текущие проблемы, различные текущие knowledge search_hash без usable vector (backlog, исключая failed) и с attempts ≥ 1+max_retries (failed). Shared hashes учитываются один раз; source, осиротевшие vector/failure строки и failures уже покрытых вектором хешей не считаются. При отсутствующей/невалидной конфигурации или несовпадающей закреплённой identity все текущие различные хеши — backlog, failed=0; vec.query_error остаётся видимым независимо от конфигурации. Переполнение и malformed persisted значения дают ошибку.
 
@@ -507,7 +503,7 @@ stage rename-ом перед удалением, освобождает свои
 Повторная очистка идемпотентна; ошибка одного stage сохраняет residual owner и не
 пропускает остальные ресурсы. Произвольный отказ filesystem может оставить residue;
 это не обещание recovery после power loss, не модель всех kernel interleavings и
-не гарантия для NFS. Detached drain сохраняет собственный жизненный цикл.
+не гарантия для NFS. Параллельный вызов `embed` сохраняет собственный жизненный цикл.
 
 Preflight/check/status наблюдают группы до 256 bindings; historical hashes
 кэшируются до 4096 записей только внутри observation operation, затем пересчитываются.
@@ -518,7 +514,7 @@ Current-object/delta buffers масштабируются с объектом; c
 
 ## Index CLI — issue #94 (2026-11-05)
 
-The explicit `index` command uses the existing synchronous Refresher publication pipeline. Default incremental publication retains roots, `--verify` audits effective snapshot closures, and `--full` reparses the selected owners and forces a revision bump while auditing closures. Optional JSON `paths` scope candidate observations and cached-owner removals at path-component boundaries; unselected owners remain untouched. Full graph/source-reference accounting and snapshot closure verification remain global. `check.paths` filters findings only. The former `reindex` CLI command is removed; use `index --full`. The index lock and background drain behavior are unchanged.
+The explicit `index` command uses the existing synchronous Refresher publication pipeline. Default incremental publication retains roots, `--verify` audits effective snapshot closures, and `--full` reparses the selected owners and forces a revision bump while auditing closures. Optional JSON `paths` scope candidate observations and cached-owner removals at path-component boundaries; unselected owners remain untouched. Full graph/source-reference accounting and snapshot closure verification remain global. `check.paths` filters findings only. The former `reindex` CLI command is removed; use `index --full`. The index lock is unchanged. Document vectors require an explicit `embed` call.
 
 ## Discovery observations — issue #97, 2026-11-06
 
@@ -539,7 +535,7 @@ edits after the last observation remain visible to the next invocation.
 
 A filtered owner is removed as in D-97; incoming references may become findings.
 External-source access and retained historical snapshot membership are separate.
-Config/status/init/drain do not refresh discovery; all refreshing commands and
+Config/status/init/embed do not refresh discovery; all refreshing commands and
 index modes share it, with existing index scope semantics. Discovery changes do
 not reset retained embedding state. See [acceptance](checks/issue-97/report.md).
 ## Tree validation reuse — issue #65 (2026-11-06)

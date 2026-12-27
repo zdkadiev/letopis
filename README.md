@@ -60,6 +60,18 @@ make release
 
 The pinned Rust toolchain is selected automatically. Put `target/dist/letopis` on your `PATH`.
 
+To try the checkout without replacing an installed release, use its development build.
+
+```sh
+cargo build --locked --offline --bin letopis
+./target/debug/letopis search --help
+./target/debug/letopis embed --help
+```
+
+If an installed binary still shows `query` instead of `queries`, use the checkout
+binary for the examples below. A development build can report the same version
+as the installed release.
+
 </details>
 
 ## Quick start
@@ -118,7 +130,7 @@ Search returns references to knowledge files and sections:
 }
 ```
 
-The agent uses the returned paths and line ranges to read selected Markdown passages into its context. The line range and revision above are illustrative. As the agent edits Markdown, the next search, check, diff, traverse, or inspect refreshes the index automatically.
+The agent uses the returned paths and line ranges to read selected Markdown passages into its context. The line range and revision above are illustrative. As the agent edits Markdown, the next search, check, diff, traverse, or inspect refreshes the graph and full-text index automatically. Document vectors require an explicit [`letopis embed`](#compute-document-vectors-embed).
 
 ## Knowledge format
 
@@ -179,7 +191,8 @@ Commands work from the repository root **or any subdirectory**. Paths and elemen
 | `inspect` | Get hashes and a captured version for consistent reading. |
 | `status` | See the current revision, problems, and embedding progress. |
 | `config` | View your embedding configuration. |
-| `index` | Publish changed knowledge; `--verify` audits snapshots, `--full` forces a rebuild. |
+| `index` | Publish changed knowledge. `--verify` audits snapshots and `--full` forces a rebuild. |
+| `embed` | Send eligible document texts to the configured provider and store missing vectors. |
 
 ### Input → output
 
@@ -256,7 +269,7 @@ Send one or more independent search strings in `queries`. For one string, use `{
 
 Full-text search matches **any** Unicode letter or number token. For example, `retry budget` can find a note containing only `retry`. Punctuation separates words. Words such as `AND`, `OR` and `NEAR` are literal. A string without tokens skips both matching and inference. If the model fails for one string, its text matches and the semantic results for other strings still count. Check `status` for the latest model failure.
 
-Search refreshes the index once. Up to two tasks each read their own full-text and semantic matches. A later task can use vectors added by the background indexer. If a task sees a different knowledge revision, the command returns an error so that links from different revisions cannot be mixed.
+Search refreshes the index once. Up to two tasks each read their own full-text and semantic matches. A later task can use vectors published by a concurrent `letopis embed`. When the model and vector index are ready, search may send the query strings to the configured provider. It never requests document embeddings. If a task sees a different knowledge revision, the command returns an error so that links from different revisions cannot be mixed.
 
 The optional positive integer `limit` defaults to 100 and is capped at 100. It applies once to the final list of unique links. No string has a reserved quota. Filters apply before ranking each complete list by BM25 or cosine distance. Weighted reciprocal rank fusion sums `0.425 / (5 + text_rank)` and `(1 - 0.425) / (5 + semantic_rank)` across all strings and available channels, starting each rank at 1. Higher scores come first, with exact ties ordered by element ID.
 
@@ -338,6 +351,10 @@ Input: `{}`. Reports current state without refreshing knowledge. Example before 
 
 `revision` is the last published index revision. The counters describe pending and failed embeddings. Held locks contain `name` (`index` or `embed`) and `pid`; problems contain `code`, `message`, and `details`. After fixing Markdown, run a refreshing command to update its validation findings.
 
+### Explicit indexing
+
+`letopis index` publishes the current Markdown changes and returns a revision, publication flag, and updated/removed/invalid file counts. `--verify` checks all effective source snapshot closures. `--full` forces a costly reparse and publication, even without changes, and includes that verification. The flags may be combined. Provide `{"paths":["letopis/cache"]}` on stdin to publish only owner files under a directory; rows and removals outside it stay untouched. An empty or omitted `paths` list covers all candidates. `check` reports findings; its paths filter findings rather than the refresh.
+
 ### Rebuild: `index --full`
 
 Input: `{}`. Reparses the corpus, audits effective source snapshots, and rebuilds the knowledge and full-text index. Example output:
@@ -346,7 +363,31 @@ Input: `{}`. Reparses the corpus, audits effective source snapshots, and rebuild
 {"ok":true,"result":{"revision":2,"published":true,"files_updated":3,"files_removed":0,"invalid_files_updated":0}}
 ```
 
-Use it for a deliberate rebuild; routine edits only need the next refreshing command. It preserves declared source bases and does not wait for embeddings or confirm claims against changed sources. Run `check` afterward to review findings.
+Use it for a deliberate rebuild; routine edits only need the next refreshing command. It preserves declared source bases. It neither requests embeddings nor confirms claims against changed sources. Run `check` afterward to review findings.
+
+### Compute document vectors: `embed`
+
+Only `letopis embed` sends indexed document text to the configured embedding provider.
+The command accepts an empty JSON object and runs synchronously. The older spelling
+`letopis embed --drain` has the same behavior. Other CLI commands never start it.
+
+```sh
+letopis index
+letopis embed
+letopis status
+```
+
+`index` publishes Markdown changes for graph and full-text search. `embed` works from
+the published index without refreshing it. It checks the current text before sending
+it and skips outdated entries. It considers **all** eligible documents, including
+those outside the most recent `index` request's `paths`. Existing vectors can be reused.
+
+A successful command returns `{"ok":true,"result":{}}`. The same response is possible
+when embeddings are disabled, the configuration is unavailable, no work remains,
+or another worker holds `embed.lock`. Inspect `embedding_backlog`, `embedding_failed`
+and `problems` in `status` to verify coverage. A provider failure can consume an attempt
+without failing the command. A changed model can reset the vector cache when
+`embed`, `search` or `traverse` next checks its identity.
 
 ### View configuration: `config`
 
@@ -361,7 +402,7 @@ Input: `{}`. Returns the current configuration without changing it, or `{"ok":tr
 <details>
 <summary><strong>Cancel a running command</strong></summary>
 
-Send Ctrl-C (SIGINT) to your own running `search`, `traverse`, `inspect`, `check`, `diff`, or `index` command. Cancellation returns the `cancelled` error shown above and exit status `1`. Work already published may remain; inspect status or retry. Background embedding work may finish independently.
+Send Ctrl-C (SIGINT) to your own running `search`, `traverse`, `inspect`, `check`, `diff`, or `index` command. Cancellation returns the `cancelled` error shown above and exit status `1`. Work already published may remain; inspect status or retry. An independent `letopis embed` process can continue. Interrupting `embed` itself uses the default signal action without a JSON response. A reserved attempt remains counted.
 
 </details>
 
@@ -395,7 +436,7 @@ The next `check`, `diff`, `search`, `traverse`, `inspect` or `index` refresh app
 settings and removes excluded owners from the index. Scoped indexing changes only
 selected owners. Surviving external source bindings remain readable even when the
 source path is excluded from knowledge discovery. `config`, `status`, `init` and
-internal drain do not refresh membership. Discovery changes preserve embedding
+`embed` do not refresh membership. Discovery changes preserve embedding
 identity and state for retained hashes.
 
 Malformed or unreadable discovery inputs stop refresh and preserve the previous
@@ -419,12 +460,8 @@ Full-text search works with embeddings disabled. To enable semantic search, edit
 }
 ```
 
-Replace the model name with one available in your Ollama instance. OpenAI-compatible embedding endpoints are also supported. Letopis does not install models or start providers. Foreground operations may start background embedding work; use `status` to observe progress. `max_retries` counts retries after the initial attempt, so `0` permits one attempt. Setting `enabled:false` pauses embeddings while preserving existing vectors and retry state.
+Replace the model name with one available in your Ollama instance. OpenAI-compatible embedding endpoints are also supported. Letopis does not install models or start providers. Run `letopis embed` to compute document vectors explicitly. Use `letopis status` to observe progress. `max_retries` counts retries after the initial attempt, so `0` permits one attempt. Setting `enabled:false` pauses embeddings while preserving existing vectors and retry state.
 
 ## License
 
 [MIT](LICENSE).
-
-### Explicit indexing
-
-`letopis index` publishes the current Markdown changes and returns a revision, publication flag, and updated/removed/invalid file counts. `--verify` checks all effective source snapshot closures. `--full` forces a costly reparse and publication, even without changes, and includes that verification. The flags may be combined. Provide `{"paths":["letopis/cache"]}` on stdin to publish only owner files under a directory; rows and removals outside it stay untouched. An empty or omitted `paths` list covers all candidates. `check` reports findings; its paths filter findings rather than the refresh.
