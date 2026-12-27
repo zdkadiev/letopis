@@ -1,5 +1,9 @@
 # Letopis #123 — Multi-query search Implementation Plan
 
+> Этот документ описывает исходную реализацию на `fc379151`. Отдельное
+> [предложение по параллельному поиску](../specs/2026-12-27-issue-123-parallel-queries.md) меняет границы чтения и
+> состав задач. Исходные решения и измерения сохранены для сравнения.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Один вызов `search` принимает несколько формулировок и возвращает точный глобальный Top-K уникальных ссылок.

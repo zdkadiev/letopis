@@ -256,6 +256,8 @@ Send one or more independent search strings in `queries`. For one string, use `{
 
 Full-text search matches **any** Unicode letter or number token. For example, `retry budget` can find a note containing only `retry`. Punctuation separates words. Words such as `AND`, `OR` and `NEAR` are literal. A string without tokens skips both matching and inference. If the model fails for one string, its text matches and the semantic results for other strings still count. Check `status` for the latest model failure.
 
+Search refreshes the index once. Up to two tasks each read their own full-text and semantic matches. A later task can use vectors added by the background indexer. If a task sees a different knowledge revision, the command returns an error so that links from different revisions cannot be mixed.
+
 The optional positive integer `limit` defaults to 100 and is capped at 100. It applies once to the final list of unique links. No string has a reserved quota. Filters apply before ranking each complete list by BM25 or cosine distance. Weighted reciprocal rank fusion sums `0.425 / (5 + text_rank)` and `(1 - 0.425) / (5 + semantic_rank)` across all strings and available channels, starting each rank at 1. Higher scores come first, with exact ties ordered by element ID.
 
 Optional `filters` accepts `needs_recheck` (a boolean), `sources` (source addresses), and `source_revisions` (complete Git tree OIDs). For example, find knowledge that needs review:
