@@ -66,3 +66,42 @@ helper.
 [Graph read interface](../../src/service/mod.rs "letopis:type=external;path=src/service/mod.rs")
 
 [Component boundaries](../architecture/component-boundaries.md#component-boundaries "letopis:type=related_to;path=letopis/architecture/component-boundaries.md#component-boundaries")
+
+[Reviewing changes with Letopis](repository-conventions.md#developing-with-letopis "letopis:type=related_to;path=letopis/development/repository-conventions.md#developing-with-letopis")
+
+## How agents use Letopis during development and review {#developing-with-letopis}
+<!-- letopis: {"created_at":1798399851,"source_snapshot":"ade8650b877f6576db79b7c54b8532324a1900ea"} -->
+
+When developing Letopis itself, search repository knowledge with the
+bundled skill and the CLI built from the checkout under review.
+An installed release may expect a different request format. For example,
+`search` requires a `queries` array even for a single search phrase.
+Before changing search ranking, try this from the initialized Git root.
+
+```sh
+printf '%s\n' '{"queries":["How does search combine multiple strings?","weighted reciprocal rank fusion","SearchService"]}' |
+  cargo run --quiet --locked --offline --bin letopis -- search
+```
+
+Follow related notes with `traverse` and read the selected claims and sources
+from the tree returned by `inspect`. Revisit them as the change develops.
+
+Run `letopis check` and `letopis diff` without filters. Set `from` to the
+merge base with the target branch. Inspect both `result.problems` arrays
+and the changed source hunks even on exit 0. A note may already match
+its saved source snapshot, leaving the default diff empty even though
+the branch changed the source.
+
+At task completion, use the skill's `propose` action for reusable findings
+and `capture` for the user's selections. Verify the source bytes and repeat
+both checks after editing the notes.
+
+[Agent workflow](../../AGENTS.md#L175-L184 "letopis:type=external;path=AGENTS.md#L175-L184")
+
+[Review scope](../../skills/letopis/references/review.md#L17-L36 "letopis:type=external;path=skills/letopis/references/review.md#L17-L36")
+
+[Search input](../../src/cli/help.rs#L141-L152 "letopis:type=external;path=src/cli/help.rs#L141-L152")
+
+[Ranking across queries](../architecture/search-pipeline.md#request-bounds "letopis:type=related_to;path=letopis/architecture/search-pipeline.md#request-bounds")
+
+[Check findings](../architecture/cli-observation.md#check-findings "letopis:type=related_to;path=letopis/architecture/cli-observation.md#check-findings")
