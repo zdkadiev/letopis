@@ -9,14 +9,16 @@ pub use error::{
     CommandError, CommandErrorKind, CommandProblem, CommandResult, Diagnostic, DiagnosticKind,
     DocumentError, DocumentErrorKind, DocumentResult, EmbeddingError, EmbeddingErrorKind,
     EmbeddingFailure, EmbeddingResult, FileError, FileErrorKind, FileResult, GitError, GitResult,
-    GitRevisionError, ProcessError, ProcessResult, QueryError, ServiceError, ServiceErrorKind,
-    ServiceResult, SnapshotError, SnapshotErrorKind, StorageError, StorageErrorKind, StorageResult,
+    GitRevisionError, ProcessError, ProcessResult, QueryEmbeddingGroupError, QueryError,
+    ServiceError, ServiceErrorKind, ServiceResult, SnapshotError, SnapshotErrorKind, StorageError,
+    StorageErrorKind, StorageResult,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
     num::{NonZeroU32, NonZeroUsize},
     os::fd::OwnedFd,
     path::Path,
+    sync::Arc,
     time::Duration,
 };
 
@@ -277,7 +279,7 @@ pub trait FileLocker {
 /// that leaves a transaction active disables later scopes on that owner.
 /// Observation-only owners cannot write; absent status skips its callback
 /// without opening a connection or creating a durable file.
-pub trait CacheDatabase: StorageRead + GraphRead {
+pub trait CacheDatabase: StorageReader + GraphReader {
     /// Verifies a use case's entry requirement without opening a transaction.
     ///
     /// An incompatible active scope becomes rollback-only, even if the caller catches the
@@ -613,16 +615,17 @@ pub use types::{
     GraphNodeKey, GraphNodeRef, HeldLock, InspectedElement, Inspection, KnowledgeMetadata,
     KnowledgeProvenance, LockName, NeighborCursor, NeighborDirection, NeighborPageRequest,
     NodeMetadata, ParsedElement, ParsedFile, ProvenanceIssue, ProvenanceObservation,
-    ProvenanceRequest, ProviderKind, QueryEmbedding, QueryEmbeddingRequest, RecheckFilter,
-    RefreshOutcome, ResolvedRevision, SearchFilters, SearchFlag, SearchLink, SearchRequest,
-    SnapshotEntry, SnapshotFile, SnapshotFileContent, SnapshotState, SourceAvailability,
-    SourceMetadata, SourceObservation, SourceRevisionComparison, SourceRevisionRequest,
-    StatusReport, StoredNode, StoredVectorKey, TextMatch, TransactionRequirement, Traversal,
-    TraversalDirection, TraversalLink, TraversalMode, TraversalRequest, VectorMatch, VectorOutcome,
+    ProvenanceRequest, ProviderKind, QueryEmbedding, QueryEmbeddingGroup, QueryEmbeddingRequest,
+    RecheckFilter, RefreshOutcome, ResolvedRevision, SearchFilters, SearchFlag, SearchLink,
+    SearchRequest, SnapshotEntry, SnapshotFile, SnapshotFileContent, SnapshotState,
+    SourceAvailability, SourceMetadata, SourceObservation, SourceRevisionComparison,
+    SourceRevisionRequest, StatusReport, StoredNode, StoredVectorKey, TextMatch,
+    TransactionRequirement, Traversal, TraversalDirection, TraversalLink, TraversalMode,
+    TraversalRequest, VectorMatch, VectorOutcome,
 };
 pub(crate) use types::{
     GENERATED_CONFIG, GENERATED_IGNORE, MAX_DIMENSIONS, MAX_SEARCH_LIMIT, MIN_DIMENSIONS,
-    NEIGHBOR_PAGE_QUANTUM,
+    NEIGHBOR_PAGE_QUANTUM, QueryEncoder, QueryOutcome,
 };
 mod background_runner;
 mod check;
@@ -630,6 +633,8 @@ mod configuration;
 mod diff;
 mod document_refresher;
 mod embedding;
+mod embedding_drain;
+mod embedding_index;
 mod graph;
 mod graph_diagnostics;
 mod init;
@@ -649,6 +654,7 @@ pub(crate) use diff::DiffService;
 /// Cache refresh implementation and its caller-owned collaborator bundle.
 pub(crate) use document_refresher::DocumentRefreshService;
 pub(crate) use embedding::EmbeddingService;
+pub(crate) use embedding_index::EmbeddingIndexService;
 pub(crate) use graph::GraphService;
 pub(crate) use graph_diagnostics::GraphDiagnosticsService;
 pub(crate) use init::InitService;
@@ -693,7 +699,7 @@ pub trait GraphDiagnostics {
 /// remote addresses are never fetched. Reads do not refresh, reopen storage,
 /// publish metadata, change vector state or create a Git snapshot.
 pub trait SourceReader {
-    /// Returns current bytes or typed availability for one source.
+    /// Returns metadata and availability for one source.
     ///
     /// Unknown addresses and knowledge nodes return `None` without filesystem I/O.
     /// A local observation has no cross-file or historical snapshot guarantee.
@@ -834,7 +840,7 @@ pub trait SnapshotRefsUpdater {
 /// limit. No complete node metadata is decoded for neighbor enumeration.
 /// A cursor sequence fixes node, direction, mode and types. Only an empty page
 /// ends a stream; a short nonempty page does not guarantee exhaustion.
-pub trait GraphRead {
+pub trait GraphReader {
     /// Returns the node for one normalized identity.
     ///
     /// The stored classification resolves the identity.
@@ -887,7 +893,7 @@ pub trait GraphWalk {
 ///
 /// Every implementation answers all methods from one consistent view, so results
 /// never mix revisions, and never modifies stored data.
-pub trait StorageRead {
+pub trait StorageReader {
     /// Returns the count of distinct non-source knowledge search hashes.
     ///
     /// The active cache scope supplies the count.
@@ -1037,24 +1043,19 @@ pub trait StorageRead {
     /// # Errors
     /// Reports an internal error for I/O or malformed persisted values.
     fn files_get(&self) -> StorageResult<Vec<FileRow>>;
+
     /// Selects knowledge matching any literal search token in the current read scope.
     ///
     /// # Arguments
     ///
     /// * `tokens` — Literal terms without query syntax. Each must be nonempty and contain no zero byte.
-    /// * `limit` — Maximum number of hits to select before filtering and fusion.
     ///
     /// # Returns
-    /// At most `limit` hits ordered by BM25 score then identity, or no hits for an empty slice.
-    /// Only selected rows are decoded.
+    /// All hits ordered by BM25 score then identity, or no hits for an empty slice.
     ///
     /// # Errors
     /// Reports an invalid request for an invalid token or an internal error for a failed read.
-    fn text_index_get_by_any_token(
-        &self,
-        tokens: &[&str],
-        limit: NonZeroUsize,
-    ) -> StorageResult<Vec<TextMatch>>;
+    fn text_index_get_by_any_token(&self, tokens: &[&str]) -> StorageResult<Vec<TextMatch>>;
 
     /// Returns the vector stored under one search hash.
     ///
@@ -1073,17 +1074,19 @@ pub trait StorageRead {
         expected: &Sha256,
         search_hash: &Sha256,
     ) -> StorageResult<VectorOutcome<Option<Vec<f32>>>>;
-    /// Selects at most `limit` current knowledge hits ordered by cosine distance then identity.
+
+    /// Selects all current knowledge hits by cosine distance then identity.
     ///
-    /// Native matching, joins, ordering and the knowledge-row limit execute in `SQLite`.
-    /// Unreferenced vectors consume no returned slots; only selected rows are decoded.
+    /// Unreferenced vectors do not participate. Shared vectors yield one hit per identity.
     ///
     /// # Arguments
     ///
     /// * `expected` — Configuration identity the vector index must match.
     /// * `query` — Query vector used for native cosine search.
     /// * `dimensions` — Expected length of `query` and of the indexed vectors.
-    /// * `limit` — Maximum number of knowledge hits to select.
+    ///
+    /// # Returns
+    /// All current matches, or `ConfigChanged` if the configuration identity differs.
     ///
     /// # Errors
     /// Rejects invalid query vectors or reports database/integrity failures.
@@ -1092,7 +1095,6 @@ pub trait StorageRead {
         expected: &Sha256,
         query: &[f32],
         dimensions: usize,
-        limit: NonZeroUsize,
     ) -> StorageResult<VectorOutcome<Vec<VectorMatch>>>;
 
     /// Returns durable attempts and the latest failure for one search hash.
@@ -1487,6 +1489,144 @@ pub trait Embedder {
         &mut self,
         request: QueryEmbeddingRequest<'_>,
     ) -> EmbeddingResult<QueryEmbedding>;
+
+    /// Returns the number of texts search can submit together.
+    ///
+    /// # Returns
+    ///
+    /// A positive group size. Sequential implementations process one text at a time.
+    fn get_query_parallelism(&self) -> NonZeroUsize {
+        NonZeroUsize::MIN
+    }
+
+    /// Computes transient vectors without publishing diagnostics.
+    ///
+    /// The cache may have an active read. The vector database must be inactive.
+    /// No write spans inference. The configuration is neither reread nor reset.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` — Captured model and provider settings.
+    /// * `dimensions` — Native vector dimensions in the pinned view, if established.
+    /// * `texts` — Query texts in search order, each sent at most once.
+    ///
+    /// # Returns
+    ///
+    /// One position per text and the last safe failure in input order. Invalid provider
+    /// settings or an identity change make this and all subsequent groups unavailable.
+    ///
+    /// # Errors
+    ///
+    /// Reports incompatible transaction scopes, worker startup, storage and clock failures.
+    /// A failure after inference retains the last known provider diagnostic for publication.
+    fn embed_query_group(
+        &mut self,
+        config: &EmbeddingConfig,
+        dimensions: Option<NonZeroUsize>,
+        texts: &[&str],
+    ) -> Result<QueryEmbeddingGroup, QueryEmbeddingGroupError>;
+
+    /// Publishes one query diagnostic in a separate guarded vector transaction.
+    ///
+    /// The cache may have an active read. The vector database must be inactive.
+    ///
+    /// # Arguments
+    ///
+    /// * `identity` — Captured model identity for the completed attempts.
+    /// * `failure` — Last safe failure in search order, or `None` to clear after full success.
+    ///
+    /// # Returns
+    ///
+    /// `Current` after publication or `ConfigChanged` without modifying another model's diagnostic.
+    ///
+    /// # Errors
+    ///
+    /// Reports incompatible transaction scopes and storage errors.
+    fn publish_query_result(
+        &mut self,
+        identity: &Sha256,
+        failure: Option<&QueryError>,
+    ) -> EmbeddingResult<VectorOutcome<()>>;
+}
+
+/// Reads both complete search rankings in one query's pinned transaction.
+/// The worker verifies the knowledge revision before using either index.
+pub(crate) trait SearchIndexReader: Send {
+    /// Pins the knowledge revision and vector identity for one query using [`CacheDatabase::with_read_tx`].
+    fn with_read_tx<T, E, F>(&self, operation: F) -> Result<T, TransactionError<E>>
+    where
+        F: FnOnce() -> Result<T, E>;
+
+    /// Reads the pinned revision as specified by [`StorageReader::project_get_by_id`].
+    fn project_get_by_id(&self) -> StorageResult<u64>;
+
+    /// Reads all text matches as specified by [`StorageReader::text_index_get_by_any_token`].
+    fn text_index_get_by_any_token(&self, tokens: &[&str]) -> StorageResult<Vec<TextMatch>>;
+
+    /// Reads all vector matches as specified by [`StorageReader::vector_index_get_by_vector`].
+    fn vector_index_get_by_vector(
+        &self,
+        expected: &Sha256,
+        query: &[f32],
+        dimensions: usize,
+    ) -> StorageResult<VectorOutcome<Vec<VectorMatch>>>;
+}
+
+/// Resolves the active model before a search or traversal pins its cache read.
+pub(crate) trait EmbeddingReadiness {
+    /// Resolves configuration and prepares the matching vector index before the read begins.
+    fn prepare_model(&mut self) -> EmbeddingResult<ConfigState>;
+}
+
+/// Only the query operations needed by search.
+pub(crate) trait SearchEmbeddings: EmbeddingReadiness {
+    /// Limits concurrent query tasks, including tasks that use only text search.
+    fn get_query_parallelism(&self) -> NonZeroUsize {
+        NonZeroUsize::MIN
+    }
+
+    /// Publishes one guarded diagnostic under the [`Embedder::publish_query_result`] contract.
+    fn publish_query_result(
+        &mut self,
+        identity: &Sha256,
+        failure: Option<&QueryError>,
+    ) -> EmbeddingResult<VectorOutcome<()>>;
+
+    /// Checks the current model before dispatching the group.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` — Model captured for this invocation.
+    /// * `dimensions` — Expected size of every successful vector.
+    ///
+    /// # Returns
+    /// A thread-safe model call, or `None` if the model changed.
+    ///
+    /// # Errors
+    /// Reports incompatible transaction scopes or a failed configuration read.
+    fn prepare_query_group(
+        &mut self,
+        config: &EmbeddingConfig,
+        dimensions: NonZeroUsize,
+    ) -> EmbeddingResult<Option<Arc<QueryEncoder>>>;
+
+    /// Checks the model again and selects the last provider error in text order.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` — Model used for inference.
+    /// * `outcomes` — Completed attempts in submission order, including failed attempts.
+    ///
+    /// # Returns
+    /// The accepted group, or an unavailable group when the model changed.
+    ///
+    /// # Errors
+    /// Returns an interruption and the last known diagnostic, if any.
+    fn build_query_group(
+        &self,
+        config: &EmbeddingConfig,
+        outcomes: Vec<QueryOutcome>,
+    ) -> Result<QueryEmbeddingGroup, QueryEmbeddingGroupError>;
 }
 
 /// Compares local sources referenced by the current published knowledge corpus.
@@ -1585,18 +1725,29 @@ pub trait ConfigReader {
 
 /// Consistent metadata-only hybrid knowledge search.
 pub trait Searcher {
-    /// Returns search links from one refreshed pinned revision.
+    /// Returns search links from one refreshed knowledge revision.
     ///
-    /// Live knowledge and source freshness are observed. Source bindings and metadata share the
-    /// ranking view; live bytes are observed separately. Flags are deduplicated X-1 values and
-    /// links contain no source text or excerpts.
+    /// Each text has its own read transaction. Later texts can include newly published
+    /// vectors for the same model. All knowledge metadata comes from the same revision.
+    ///
+    /// Each distinct text containing a Unicode letter or number contributes its complete
+    /// filtered rankings. Other nonblank texts contribute nothing and skip the provider.
+    /// A provider failure drops only the affected semantic ranking. The final limit
+    /// applies once after combining scores. Live freshness is observed separately.
     ///
     /// # Arguments
     ///
-    /// * `request` — Query, result limit and normalized filters.
+    /// * `request` — Independent search strings, final result limit and normalized filters.
+    ///
+    /// # Returns
+    ///
+    /// Unique links ordered by decreasing score and then by element identifier.
     ///
     /// # Errors
-    /// Reports refresh, storage, integrity or non-configuration filesystem failures.
+    ///
+    /// An empty list or a blank text yields `InvalidRequest` before refresh or provider
+    /// access. Reports cancellation, revision validation, refresh, storage, integrity and
+    /// file failures. A different knowledge revision in a worker aborts the whole search.
     fn search(&mut self, request: &SearchRequest) -> CommandResult<Vec<SearchLink>>;
 }
 
@@ -1692,6 +1843,10 @@ pub trait Traverser {
     /// partial output. The pinned view is released on every return path.
     fn traverse(&mut self, request: &TraversalRequest) -> CommandResult<Traversal>;
 }
+
+/// Earlier public names remain available to existing Rust callers.
+#[doc(hidden)]
+pub use {GraphReader as GraphRead, StorageReader as StorageRead};
 
 #[cfg(test)]
 #[path = "test_utils.rs"]

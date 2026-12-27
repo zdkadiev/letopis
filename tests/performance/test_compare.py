@@ -239,6 +239,74 @@ class ComparisonTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_equivalent_cases(first, second)
 
+    def test_search_equivalence_only_normalizes_the_single_query_field(self):
+        # Given: equivalent frozen requests using the two search protocols.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            fixture = prepare_fixture(root / "fixture", 60)
+            before = prepare_scenario(fixture, "search", root / "before")
+            after = prepare_scenario(fixture, "search", root / "after")
+            before["stdin"] = b'{"query":"000000","limit":10}'
+
+            # When / Then: the same search can be compared in either direction.
+            verify_equivalent_cases(before, after)
+            verify_equivalent_cases(after, before)
+
+            # When / Then: different strings, limits, extra fields or queries still invalidate the pair.
+            for request in [
+                {"queries": ["different"], "limit": 10},
+                {"queries": ["000000"], "limit": 1},
+                {"queries": ["000000", "second"], "limit": 10},
+                {"queries": ["000000"], "limit": 10, "filters": {}},
+                {"queries": ["000000"], "query": "000000", "limit": 10},
+            ]:
+                with self.subTest(request=request), self.assertRaisesRegex(ValueError, "stdin"):
+                    verify_equivalent_cases(before, dict(after, stdin=json.dumps(request).encode()))
+
+    def test_frozen_search_protocol_is_selected_independently_for_each_side(self):
+        # Given: the candidate predates the search rename but both builds emit check problems.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            _, before = _freeze(root / "before")
+            _, after = _freeze(root / "after", search_field="query")
+            args = _args(root, before)
+            args.after = Path(after["receipt"])
+            args.after_search_field = "query"
+            args.scenarios = ["search", "refresh_one"]
+            args.pairs = 1
+
+            # When: first publication, projection repair and measured queries use strict binaries.
+            result = run_comparison(args)
+
+            # Then: both builds accept the original and modified tokens in their own formats.
+            self.assertEqual(result["outcome"], "complete")
+            rows = [json.loads(line) for line in (args.evidence / "samples.jsonl").read_text().splitlines()]
+            self.assertEqual([row["name"] for row in rows if row["phase"] == "measured"],
+                             ["search", "search", "refresh_one", "refresh_one"])
+            self.assertTrue(all(row["validation"]["valid"] for row in rows))
+
+    def test_check_only_cli_campaign_initializes_two_query_only_builds(self):
+        # Given: two old releases require a scalar search string even for check-only setup.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            _, pin = _freeze(root, check_field="errors", search_field="query")
+            evidence = root / "comparison"
+            runner = Path(__file__).with_name("compare.py")
+            arguments = [sys.executable, "-B", str(runner), "--stage", "timings", "--pairs", "1",
+                         "--before", pin["receipt"], "--after", pin["receipt"], "--scenarios", "check",
+                         "--before-check-field", "errors", "--after-check-field", "errors",
+                         "--before-search-field", "query", "--after-search-field", "query",
+                         "--evidence", str(evidence)]
+
+            # When: the documented overrides are supplied to the comparison command.
+            completed = subprocess.run(arguments, capture_output=True, text=True, check=False)
+
+            # Then: publication succeeds on both sides and the check series completes.
+            self.assertEqual(completed.returncode, 0, completed.stderr + completed.stdout)
+            self.assertEqual(json.loads((evidence / "summary.json").read_text())["outcome"], "complete")
+            settings = json.loads((evidence / "manifest.json").read_text())["settings"]
+            self.assertEqual([settings["before_search_field"], settings["after_search_field"]], ["query", "query"])
+
     def test_independent_inspect_oracle_rejects_self_consistent_wrong_fragment(self):
         # Given: a real generated anchor and its oracle, frozen before invocation.
         with tempfile.TemporaryDirectory() as directory:
@@ -257,10 +325,11 @@ class ComparisonTests(unittest.TestCase):
         # Given: equivalent frozen binaries on either side of the check field rename.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            _, before = _freeze(root / "before", check_field="errors")
+            _, before = _freeze(root / "before", check_field="errors", search_field="query")
             _, after = _freeze(root / "after")
             args = _args(root, before)
             args.before_check_field = "errors"
+            args.before_search_field = "query"
             args.after = Path(after["receipt"])
             # When: two warmups and two measured pairs execute as fresh processes.
             result = run_comparison(args)
@@ -431,7 +500,7 @@ def _args(root, pin):
                            initial_timeout=5, stage_seconds=60, evidence=root / "comparison")
 
 
-def _freeze(root, bad=False, rustc="rustc test fixture", delay=0, check_field="problems"):
+def _freeze(root, bad=False, rustc="rustc test fixture", delay=0, check_field="problems", search_field="queries"):
     source = root / "source"
     (source / "src").mkdir(parents=True)
     (source / "src/main.rs").write_text("fn main() {}\n")
@@ -444,7 +513,7 @@ def _freeze(root, bad=False, rustc="rustc test fixture", delay=0, check_field="p
         binary = evidence / "product/letopis"
         binary.parent.mkdir()
         script = f"#!{sys.executable}\nimport time; time.sleep({delay})\n" + _CLI
-        script = script.replace("CHECK_FIELD", repr(check_field))
+        script = script.replace("CHECK_FIELD", repr(check_field)).replace("SEARCH_FIELD", repr(search_field))
         binary.write_text(script.replace("FINDINGS", '[{"code":"drift"}]' if bad else "[]"))
         binary.chmod(0o755)
         pin = {"executable": str(binary), "sha256": hash_file(binary),
@@ -468,7 +537,16 @@ if connection.execute('SELECT count(*) FROM nodes').fetchone()[0] == 0:
     connection.commit()
 connection.close()
 request = json.load(sys.stdin)
-result = {CHECK_FIELD: FINDINGS} if sys.argv[1] == 'check' else ([{'element_id': 'knowledge/part-0000.md#node-000000', 'flags': []}] if request.get('query') else [])
+if sys.argv[1] == 'check':
+    assert request == {}
+    result = {CHECK_FIELD: FINDINGS}
+else:
+    assert sys.argv[1] == 'search' and set(request) == {SEARCH_FIELD, 'limit'}
+    texts = [request['query']] if SEARCH_FIELD == 'query' else request['queries']
+    assert isinstance(texts, list) and len(texts) == 1
+    assert texts[0] in ('!!!', '000000', 'caseX000000')
+    assert request['limit'] == (1 if texts == ['!!!'] else 10)
+    result = [] if texts == ['!!!'] else [{'element_id': 'knowledge/part-0000.md#node-000000', 'flags': []}]
 print(json.dumps({'ok': not bool(FINDINGS), 'result': result}))
 '''
 

@@ -625,14 +625,14 @@ fn assert_shared_range_results(
 }
 
 fn search(repo: &ReadingRepo) -> Value {
-    invoke(repo, "search", br#"{"query":"needle","limit":10}"#)["result"].clone()
+    invoke(repo, "search", br#"{"queries":["needle"],"limit":10}"#)["result"].clone()
 }
 
 fn search_needing_recheck(repo: &ReadingRepo) -> Value {
     invoke(
         repo,
         "search",
-        br#"{"query":"needle","limit":10,"filters":{"needs_recheck":true}}"#,
+        br#"{"queries":["needle"],"limit":10,"filters":{"needs_recheck":true}}"#,
     )["result"]
         .clone()
 }

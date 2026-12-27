@@ -1,5 +1,5 @@
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead};
+use letopis::service::{CacheDatabase, StorageReader};
 mod support;
 use letopis::{
     domain::LineRange,
@@ -27,14 +27,14 @@ fn service_caps_direct_requests_at_one_hundred_results() {
         .unwrap()
         .search(&make_request("sqlite", 1000))
         .unwrap();
-    // Then: the effective limit caps both retrieval and the final response at 100.
+    // Then: the effective limit caps the final response at 100.
     assert_eq!(links.len(), 100);
     assert_eq!(links.first().unwrap().element_id.as_str(), "n000.md");
     assert_eq!(links.last().unwrap().element_id.as_str(), "n099.md");
 }
 
 #[test]
-fn restrictive_filter_does_not_refill_outside_sql_candidates() {
+fn eligible_tail_survives_limit_one() {
     // Given: the first lexical candidate has no sources; a lower candidate has one.
     let repo = ReadingRepo::new();
     repo.write_knowledge("a.md", "sqlite");
@@ -47,13 +47,14 @@ fn restrictive_filter_does_not_refill_outside_sql_candidates() {
         .filters
         .sources
         .insert(letopis::domain::SourceUri::parse("code.rs").unwrap());
-    // When: a source filter excludes the single SQL-selected candidate.
+    // When: a source filter excludes the lexical head at limit one.
     let links = wire_searcher(repo.get_root())
         .unwrap()
         .search(&request)
         .unwrap();
-    // Then: the service returns fewer hits rather than scanning/refilling the whole corpus.
-    assert!(links.is_empty());
+    // Then: the first eligible hit fills the single result slot.
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].element_id.as_str(), "b.md");
 }
 
 #[test]
@@ -106,8 +107,8 @@ fn fts_literals_work_on_native_tokenizer() {
     }
 }
 #[test]
-fn empty_query_never_calls_match_or_provider() {
-    // Given: an empty search expression and recorded dependencies.
+fn punctuation_never_calls_match_or_provider() {
+    // Given: punctuation-only texts and recorded dependencies.
     let repo = ReadingRepo::new();
     repo.write_knowledge("a.md", "sqlite");
     let server = HttpFixture::start(FixtureReply::Status {
@@ -121,8 +122,8 @@ fn empty_query_never_calls_match_or_provider() {
         .unwrap();
     repo.seed_vectors(&config, &[("a.md", &[1.0, 0.0])]);
     repo.write_knowledge("b.md", "new");
-    for query in ["", " * : () \" "] {
-        // When / Then: search processes the empty query; neither FTS matching nor the provider runs.
+    for query in ["!!!", " * : () \" "] {
+        // When / Then: search processes punctuation; neither FTS matching nor the provider runs.
         assert!(
             wire_searcher(repo.get_root())
                 .unwrap()
@@ -146,7 +147,7 @@ fn empty_query_never_calls_match_or_provider() {
 }
 #[test]
 fn search_uses_prepared_vectors_and_actual_query_client() {
-    // Given: text ranks a then b, while prepared vectors rank c then b.
+    // Given: text ranks a then b, while prepared vectors rank c then b then a.
     let repo = ReadingRepo::new();
     repo.write_knowledge("a.md", "sqlite sqlite sqlite");
     repo.write_knowledge("b.md", "sqlite plus padding words");
@@ -174,13 +175,13 @@ fn search_uses_prepared_vectors_and_actual_query_client() {
         .unwrap()
         .search(&make_request("sqlite, отсутствует!", 2))
         .unwrap();
-    // Then: the shared hit and semantic head win, and the provider sees the original query.
+    // Then: both overlaps beat the semantic head, and the provider sees the original query.
     assert_eq!(
         links
             .iter()
             .map(|x| x.element_id.as_str())
             .collect::<Vec<_>>(),
-        ["b.md", "c.md"]
+        ["b.md", "a.md"]
     );
     assert!(
         links
@@ -393,7 +394,7 @@ fn missing_vector_dimensions_skip_inference_and_shared_hashes_keep_distinct_ids(
     assert_eq!(server.take_requests().len(), 1);
 }
 #[test]
-fn malformed_persisted_knowledge_uri_is_decoded_only_inside_sql_limit() {
+fn malformed_persisted_knowledge_uri_in_tail_fails_limit_one() {
     // Given: two searchable elements with one persisted address corrupted.
     let repo = ReadingRepo::new();
     repo.write_knowledge("a.md", "sqlite sqlite sqlite");
@@ -412,20 +413,12 @@ fn malformed_persisted_knowledge_uri_is_decoded_only_inside_sql_limit() {
             .unwrap(),
         1
     );
-    // When: SQL selects the stronger valid hit with limit one.
-    let links = wire_searcher(repo.get_root())
-        .unwrap()
-        .search(&make_request("sqlite", 1))
-        .unwrap();
-    // Then: an unselected malformed URI is not decoded as a search candidate.
-    assert_eq!(links.len(), 1);
-    assert_eq!(links[0].element_id.as_str(), "a.md");
-    // When: the candidate pool includes the malformed lower-scoring hit.
+    // When: a single link is requested and the stronger hit is valid.
     let error = wire_searcher(repo.get_root())
         .unwrap()
-        .search(&make_request("sqlite", 2))
+        .search(&make_request("sqlite", 1))
         .unwrap_err();
-    // Then: selected corruption remains a safe internal error.
+    // Then: decoding the complete channel still reports the malformed address.
     assert_eq!(error.get_kind(), CommandErrorKind::InternalError);
 }
 #[test]
@@ -500,7 +493,6 @@ fn stale_only_vectors_allow_one_query_but_never_join_obsolete_hashes() {
                         &config.get_identity(),
                         &[1.0, 0.0],
                         2,
-                        NonZeroUsize::new(100).unwrap(),
                     ))
                 })
                 .unwrap()
@@ -512,7 +504,7 @@ fn stale_only_vectors_allow_one_query_but_never_join_obsolete_hashes() {
 fn make_request(query: &str, limit: usize) -> SearchRequest {
     SearchRequest {
         filters: Default::default(),
-        query: query.into(),
+        queries: vec![query.into()],
         limit: NonZeroUsize::new(limit).unwrap(),
     }
 }

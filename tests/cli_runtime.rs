@@ -33,7 +33,7 @@ fn early_rejection_keeps_its_error_receipt_after_stdin_closes() {
 
 #[test]
 fn malformed_requests_fail_before_service_directory_creation() {
-    // Given
+    // Given: malformed inputs and an uninitialized repository.
     let root = make_repository();
     for (args, input) in [
         (vec!["unknown"], "{}"),
@@ -43,15 +43,24 @@ fn malformed_requests_fail_before_service_directory_creation() {
         (vec!["inspect"], "{}"),
         (vec!["search", "extra"], "{}"),
         (vec!["search"], r#"["x",1]"#),
-        (vec!["search"], r#"{"query":"x","limit":1,"filters":[]}"#),
-        (vec!["search"], r#"{"query":"x","limit":1,"query":"y"}"#),
-        (vec!["search"], r#"{"query":"x","limit":1.0}"#),
-        (vec!["search"], r#"{"query":"x","limit":1e0}"#),
+        (vec!["search"], r#"{"query":"x"}"#),
+        (vec!["search"], r#"{"queries":[]}"#),
+        (vec!["search"], r#"{"queries":["x"," "]}"#),
         (
             vec!["search"],
-            r#"{"query":"x","limit":18446744073709551616}"#,
+            r#"{"queries":["x"],"limit":1,"filters":[]}"#,
         ),
-        (vec!["search"], r#"{"query":"x","limit":1} {}"#),
+        (
+            vec!["search"],
+            r#"{"queries":["x"],"limit":1,"queries":["y"]}"#,
+        ),
+        (vec!["search"], r#"{"queries":["x"],"limit":1.0}"#),
+        (vec!["search"], r#"{"queries":["x"],"limit":1e0}"#),
+        (
+            vec!["search"],
+            r#"{"queries":["x"],"limit":18446744073709551616}"#,
+        ),
+        (vec!["search"], r#"{"queries":["x"],"limit":1} {}"#),
         (vec!["traverse", "extra"], "{}"),
         (
             vec!["traverse"],
@@ -67,9 +76,9 @@ fn malformed_requests_fail_before_service_directory_creation() {
         ),
         (vec!["embed", "--drain"], "{\"extra\":1}"),
     ] {
-        // When
+        // When: the binary receives an invalid request.
         let output = invoke(root.path(), &args, input.as_bytes(), false);
-        // Then
+        // Then: the error precedes creation of any service directory.
         assert_error(&output, "invalid_request");
         assert!(!root.path().join(".letopis").exists());
     }
@@ -98,19 +107,19 @@ fn early_argv_rejection_preserves_response_after_closed_stdin() {
 
 #[test]
 fn nested_invalid_requests_do_not_initialize_repository_or_child() {
-    // Given
+    // Given: invalid requests sent from a nested directory.
     let root = make_repository();
     let nested = root.path().join("nested");
     fs::create_dir(&nested).unwrap();
     for (args, input, code) in [
         (
             vec!["search"],
-            r#"{"query":"x","limit":1,"filters":{"needs_recheck":null}}"#,
+            r#"{"queries":["x"],"limit":1,"filters":{"needs_recheck":null}}"#,
             "invalid_request",
         ),
         (
             vec!["search"],
-            r#"{"query":"x","limit":0}"#,
+            r#"{"queries":["x"],"limit":0}"#,
             "invalid_request",
         ),
         (
@@ -130,7 +139,7 @@ fn nested_invalid_requests_do_not_initialize_repository_or_child() {
             "invalid_request",
         ),
     ] {
-        // When / Then
+        // When / Then: each fails before initializing either directory.
         assert_error(&invoke(&nested, &args, input.as_bytes(), false), code);
         assert!(!root.path().join(".letopis").exists());
         assert!(!nested.join(".letopis").exists());

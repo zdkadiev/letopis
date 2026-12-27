@@ -3,7 +3,7 @@ use crate::support::{
     reading::ReadingRepo,
 };
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead};
+use letopis::service::{CacheDatabase, StorageReader};
 use letopis::{
     domain::{EdgeTarget, TreeOid},
     service::{KnowledgeMetadata, NodeMetadata, SourceMetadata},
@@ -20,7 +20,7 @@ use std::{
 const CACHE_TEMPLATE: &str = include_str!("../fixtures/markdown/thin_slice/cache.md.in");
 const FLOW_TEMPLATE: &str = include_str!("../fixtures/markdown/thin_slice/flow.md.in");
 const SOURCE: &[u8] = include_bytes!("../fixtures/markdown/thin_slice/cache.rs");
-const SEARCH: &[u8] = br#"{"query":"CacheScope","limit":10}"#;
+const SEARCH: &[u8] = br#"{"queries":["CacheScope"],"limit":10}"#;
 const USER_FILES: [&str; 6] = [
     ".git/HEAD",
     ".git/index",

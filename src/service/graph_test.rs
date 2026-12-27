@@ -6,8 +6,9 @@ use crate::{
     domain::{Edge, EdgeTarget, EdgeType, Graph, KnowledgeId, SourceUri},
     service::{
         CacheDatabase, CommandErrorKind, ElementAddress, GraphNeighbor, GraphNodeKey, GraphNodeRef,
-        GraphRead, GraphWalk, NeighborDirection, NeighborPageRequest, NodeMetadata, SourceMetadata,
-        StorageRead, StorageResult, TraversalDirection, TraversalMode, TraversalRequest,
+        GraphReader, GraphWalk, NeighborDirection, NeighborPageRequest, NodeMetadata,
+        SourceMetadata, StorageReader, StorageResult, TraversalDirection, TraversalMode,
+        TraversalRequest,
     },
 };
 use std::{
@@ -53,7 +54,7 @@ fn graph_services_join_the_same_cache_snapshot() {
 
 #[test]
 fn traverses_each_mode_and_direction_in_bfs_order() {
-    // Given
+    // Given: all traversal modes and directions on the same graph.
     let cases = [
         (
             TraversalMode::Relations,
@@ -102,26 +103,26 @@ fn traverses_each_mode_and_direction_in_bfs_order() {
         ),
     ];
     for (mode, direction, expected) in cases {
-        let read = GeneratedRead::build_fixed();
+        let graph_reader = GeneratedGraphReader::build_fixed();
         let mut request = make_request();
         request.mode = mode;
         request.direction = direction;
-        // When
-        let graph = traverse_graph(&read, &request).unwrap();
-        // Then
+        // When: the graph is traversed from a.md.
+        let graph = traverse_graph(&graph_reader, &request).unwrap();
+        // Then: the visited elements follow the expected breadth-first order.
         assert_eq!(get_ids(&graph), expected, "{mode:?}/{direction:?}");
     }
 }
 
 #[test]
 fn keeps_edge_budget_independent_from_node_budget() {
-    // Given
-    let read = GeneratedRead::build_fixed();
+    // Given: a single edge slot and room for every reachable node.
+    let graph_reader = GeneratedGraphReader::build_fixed();
     let mut request = make_request();
     request.edge_limit = NonZeroUsize::new(1);
-    // When
-    let graph = traverse_graph(&read, &request).unwrap();
-    // Then
+    // When: the edge budget is exhausted.
+    let graph = traverse_graph(&graph_reader, &request).unwrap();
+    // Then: all reachable nodes remain visible along with one edge.
     assert_eq!(
         graph
             .get_elements()
@@ -139,59 +140,59 @@ fn keeps_edge_budget_independent_from_node_budget() {
 
 #[test]
 fn includes_consumes_one_depth_step() {
-    // Given
-    let read = GeneratedRead::build_fixed();
+    // Given: a containment traversal with depth one.
+    let graph_reader = GeneratedGraphReader::build_fixed();
     let mut request = make_request();
     request.mode = TraversalMode::Containment;
     request.depth = 1;
-    // When
-    let graph = traverse_graph(&read, &request).unwrap();
-    // Then
+    // When: the first level is visited.
+    let graph = traverse_graph(&graph_reader, &request).unwrap();
+    // Then: only the direct child is returned.
     assert_eq!(get_ids(&graph), ["b.md"]);
 }
 
 #[test]
 fn validates_all_starts_even_at_depth_zero() {
-    // Given
-    let mut read = GeneratedRead::build_fixed();
-    read.expected_roots = 2;
+    // Given: one valid and one unknown start at depth zero.
+    let mut graph_reader = GeneratedGraphReader::build_fixed();
+    graph_reader.expected_roots = 2;
     let mut request = make_request();
     request.element_ids.insert(parse_address("unknown.md"));
     request.depth = 0;
-    // When
-    let error = traverse_graph(&read, &request).unwrap_err();
-    // Then
+    // When: the starts are resolved.
+    let error = traverse_graph(&graph_reader, &request).unwrap_err();
+    // Then: the unknown start fails before any neighbor read.
     assert_eq!(error.get_kind(), CommandErrorKind::NotFound);
-    assert_eq!(*read.resolved.borrow(), ["a.md", "unknown.md"]);
-    assert_eq!(read.page_calls.get(), 0);
+    assert_eq!(*graph_reader.resolved.borrow(), ["a.md", "unknown.md"]);
+    assert_eq!(graph_reader.page_calls.get(), 0);
 }
 
 #[test]
 fn returns_requested_empty_edges_after_validating_depth_zero() {
-    // Given
-    let read = GeneratedRead::build_fixed();
+    // Given: a valid start at depth zero with an edge budget.
+    let graph_reader = GeneratedGraphReader::build_fixed();
     let mut request = make_request();
     request.depth = 0;
     request.edge_limit = NonZeroUsize::new(5);
-    // When
-    let graph = traverse_graph(&read, &request).unwrap();
-    // Then
+    // When: the start is validated.
+    let graph = traverse_graph(&graph_reader, &request).unwrap();
+    // Then: empty edges are present without reading neighbors.
     assert!(graph.get_elements().is_empty());
     assert_eq!(graph.get_edges(), Some([].as_slice()));
-    assert_eq!(*read.resolved.borrow(), ["a.md"]);
-    assert_eq!(read.page_calls.get(), 0);
+    assert_eq!(*graph_reader.resolved.borrow(), ["a.md"]);
+    assert_eq!(graph_reader.page_calls.get(), 0);
 }
 
 #[test]
 fn stops_buffered_transitions_and_queries_at_node_cap() {
-    // Given
-    let read = GeneratedRead::build_fixed();
+    // Given: two node slots and more edge slots.
+    let graph_reader = GeneratedGraphReader::build_fixed();
     let mut request = make_request();
     request.limit = NonZeroUsize::new(2).unwrap();
     request.edge_limit = NonZeroUsize::new(20);
-    // When
-    let graph = traverse_graph(&read, &request).unwrap();
-    // Then
+    // When: the second neighbor fills the node budget.
+    let graph = traverse_graph(&graph_reader, &request).unwrap();
+    // Then: the first page suffices and expansion stops at the limit.
     assert_eq!(get_ids(&graph), ["code.rs", "b.md"]);
     let triples = get_triples(&graph);
     assert_eq!(
@@ -201,24 +202,25 @@ fn stops_buffered_transitions_and_queries_at_node_cap() {
             ("a.md", "b.md", "includes")
         ]
     );
-    assert_eq!(read.page_calls.get(), 1);
+    assert_eq!(graph_reader.page_calls.get(), 1);
 }
 
 #[test]
 fn previsits_multiple_starts_and_deduplicates_cycles_at_max_depth() {
-    // Given
-    let mut read = GeneratedRead::build_fixed();
-    read.expected_roots = 2;
+    // Given: two start nodes and a cycle at maximum depth.
+    let mut graph_reader = GeneratedGraphReader::build_fixed();
+    graph_reader.expected_roots = 2;
     let mut request = make_request();
     request.element_ids.insert(parse_address("c.md"));
     request.depth = u64::MAX;
-    // When
-    let graph = traverse_graph(&read, &request).unwrap();
-    // Then
+    // When: both starts are used for traversal.
+    let graph = traverse_graph(&graph_reader, &request).unwrap();
+    // Then: the result excludes both starts and suppresses repeated nodes.
     assert_eq!(get_ids(&graph), ["code.rs", "b.md", "d.md"]);
-    assert_eq!(*read.resolved.borrow(), ["a.md", "c.md"]);
+    assert_eq!(*graph_reader.resolved.borrow(), ["a.md", "c.md"]);
     assert_eq!(
-        read.expanded
+        graph_reader
+            .expanded
             .borrow()
             .iter()
             .filter(|key| **key == 1)
@@ -229,29 +231,29 @@ fn previsits_multiple_starts_and_deduplicates_cycles_at_max_depth() {
 
 #[test]
 fn terminates_includes_cycle_without_returning_start_twice() {
-    // Given
-    let mut read = GeneratedRead::build_fixed();
-    read.is_cyclic = true;
+    // Given: a cycle of containment edges with unbounded depth.
+    let mut graph_reader = GeneratedGraphReader::build_fixed();
+    graph_reader.is_cyclic = true;
     let mut request = make_request();
     request.mode = TraversalMode::Containment;
     request.depth = u64::MAX;
     request.limit = NonZeroUsize::MAX;
-    // When
-    let graph = traverse_graph(&read, &request).unwrap();
-    // Then
+    // When: the traversal follows the cycle.
+    let graph = traverse_graph(&graph_reader, &request).unwrap();
+    // Then: each descendant appears once and the start stays excluded.
     assert_eq!(get_ids(&graph), ["b.md", "c.md"]);
 }
 
 #[test]
 fn preserves_original_incoming_edges_and_considered_back_edges() {
-    // Given
-    let read = GeneratedRead::build_fixed();
+    // Given: incoming edges with a nonempty edge budget.
+    let graph_reader = GeneratedGraphReader::build_fixed();
     let mut request = make_request();
     request.direction = TraversalDirection::Incoming;
     request.edge_limit = NonZeroUsize::new(20);
-    // When
-    let graph = traverse_graph(&read, &request).unwrap();
-    // Then
+    // When: the traversal follows incoming links.
+    let graph = traverse_graph(&graph_reader, &request).unwrap();
+    // Then: each edge preserves its original orientation.
     assert_eq!(
         get_triples(&graph),
         [
@@ -260,43 +262,43 @@ fn preserves_original_incoming_edges_and_considered_back_edges() {
             ("c.md", "d.md", "z_custom_link")
         ]
     );
-    // Given
-    let read = GeneratedRead::build_fixed();
+    // Given: an outgoing traversal through a cycle.
+    let graph_reader = GeneratedGraphReader::build_fixed();
     request.direction = TraversalDirection::Outgoing;
     request.depth = u64::MAX;
-    // When
-    let graph = traverse_graph(&read, &request).unwrap();
-    // Then
+    // When: all reachable pages are consumed.
+    let graph = traverse_graph(&graph_reader, &request).unwrap();
+    // Then: the considered back edges are included.
     assert_eq!(graph.get_edges().unwrap().len(), 7);
     assert!(get_triples(&graph).contains(&("d.md", "a.md", "z_custom_link")));
 }
 
 #[test]
 fn intersects_open_types_and_omits_edges_when_not_requested() {
-    // Given
-    let read = GeneratedRead::build_fixed();
+    // Given: an edge type filter without an edge limit.
+    let graph_reader = GeneratedGraphReader::build_fixed();
     let mut request = make_request();
     request
         .edge_types
         .insert(EdgeType::parse("z_custom_link").unwrap());
-    // When
-    let graph = traverse_graph(&read, &request).unwrap();
-    // Then
+    // When: the filter is applied to neighbors.
+    let graph = traverse_graph(&graph_reader, &request).unwrap();
+    // Then: only matching nodes are returned without an edge list.
     assert_eq!(get_ids(&graph), ["c.md", "d.md"]);
     assert!(graph.get_edges().is_none());
 }
 
 #[test]
 fn merges_page_crossing_ties_without_skips_and_bounds_high_degree_reads() {
-    // Given
-    let read = GeneratedRead::build_star(100_000);
+    // Given: a high-degree node with ties across pages.
+    let graph_reader = GeneratedGraphReader::build_star(100_000);
     let mut request = make_request();
     request.direction = TraversalDirection::Both;
     request.limit = NonZeroUsize::new(35).unwrap();
     request.edge_limit = NonZeroUsize::new(100);
-    // When
-    let graph = traverse_graph(&read, &request).unwrap();
-    // Then
+    // When: the traversal merges both directions up to 35 nodes.
+    let graph = traverse_graph(&graph_reader, &request).unwrap();
+    // Then: the first 35 nodes remain ordered and only four pages are read.
     assert_eq!(graph.get_elements().len(), 35);
     assert_eq!(graph.get_elements()[0].as_str(), "n00000.md");
     assert_eq!(graph.get_elements()[31].as_str(), "n00031.md");
@@ -310,76 +312,76 @@ fn merges_page_crossing_ties_without_skips_and_bounds_high_degree_reads() {
         get_triples(&graph)[1],
         ("n00000.md", "a.md", "z_custom_link")
     );
-    assert_eq!(read.page_calls.get(), 4);
+    assert_eq!(graph_reader.page_calls.get(), 4);
 }
 
 #[test]
 fn continues_short_nonempty_pages_until_the_node_cap() {
-    // Given
-    let mut read = GeneratedRead::build_star(100_000);
-    read.page_size = 7;
+    // Given: a reader returning seven neighbors per page.
+    let mut graph_reader = GeneratedGraphReader::build_star(100_000);
+    graph_reader.page_size = 7;
     let mut request = make_request();
     request.limit = NonZeroUsize::new(35).unwrap();
-    // When
-    let graph = traverse_graph(&read, &request).unwrap();
-    // Then
+    // When: the traversal requests 35 nodes.
+    let graph = traverse_graph(&graph_reader, &request).unwrap();
+    // Then: five short pages fill the entire budget.
     assert_eq!(graph.get_elements().len(), 35);
     assert_eq!(graph.get_elements()[34].as_str(), "n00034.md");
-    assert_eq!(read.page_calls.get(), 5);
+    assert_eq!(graph_reader.page_calls.get(), 5);
 }
 
 #[test]
 fn rejects_a_late_page_error_without_returning_partial_graph() {
-    // Given
-    let mut read = GeneratedRead::build_star(100_000);
-    read.fail_on_page = Some(2);
+    // Given: a reader that fails on page two.
+    let mut graph_reader = GeneratedGraphReader::build_star(100_000);
+    graph_reader.fail_on_page = Some(2);
     let mut request = make_request();
     request.limit = NonZeroUsize::new(35).unwrap();
-    // When
-    let error = traverse_graph(&read, &request).unwrap_err();
-    // Then
+    // When: the traversal requests more than one page.
+    let error = traverse_graph(&graph_reader, &request).unwrap_err();
+    // Then: the late failure aborts the whole operation.
     assert_eq!(error.get_kind(), CommandErrorKind::InternalError);
-    assert_eq!(read.page_calls.get(), 2);
+    assert_eq!(graph_reader.page_calls.get(), 2);
 }
 
 #[test]
 fn rejects_empty_typed_starts_without_any_read() {
-    // Given
-    let read = GeneratedRead::build_fixed();
+    // Given: a request without start nodes.
+    let graph_reader = GeneratedGraphReader::build_fixed();
     let mut request = make_request();
     request.element_ids.clear();
-    // When
-    let error = traverse_graph(&read, &request).unwrap_err();
-    // Then
+    // When: the traversal validates its request.
+    let error = traverse_graph(&graph_reader, &request).unwrap_err();
+    // Then: no identity is resolved and no page is read.
     assert_eq!(error.get_kind(), CommandErrorKind::InvalidRequest);
-    assert!(read.resolved.borrow().is_empty());
-    assert_eq!(read.page_calls.get(), 0);
+    assert!(graph_reader.resolved.borrow().is_empty());
+    assert_eq!(graph_reader.page_calls.get(), 0);
 }
 
 #[test]
 fn traversal_work_does_not_scale_with_unrelated_nodes_or_hub_degree() {
     for degree in [64, 100_000_000] {
-        // Given a lazy source: neither degree nor unrelated identities are collected.
-        let read = GeneratedRead::build_star(degree);
+        // Given: a lazy graph reader with either a small or a very large hub.
+        let graph_reader = GeneratedGraphReader::build_star(degree);
         let mut request = make_request();
         request.limit = NonZeroUsize::new(3).unwrap();
         request.edge_limit = NonZeroUsize::new(1);
         request.depth = u64::MAX;
-        // When.
-        let graph = traverse_graph(&read, &request).unwrap();
-        // Then identical literal output, independent edge cap and mid-page stop.
+        // When: the traversal requests three nodes and one edge.
+        let graph = traverse_graph(&graph_reader, &request).unwrap();
+        // Then: the same single page supplies the requested nodes and edge.
         assert_eq!(get_ids(&graph), ["n00000.md", "n00001.md", "n00002.md"]);
         assert_eq!(
             get_triples(&graph),
             [("a.md", "n00000.md", "z_custom_link")]
         );
-        assert_eq!(read.page_calls.get(), 1);
-        assert_eq!(*read.expanded.borrow(), [1]);
-        assert_eq!(*read.resolved.borrow(), ["a.md"]);
+        assert_eq!(graph_reader.page_calls.get(), 1);
+        assert_eq!(*graph_reader.expanded.borrow(), [1]);
+        assert_eq!(*graph_reader.resolved.borrow(), ["a.md"]);
     }
 }
 
-struct GeneratedRead {
+struct GeneratedGraphReader {
     degree: Option<usize>,
     page_size: usize,
     fail_on_page: Option<usize>,
@@ -390,7 +392,7 @@ struct GeneratedRead {
     expanded: RefCell<Vec<i64>>,
 }
 
-impl GeneratedRead {
+impl GeneratedGraphReader {
     fn build_fixed() -> Self {
         Self {
             degree: None,
@@ -429,7 +431,7 @@ impl GeneratedRead {
     }
 }
 
-impl GraphRead for GeneratedRead {
+impl GraphReader for GeneratedGraphReader {
     fn nodes_get_by_uri(&self, uri: &ElementAddress) -> StorageResult<Option<GraphNodeRef>> {
         self.resolved.borrow_mut().push(uri.as_str().to_owned());
         let key = match uri.as_str() {
@@ -612,10 +614,10 @@ fn generate_star_page(
 }
 
 fn traverse_graph(
-    read: &dyn GraphRead,
+    graph_reader: &dyn GraphReader,
     request: &TraversalRequest,
 ) -> crate::service::CommandResult<Graph> {
-    let mut discovery = super::Discovery::resolve_starts(read, request)?;
+    let mut discovery = super::Discovery::resolve_starts(graph_reader, request)?;
     discovery.walk(request)?;
     Ok(discovery.into_graph())
 }

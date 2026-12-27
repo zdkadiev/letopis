@@ -7,7 +7,7 @@ use super::{
     transaction::{self, State},
 };
 use crate::{
-    domain::{KnowledgeId, Sha256},
+    domain::{KnowledgeId, Sha256, ValueError},
     service::{
         EmbeddingFailure, EmbeddingWork, QueryError, StorageError, StorageErrorKind, StorageResult,
         StoredVectorKey, TransactionError, TransactionRequirement, VectorDatabase, VectorMatch,
@@ -16,7 +16,11 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params, params_from_iter};
 use sea_query::{Asterisk, Expr, ExprTrait, JoinType, OnConflict, Order, Query, SelectStatement};
-use std::{cell::Cell, num::NonZeroUsize};
+use std::{
+    cell::Cell,
+    collections::TryReserveError,
+    num::{NonZeroUsize, TryFromIntError},
+};
 
 // Pinned vec1 0.8: VEC1_CONFIG_NELEM and VEC1_VECSIZE_MIN/MAX in vendor/vec1/vec1.c.
 const NATIVE_DIMENSION_FIELD: i64 = 2;
@@ -674,32 +678,29 @@ pub(super) fn vector_index_get_nearest_by_vector(
     connection: &Connection,
     query: &[f32],
     dimensions: usize,
-    limit: NonZeroUsize,
 ) -> StorageResult<Vec<VectorMatch>> {
     let bytes = encode_vector(query, dimensions)?;
     let count = vector_keys_get(connection)?;
     if count == 0 {
         return Ok(Vec::new());
     }
-    vector_index_get_by_vector(connection, &bytes, count, limit)
+    vector_index_get_by_vector(connection, &bytes, count)
 }
 
-fn vector_keys_get(connection: &Connection) -> StorageResult<i64> {
+fn vector_keys_get(connection: &Connection) -> StorageResult<usize> {
     let (sql, values) = build_query(
         Query::select()
             .expr(Expr::col(Asterisk).count())
             .from((Schemas::Vec, VectorKeys::Table)),
     )?;
-    connection
-        .query_row(&sql, params_from_iter(values), |r| r.get(0))
-        .map_err(StorageError::from)
+    let count: i64 = connection.query_row(&sql, params_from_iter(values), |row| row.get(0))?;
+    usize::try_from(count).map_err(map_try_from_int_error_to_storage_error)
 }
 
 fn vector_index_get_by_vector(
     connection: &Connection,
     bytes: &[u8],
-    count: i64,
-    limit: NonZeroUsize,
+    key_count: usize,
 ) -> StorageResult<Vec<VectorMatch>> {
     let mut statement = connection.prepare(
         "select n.uri, k.search_hash, v.distance
@@ -707,49 +708,52 @@ fn vector_index_get_by_vector(
          join vec.vector_keys k on k.row_id = v.rowid
          join nodes n on n.search_hash = k.search_hash
          where n.kind <> ?3
-         order by v.distance, n.uri
-         limit ?4",
+         order by v.distance, n.uri",
     )?;
-    let rows = statement.query_map(
-        params![
-            bytes,
-            format!("{{K:{count}}}"),
-            SOURCE_KIND,
-            i64::try_from(limit.get()).map_err(|error| {
-                StorageError::new_with_cause(
-                    StorageErrorKind::InternalError,
-                    "invalid persisted storage value",
-                    error,
-                )
-            })?
-        ],
-        |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, f64>(2)?,
-            ))
-        },
-    )?;
-    rows.map(|row| {
-        let (id, search_hash, distance) = row?;
-        Ok(VectorMatch {
-            id: KnowledgeId::parse(&id).map_err(|_| {
-                StorageError::new(
-                    StorageErrorKind::InternalError,
-                    "invalid stored vector data",
-                )
-            })?,
-            search_hash: Sha256::parse(&search_hash).map_err(|_| {
-                StorageError::new(
-                    StorageErrorKind::InternalError,
-                    "invalid stored vector data",
-                )
-            })?,
-            distance,
-        })
-    })
-    .collect()
+    let mut rows = statement.query(params![bytes, format!("{{K:{key_count}}}"), SOURCE_KIND])?;
+    let mut matches = Vec::new();
+    while let Some(row) = rows.next()? {
+        let id = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+        let search_hash = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+        // Wait until joined rows exceed half the key count to avoid reserving
+        // for many orphan keys. Shared vectors may yield more rows than keys.
+        if matches.len() == key_count / 2 {
+            matches
+                .try_reserve_exact(key_count - matches.len())
+                .map_err(map_try_reserve_error_to_storage_error)?;
+        }
+        matches.push(VectorMatch {
+            id: KnowledgeId::parse(id).map_err(map_vector_value_error_to_storage_error)?,
+            search_hash: Sha256::parse(search_hash)
+                .map_err(map_vector_value_error_to_storage_error)?,
+            distance: row.get(2)?,
+        });
+    }
+    Ok(matches)
+}
+
+fn map_try_from_int_error_to_storage_error(error: TryFromIntError) -> StorageError {
+    StorageError::new_with_cause(
+        StorageErrorKind::InternalError,
+        "invalid vector key count",
+        error,
+    )
+}
+
+fn map_try_reserve_error_to_storage_error(error: TryReserveError) -> StorageError {
+    StorageError::new_with_cause(
+        StorageErrorKind::InternalError,
+        "cannot reserve vector matches",
+        error,
+    )
+}
+
+fn map_vector_value_error_to_storage_error(error: ValueError) -> StorageError {
+    StorageError::new_with_cause(
+        StorageErrorKind::InternalError,
+        "invalid stored vector data",
+        error,
+    )
 }
 
 fn encode_vector(vector: &[f32], dimensions: usize) -> StorageResult<Vec<u8>> {

@@ -29,7 +29,7 @@
 
 ## 1. Summary
 
-letopis — локальное CLI-приложение без постоянного процесса ([D-94](decisions.md#D-94)): каждый вызов — отдельный процесс, а embeddings считает отсоединённый процесс `letopis embed --drain`, который завершается, когда не осталось текстов без вектора. Агенты правят размеченные Markdown-документы напрямую ([D-93](decisions.md#D-93)); letopis их читает, проверяет и индексирует. Каждый вызов search/traverse/inspect/check перед ответом обнаруживает изменённые файлы и публикует их валидные изменения в граф/FTS под `flock` на `.letopis/index.lock`. Документы/Git — источник содержимого; служебная база — пересоздаваемый кэш (граф/FTS/строки files), векторы — в `.letopis/vectors.db` по search_hash ([D-91](decisions.md#D-91), [D-92](decisions.md#D-92)). Общие доменные правила отделены портами от Markdown, Git, базы и провайдера. Основные риски — стоимость обнаружения изменений на каждом вызове, корректность публикации по файлу при параллельных процессах и общий ресурсный бюджет; измерения ещё впереди.
+letopis — локальное CLI-приложение без постоянного процесса ([D-94](decisions.md#D-94)): каждый вызов — отдельный процесс. Только явная команда `letopis embed` вычисляет векторы знаний ([D-110](decisions.md#D-110)). Агенты правят размеченные Markdown-документы напрямую ([D-93](decisions.md#D-93)); letopis их читает, проверяет и индексирует. Каждый вызов search/traverse/inspect/check/diff перед ответом обнаруживает изменённые файлы и публикует их валидные изменения в граф/FTS под `flock` на `.letopis/index.lock`. Документы/Git — источник содержимого; служебная база — пересоздаваемый кэш (граф/FTS/строки files), векторы — в `.letopis/vectors.db` по search_hash ([D-91](decisions.md#D-91), [D-92](decisions.md#D-92)). Общие доменные правила отделены портами от Markdown, Git, базы и провайдера. Основные риски — стоимость обнаружения изменений на каждом вызове, корректность публикации по файлу при параллельных процессах и общий ресурсный бюджет; измерения ещё впереди.
 
 ## 2. Drivers
 
@@ -52,11 +52,11 @@ letopis — локальное CLI-приложение без постоянн�
 |---|---|---|---|---|
 | [D-2](decisions.md#D-2), [D-19](decisions.md#D-19) | Markdown/Git для содержимого; служебные проекции отдельно | Канонический текст в БД | Самодостаточный корпус и чтение известных снимков | FR-3, FR-18, FR-34 |
 | [D-93](decisions.md#D-93) | Агенты правят файлы напрямую; ID — путь или путь#якорь; ошибки по файлу | Запись только через apply с атомарными группами и откатом | Убирает протокол записи, журнал и восстановление | FR-3, FR-4, FR-6, FR-11…FR-13 |
-| [D-7](decisions.md#D-7), [D-71](decisions.md#D-71) | Граф/FTS публикуются до ответа; embeddings асинхронно | Ждать модель для ответа | Отказ модели не лишает графа/FTS | FR-13, FR-22, FR-27 |
+| [D-7](decisions.md#D-7), [D-71](decisions.md#D-71) | Граф/FTS публикуются до ответа, векторы документов вычисляет `embed` | Ждать модель для ответа | Отказ модели не лишает графа/FTS | FR-13, FR-22, FR-27 |
 | [D-91](decisions.md#D-91), [D-92](decisions.md#D-92) | БД — пересоздаваемый кэш; векторы в отдельном файле по search_hash | Невосстановимое состояние в БД | Ремонт = reindex, неизменные тексты не пересчитываются | FR-27, FR-29, C-9 |
 | [D-95](decisions.md#D-95) | Очередь embeddings выводится запросом: тексты без вектора; попытки в embed_failures | Таблица заданий с seq, отдельный брокер | Поздний результат безвреден по search_hash, синхронизировать нечего | FR-29, FR-30 |
 | [D-22](decisions.md#D-22) | Rust, SQLite, rusqlite, FTS5 contentless-delete, native vec1 | Исследованные Go-драйверы/расширения | Уже выбрано пользователем; R-1/R-2 не повторяются | C-4, NFR-4, NFR-5 |
-| [D-24](decisions.md#D-24), [D-94](decisions.md#D-94) | DDD/hexagonal внутри процесса; без постоянного worker, flock и фоновый drain | Постоянный worker с Unix socket | Модель в provider, WAL обслуживает читателей; IPC не даёт выигрыша | C-7, NFR-2, NFR-5 |
+| [D-24](decisions.md#D-24), [D-94](decisions.md#D-94) | DDD/hexagonal внутри процесса; без постоянного worker, flock и явный `embed` | Постоянный worker с Unix socket | Модель в provider, WAL обслуживает читателей; IPC не даёт выигрыша | C-7, NFR-2, NFR-5 |
 | [D-65](decisions.md#D-65), [D-66](decisions.md#D-66) | Нативный Ollama без усечения и совместимый API других серверов | Только совместимый endpoint | Сохранён запрет молчаливого усечения | FR-22, C-6 |
 | [D-95](decisions.md#D-95) | Диагностика — текущие проблемы, выводимые из files, запросов и embed_failures | Таблица ошибок с историей и очисткой | Нет жизненного цикла сообщений | FR-32, FR-33 |
 | [D-96](decisions.md#D-96) | Синхронный Rust-стек: ureq, pulldown-cmark, serde, signal-hook, vec1 внутри бинарника | tokio/reqwest, загружаемое расширение vec1 | Короткие процессы с блокирующими SQLite/flock; async ничего не сокращает; один файл поставки | C-4, C-10, NFR-5 |
@@ -65,7 +65,7 @@ letopis — локальное CLI-приложение без постоянн�
 
 | Concern | Choice | Decision | Resource / price check |
 |---|---|---|---|
-| Runtime и процессы | Rust; процесс на каждый вызов CLI и отсоединённый drain embeddings; синхронный std I/O без async runtime | [D-22](decisions.md#D-22), [D-94](decisions.md#D-94), [D-96](decisions.md#D-96) | Нет постоянного процесса; RAM/CPU вызовов и provider учитываются совместно |
+| Runtime и процессы | Rust; один процесс на каждый вызов CLI; синхронный std I/O без async runtime | [D-22](decisions.md#D-22), [D-94](decisions.md#D-94), [D-96](decisions.md#D-96) | Нет постоянного процесса; RAM/CPU вызовов и provider учитываются совместно |
 | Toolchain и платформы | Rust 1.95.0, edition 2024 (MSRV = закреплённая версия); macOS и Linux (glibc), arm64 и x86_64; Windows и NFS не поддерживаются | [D-96](decisions.md#D-96) | Проверено на macOS/Linux ARM64 (TK-1…TK-4); x86_64 — assumed до TK-43 |
 | Служебное хранение/поиск | SQLite через rusqlite `=0.40.2` с bundled SQLite; SeaQuery `=1.0.2` для обычных запросов ([D-100](decisions.md#D-100)); WAL/FULL, macOS fullfsync; FTS5; vec1 в `.letopis/vectors.db` (ATTACH) | [D-22](decisions.md#D-22), [D-92](decisions.md#D-92), [D-96](decisions.md#D-96) | R-1/R-2/R-6 — ограниченные пробы; vec1 в подключённом файле проверен TK-3 |
 | Поставка vec1 | `ext/vec1` закреплённого коммита компилируется build.rs (`cc`) в бинарник и регистрируется `sqlite3_auto_extension`; `load_extension` выключен | [D-96](decisions.md#D-96) | Один файл поставки; статическая сборка проверяется TK-9/TK-43 (TK-1 проверил отдельный файл vec1) |
@@ -75,22 +75,22 @@ letopis — локальное CLI-приложение без постоянн�
 | Markdown, JSON, хеши | `pulldown-cmark` (только разбор, байтовые диапазоны и `{#anchor}`); `serde`/`serde_json` со строгим вводом; `serde_json_canonicalizer` (JCS) для отпечатка config.json; `sha2` | [D-96](decisions.md#D-96) | Сериализатора Markdown нет: letopis не пишет корпус |
 | Git (X-3) | Локальная `gix =0.90.0`, SHA-1/SHA-256, без subprocess/helpers/filters/network | [D-96](decisions.md#D-96), уточнение 2026-10-31 | Историческая CLI-граница TK-8 заменена; Git нужен авторам и fixture/oracle workflow |
 | Координация процессов | `flock` на `.letopis/index.lock` и `.letopis/embed.lock` (std::fs::File::lock); argv разбирается std | [D-94](decisions.md#D-94), [D-96](decisions.md#D-96) | Блокировку держит ядро и снимает при завершении процесса; NFS не поддерживается |
-| Процессы и сигналы | `libc::setsid` и 0/1/2 → /dev/null для drain; `signal-hook`: на SIGINT поток печатает единственный ответ ok:false/`cancelled` (once-guard на stdout) и завершает процесс с exit 1 в любой точке — SQL-шаг, ожидание flock, локальное чтение Git-объекта, HTTP | [D-96](decisions.md#D-96) | Незафиксированная транзакция откатывается как после сбоя (WAL, TK-2), flock снимает ядро, зафиксированная публикация остаётся; у drain обработчика нет: завершение по умолчанию, ответа нет, attempts сохранены. Доказательства: TK-2, TK-4 (смерть по сигналу), [TK-6](checks/TK-6/review.md) (HTTP и согласование cancelled с exit 1); TK-29 — все команды и остальные точки ожидания |
+| Процессы и сигналы | У `embed` стандартная обработка сигналов. `signal-hook`: на SIGINT поток печатает единственный ответ ok:false/`cancelled` (once-guard на stdout) и завершает процесс с exit 1 в любой точке — SQL-шаг, ожидание flock, локальное чтение Git-объекта, HTTP | [D-96](decisions.md#D-96) | Незафиксированная транзакция откатывается как после сбоя (WAL, TK-2), flock снимает ядро, зафиксированная публикация остаётся; у drain обработчика нет: завершение по умолчанию, ответа нет, attempts сохранены. Доказательства: TK-2, TK-4 (смерть по сигналу), [TK-6](checks/TK-6/review.md) (HTTP и согласование cancelled с exit 1); TK-29 — все команды и остальные точки ожидания |
 
-Ни цена удалённого сервера, ни достаточность локального CPU/GPU не следуют из этой таблицы. Здесь не добавляются async runtime, ORM, брокер, HTTP-сервер, IPC или библиотека concurrency ([D-96](decisions.md#D-96)).
+Ни цена удалённого сервера, ни достаточность локального CPU/GPU не следуют из этой таблицы. Согласно [D-96](decisions.md#D-96), каждая поисковая строка с токенами получает задачу в ограниченном пуле `futures`. Задача выполняет вызов модели, FTS5 и vec1 на отдельном соединении. Основной поток применяет общие фильтры, объединяет ранги и публикует диагностику. Стек остаётся синхронным, без async runtime, ORM, брокера, HTTP-сервера и IPC.
 
 ## 4. Parts
 
 | ID | Part | Responsibility | Owns | Faces | Limits | Build / adopt / buy | Serves |
 |---|---|---|---|---|---|---|---|
-| B-1 | CLI-процесс | Разобрать команду, оформить JSON, выполнить init, запустить drain embeddings при текстах без вектора, координировать блокировки | E-9; M-4 текущего процесса | X-1 | До 10 одновременных процессов; нет численного L-n | build | FR-31, FR-36, NFR-1, NFR-2, NFR-5, C-1, C-7 |
+| B-1 | CLI-процесс | Разобрать команду, оформить JSON, выполнить init, выполнить `embed` по явному запросу, координировать блокировки | E-9; M-4 текущего процесса | X-1 | До 10 одновременных процессов; нет численного L-n | build | FR-31, FR-36, NFR-1, NFR-2, NFR-5, C-1, C-7 |
 | B-2 | Документы | Читать и проверять корпус (check), обнаруживать изменённые файлы, получать и закреплять Git-снимки, хранить ошибки файлов в строках files | E-1 (только чтение), E-2, E-10; M-3 проверки | X-3, X-4 | Общая RAM [D-35](decisions.md#D-35); E-10 по A-10/A-11, не лимит | build | FR-1…FR-6, FR-11…FR-13, FR-25, FR-28, FR-32…FR-35, NFR-1, NFR-2, NFR-4, NFR-5 |
 | B-3 | Индексирование | Подготовить/опубликовать граф/FTS по файлу, согласовать вложенную конфигурацию и disabled readiness, выполнить embeddings в drain | E-3, E-4, E-5, E-6, E-7, E-11; M-2, M-3 публикации | X-2 | A-1…A-5, очередь ≤ числа знаний; общая RAM [D-35](decisions.md#D-35) | build | FR-13, FR-17, FR-20, FR-22, FR-27…FR-32, NFR-4, NFR-5, NFR-6, C-6, C-9 |
 | B-4 | Поиск | Search/inspect/traverse по закреплённому состоянию с нужными фильтрами и flags | M-1 и временное состояние запроса; не владеет индексом | X-2 через общий порт; X-1 через B-1 | Цель прогретой секунды без обрезания; общий бюджет | build | FR-21…FR-26, FR-31, NFR-3, NFR-5, NFR-7, NFR-8 |
 | B-5 | Валидатор источников | Проверить основание знания и определить актуальность адресованных байтов | Только результат текущей проверки/чтения; без реестра/кэша | X-3 | Работа по адресованным файлам/диапазонам; общего L нет | build | FR-17…FR-20, FR-23, FR-24, NFR-5 |
 | B-6 | StateService | Собрать ревизию, блокировки, отставание векторов и текущие проблемы | Только временный ответ; долговечного журнала нет | X-1 через B-1 | Диагностика по A-10/A-11, без новых лимитов ответа | build | FR-32, FR-33, NFR-5 |
 
-Это роли модулей одного бинарника, не шесть сервисов: в каждом процессе CLI работают те из них, что нужны команде; drain-процесс использует B-3. Диагностика выводится из данных ([D-95](decisions.md#D-95)): ошибку файла пишет B-2 в строку files при публикации, ошибки embeddings — B-3 в embed_failures, висячие ссылки и циклы вычисляются запросом; общего порта с жизненным циклом нет. StateService ничего не сохраняет. E-11 логически принадлежит runtime embedding-адаптера B-3: значение остаётся в окружении процесса. Внешний provider владеет своей памятью, которая учитывается в бюджете локального режима.
+Это роли модулей одного бинарника, не шесть сервисов: в каждом процессе CLI работают те из них, что нужны команде; команда `embed` использует B-3. Диагностика выводится из данных ([D-95](decisions.md#D-95)): ошибку файла пишет B-2 в строку files при публикации, ошибки embeddings — B-3 в embed_failures, висячие ссылки и циклы вычисляются запросом; общего порта с жизненным циклом нет. StateService ничего не сохраняет. E-11 логически принадлежит runtime embedding-адаптера B-3: значение остаётся в окружении процесса. Внешний provider владеет своей памятью, которая учитывается в бюджете локального режима.
 
 В bounded context «Знания» один смысл вершин/метавершин/рёбер/includes; агрегат «Метаграф проекта» — граница проверки инвариантов, а не требование загрузить всё в RAM. Markdown-кодек отделён от чистых доменных правил, публикация и check используют те же правила. Services (внутренний слой) зависят от четырёх портов FileSystem, Storage, VersionControl, EmbeddingProvider, [D-98](decisions.md#D-98); порты объявляются из потребностей приложения; Git/БД/provider — адаптеры. Общие физические файлы (кэш + vectors.db) не позволяют части обходить инварианты владельца.
 
@@ -106,7 +106,7 @@ KISS, DRY и YAGNI обязательны для всего Letopis: всех т
 
 CLI-обработчики команд образуют отдельный входной слой (driving adapter). `cli/input.rs` разбирает argv и JSON в типизированный `Request`, `cli/help.rs` формирует справку и версию, `cli/response.rs` хранит типизированные результаты и предупреждения, `cli/output.rs` формирует вывод и код завершения. Сценарий и предметные проверки принадлежат сервису и домену.
 
-`commands.rs` реализует `run_cli` и `run_process_cli`, владеет обработкой отмены и выбирает обработчик по `Request`. Обработчик вызывает конструкторы из `lib.rs`, выполняет сценарий через сервис и возвращает типизированный ответ. Если команда запускает отдельный процесс для эмбеддингов, обработчик вызывает фоновый исполнитель после возврата синхронного сервиса и передаёт предупреждение в ответ. `lib.rs` реэкспортирует обе функции запуска, а `main.rs` вызывает `run_process_cli`.
+`commands.rs` реализует `run_cli` и `run_process_cli`, владеет обработкой отмены и выбирает обработчик по `Request`. Обработчик вызывает конструкторы из `lib.rs`, выполняет сценарий через сервис и возвращает типизированный ответ. Векторизацию документов вызывает только обработчик `embed` через `EmbeddingExecutor::drain`. `lib.rs` реэкспортирует обе функции запуска, а `main.rs` вызывает `run_process_cli`.
 
 Дополнительное требование пользователя: идиоматический Rust. Владение и заимствования выражены явно; Clone/Arc/Mutex и динамическая диспетчеризация используются по реальной необходимости. Контракты компонентов задаются trait, конкретные реализации — struct/impl; generics или dyn Trait выбираются по потребности конкретной границы. Конечные варианты моделируются enum, ожидаемые ошибки — типизированным Result с сохранением причины внутри адаптера и безопасной диагностикой наружу. Видимость минимальна, публичные API документированы; Cargo fmt и Clippy с -D warnings обязательны. Модульная/hexagonal-структура реализуется средствами Rust, с небольшими понятными API и явной сборкой в lib.rs.
 
@@ -114,7 +114,7 @@ CLI-обработчики команд образуют отдельный вх
 
 Уточнение пользователя 2026-10-22: Storage, Service, Git, Embedding и остальные ответственности разделены модулями и связаны явными интерфейсами. В Rust интерфейсы — `trait`, конкретные сервисы/адаптеры — `struct` с `impl` соответствующего trait.
 
-Application-owned interfaces, including `CacheDatabase`, `VectorDatabase`, `StorageRead` and `GraphRead`, are declared directly in `service/mod.rs`. Shared service values live in `service/types.rs`, and service failures in `service/error.rs`; concrete services remain flat files in `service/`.
+Application-owned interfaces, including `CacheDatabase`, `VectorDatabase`, `StorageReader`, `GraphReader` and `SearchIndexReader`, are declared directly in `service/mod.rs`. Shared service values live in `service/types.rs`, and service failures in `service/error.rs`; concrete services remain flat files in `service/`.
 
 Уточнение пользователя 2026-11-01: все application-owned traits, включая Storage и scoped transaction interfaces, объявлены непосредственно в `service/mod.rs`. Отдельные trait-файлы удалены. Конкретные сервисы сохраняют собственные файлы, общие публичные значения собраны в `service/types.rs`, а ошибки/diagnostics/result aliases — в `service/error.rs`, с явными реэкспортами прежних имён из service. Для центрального файла интерфейсов допустим размер свыше обычного ориентира; runtime, публичные пути, сигнатуры и lifetime-контракты не меняются.
 
@@ -124,13 +124,34 @@ Technology implementations live in responsibility-named root modules. Each concr
 
 Embedding uses one concrete `HttpProviders` owner in `embedding/provider.rs`, implementing `EmbeddingProvider::config_validate` and `vectors_compute_by_texts`. It captures compatible credentials privately and independently constructs the native and compatible HTTP agents; the protocols use separate connection pools. `embedding/provider.rs` also contains the private native and compatible protocol functions and the shared HTTP transport and validation. Composition reads `OPENAI_API_KEY` once in `lib.rs::build_embedding_provider`; native requests use no compatible credential. Application `Embedder` use-case names remain responsibility-based.
 
+В прикладном слое `EmbeddingService` вычисляет и проверяет вектор одного текста.
+Задачи поиска разделяют его через `Arc`. Каждый исполнитель читает индекс через
+собственное соединение. `EmbeddingIndexService` оставляет у вызывающего потока
+проверку модели, управление транзакциями и публикацию диагностики. На время
+обработки документов `EmbeddingDrainService` заимствует зависимости, захватывает
+`embed.lock`, резервирует попытки и сохраняет векторы документов.
+
+Обход графа зависит от `EmbeddingReadiness` и только подготавливает модель.
+Поиск использует `SearchEmbeddings`, который добавляет операции для групп
+поисковых строк. Публичные `Embedder` и `EmbeddingExecutor` сохраняют прежние
+сигнатуры для клиентов библиотеки.
+
 CLI вызывает интерфейсы сервисов; сервисы получают нужные реализации через конструктор и не импортируют конкретные Git/SQLite/provider-типы. По явному уточнению пользователя composition root расположен в `src/lib.rs`: здесь создаются конкретные структуры и передаются конструкторам сервисов через их интерфейсы. `src/main.rs` остаётся тонким запуском CLI. Storage, Git и Embedding не вызывают друг друга напрямую. Бизнес-алгоритмы остаются в service, Git/SQL/HTTP — в соответствующих модулях; ни домен, ни сервисы не зависят от корневой сборки.
 
 Эта раскладка описывает текущую реализацию. Во время фиксации D-99 код использовал имена TK-8; перенос и переименование выполнены в TK-9. Исторические спецификации, планы и evidence TK-7/TK-8 сохраняют исходные пути своего снимка, а действующие инструкции и новые документы используют D-99.
 
-Уточнение пользователя 2026-11-01: Storage и StatusStorage возвращают обычные boxed transaction interfaces с lifetime `'_` от `&mut self`, вместо Read<'a>/CacheWrite<'a>/VectorWrite<'a>. ReadTransaction объединяет StorageRead и GraphRead; status сохраняет более узкий StorageRead. Commit потребляет Box, drop/ошибка откатывают write unit. Конкретные SQLite transactions по-прежнему заимствуют connection. Это осознанный обмен GAT/части service generics на heap allocation и dynamic dispatch; схемы, CLI/JSON и ownership блокировок не меняются.
+Область чтения принадлежит `CacheDatabase`. В ней `StorageReader` читает данные кэша,
+а `GraphReader` разрешает адреса вершин и читает соседей страницами. Для задачи
+одной поисковой строки достаточно внутреннего `SearchIndexReader`. Он открывает
+транзакцию чтения, получает ревизию знаний и возвращает полные текстовые
+и векторные совпадения. Операции записи и обхода графа ему недоступны.
 
-Интерфейсы задаются потребностями сценариев и владением данными. По [D-98](decisions.md#D-98) Storage — один прикладной интерфейс к кэшу и vectors.db; write unit/read view остаются явными типизированными возможностями с собственным временем жизни и границами транзакций, а не произвольным SQL API. Публичные интерфейсы сервисов добавляются вместе с реализацией сценариев; пустые каталоги, forwarding-сервисы и набор будущих traits заранее не создаются. Существующий чистый Markdown-parser подключается через адаптер, когда у сервиса появляется соответствующая потребность. Это конкретизация уже принятой hexagonal-архитектуры, без новых процессов, wire-протоколов или Cargo crates.
+Реализация `CacheStorage` поддерживает все три интерфейса. Записью векторов
+владеет `VectorStorage` через `VectorDatabase`. Сервисы получают зависимости
+через конструкторы и сохраняют их в приватных полях. Правила именования и
+проверки структуры описаны в [AGENTS.md](../../../AGENTS.md#types-modules-and-files).
+
+Публичные интерфейсы сервисов добавляются вместе с реализацией сценариев; пустые каталоги, forwarding-сервисы и набор будущих traits заранее не создаются. Существующий чистый Markdown-parser подключается через адаптер, когда у сервиса появляется соответствующая потребность. Это конкретизация уже принятой hexagonal-архитектуры, без новых процессов, wire-протоколов или Cargo crates.
 
 
 Уточнение пользователя 2026-11-06 — flat service files (заменяет правило inline helper-модулей от 2026-11-01): подкаталогов в `src/service/` нет. Production-модули объявляются через `mod name;` в отдельных файлах; inline-блоки `mod name { ... }` разрешены только для тестов. Helpers одного сервиса остаются обычными приватными items его файла, без дополнительных модулей. Production-код расположен перед тестами. Большой размер файлов сервисов с inline-тестами — согласованное исключение из рекомендации по длине файла в [AGENTS.md](../../../AGENTS.md).
@@ -166,7 +187,7 @@ Schemas, CLI/JSON, synchronous I/O and cross-database atomicity are unchanged.
 
 `LocalFileSystem` остаётся одним владельцем generic file/directory/path/symlink/lock операций. Имена файлов и их прикладные роли выбирает потребитель/composition; проверки identity/alias и confinement остаются в filesystem. `lib.rs` обрамляет открытие/attachment этими проверками, а SQLite connections/schemas/transactions принадлежат storage. `MarkdownParser` реализует чистый `MarkdownCodec::file_parse`; X-4 parsing и projections не оркестрируют I/O.
 
-`DetachedProcess` принимает executable, arguments и working directory; `wire_background_runner` в composition выбирает `embed --drain`. Provider/protocol ownership описан выше: один `HttpProviders`, два независимых HTTP pools. `StatusService` выбирает Disabled/Unavailable/Ready policy, интерпретирует identity и считает backlog/failed; storage возвращает необходимые observations, выполняет SQL aggregation/decoding и проверяет целостность сохранённых значений. Это уточняет прежнее обобщение об «embedding-status queries» в storage; два storage owners и closure scopes сохраняются.
+`DetachedProcess` принимает executable, arguments и working directory; `wire_background_runner` доступен для явного вызова клиентом библиотеки. CLI этот путь не использует. Provider/protocol ownership описан выше: один `HttpProviders`, два независимых HTTP pools. `StatusService` выбирает Disabled/Unavailable/Ready policy, интерпретирует identity и считает backlog/failed; storage возвращает необходимые observations, выполняет SQL aggregation/decoding и проверяет целостность сохранённых значений. Это уточняет прежнее обобщение об «embedding-status queries» в storage; два storage owners и closure scopes сохраняются.
 
 #### TK-23 — данные Graph и алгоритм обхода
 
@@ -208,34 +229,29 @@ flowchart LR
 
 ### Level 2 — Containers
 
-Два вида процессов одного бинарника: процесс на каждый вызов CLI и отсоединённый drain embeddings. Постоянного worker нет ([D-94](decisions.md#D-94)). B-1…B-6 подписаны для трассировки: это модули, а не контейнеры. Внутренние I-n — вызовы внутри процесса.
+Два вида процессов одного бинарника: один процесс на каждый вызов CLI. Постоянного worker нет ([D-94](decisions.md#D-94)). B-1…B-6 подписаны для трассировки: это модули, а не контейнеры. Внутренние I-n — вызовы внутри процесса.
 
 ```mermaid
 flowchart LR
     Agent["🤖 Agents"] -->|"X-1 argv / stdin / stdout"| CLI
     subgraph Letopis["letopis on one machine / one project"]
         CLI["⚙️ CLI process per call<br/>B-1 CLI · B-2 documents · B-3 indexing<br/>B-4 search · B-5 sources · B-6 state"]
-        Drain["⚙️ Embedding drain process<br/>B-3 executor"]
         CLI -->|"I-1 / I-3 / I-5 / I-6 · in-process"| CLI
-        CLI -->|"spawn when texts lack vectors"| Drain
         %% Internal I-2, I-4, I-7, I-8, I-9, I-10, I-11 and I-12 are in-process calls; see Level 3.
         CLI -->|"Shared storage ports"| DB[("Service database = rebuildable cache<br/>graph / FTS / files")]
         CLI -->|"Vector port"| Vectors[("Vector store .letopis/vectors.db<br/>keyed by search_hash")]
-        Drain --> DB
-        Drain --> Vectors
         CLI -->|"flock"| Locks["🔒 .letopis/index.lock<br/>.letopis/embed.lock"]
-        Drain -->|"flock"| Locks
         CLI -->|"read config file"| Files["📄 .letopis/config.json"]
         CLI -->|"X-4 read / check"| Markdown["📄 Knowledge Markdown"]
         CLI -->|"X-3 raw snapshots"| Objects["Git objects and service refs"]
     end
     CLI -->|"X-3 in-process library"| Git["Local Git object store"]
     CLI -->|"X-2 query vectors"| Provider["Local embedding process or configured remote server"]
-    Drain -->|"X-2 document vectors"| Provider
+    CLI -->|"X-2 document vectors on embed"| Provider
     classDef primary fill:#d8eafe,stroke:#153e75,color:#102a43
     classDef storage fill:#e9e1f5,stroke:#44337a,color:#1a1033
     classDef external fill:#edf2f7,stroke:#334e68,color:#102a43
-    class CLI,Drain primary
+    class CLI primary
     class DB,Vectors,Locks,Files,Markdown,Objects storage
     class Agent,Git,Provider external
 ```
@@ -246,7 +262,7 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    B1["B-1 CLI<br/>command / JSON / locks / drain spawn"]
+    B1["B-1 CLI<br/>command / JSON / locks"]
     subgraph Proc["Components inside one letopis process"]
         B2["B-2 Documents<br/>read / check / detect changes / snapshots"]
         B3["B-3 Indexing<br/>per-file publish / embedding queue / config"]
@@ -346,7 +362,7 @@ Inspect отличается от search/traverse: B-4 запрашивает у
 
 **Ресурсы:** модель живёт в provider; процессы letopis её не загружают, поэтому «одна модель на агента» невозможна. Каждый вызов открывает кэш заново; горячие страницы держит кэш ОС. Обнаружение изменений стоит stat каждого файла корпуса на вызов (2 000–10 000 файлов по A-5) — измеряется в P-2. Снимок читателя живёт до конца запроса.
 
-**Поставка/эксплуатация (уточнение 2026-10-31):** бинарник Git не является runtime-зависимостью letopis; локальный object store читается библиотекой. Git нужен авторам для commits, чтения inspect snapshots и подготовки source_snapshot, разработчикам — для fixture/oracle workflow. Provider нужен только при включённых embeddings. letopis запускает только drain-процесс, который завершается сам; автоматическая установка модели, запуск Ollama, фоновый watcher и постоянный процесс не вводятся. Навык объясняет поиск, формат элемента, check, исправление висячих ссылок и получение source_snapshot средствами Git.
+**Поставка/эксплуатация (уточнение 2026-10-31):** бинарник Git не является runtime-зависимостью letopis; локальный object store читается библиотекой. Git нужен авторам для commits, чтения inspect snapshots и подготовки source_snapshot, разработчикам — для fixture/oracle workflow. Provider нужен только при включённых embeddings. CLI обрабатывает запросы в текущем процессе; автоматическая установка модели, запуск Ollama, фоновый watcher и постоянный процесс не вводятся. Навык объясняет поиск, формат элемента, check, исправление висячих ссылок и получение source_snapshot средствами Git.
 
 ## 9. Traceability
 
@@ -414,7 +430,7 @@ Inspect отличается от search/traverse: B-4 запрашивает у
 
 ## Index CLI — issue #94 (2026-11-05)
 
-The explicit `index` command uses the existing synchronous Refresher publication pipeline. Default incremental publication retains roots, `--verify` audits effective snapshot closures, and `--full` reparses the selected owners and forces a revision bump while auditing closures. Optional JSON `paths` scope candidate observations and cached-owner removals at path-component boundaries; unselected owners remain untouched. Full graph/source-reference accounting and snapshot closure verification remain global. `check.paths` filters findings only. The former `reindex` CLI command is removed; use `index --full`. The index lock and background drain behavior are unchanged.
+The explicit `index` command uses the existing synchronous Refresher publication pipeline. Default incremental publication retains roots, `--verify` audits effective snapshot closures, and `--full` reparses the selected owners and forces a revision bump while auditing closures. Optional JSON `paths` scope candidate observations and cached-owner removals at path-component boundaries; unselected owners remain untouched. Full graph/source-reference accounting and snapshot closure verification remain global. `check.paths` filters findings only. The former `reindex` CLI command is removed; use `index --full`. The index lock is unchanged. Only `embed` computes document vectors.
 
 ## Discovery policy — issue #97, 2026-11-06
 

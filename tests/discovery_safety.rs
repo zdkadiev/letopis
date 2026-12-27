@@ -1,7 +1,7 @@
 //! Discovery file failures and non-refreshing command isolation.
 mod support;
 
-use letopis::service::{CacheDatabase, FileRow, StorageRead};
+use letopis::service::{CacheDatabase, FileRow, StorageReader};
 use serde_json::Value;
 use std::{
     fs,
@@ -90,7 +90,7 @@ fn malformed_discovery_is_a_safe_request_error_for_every_refresh_command() {
     // Given: a valid published corpus and malformed author configuration.
     let cases: &[(&[&str], &[u8])] = &[
         (&["check"], b"{}"),
-        (&["search"], br#"{"query":"","limit":1}"#),
+        (&["search"], br#"{"queries":["!!!"],"limit":1}"#),
         (
             &["traverse"],
             br#"{"element_ids":["keep.md"],"mode":"both","direction":"both","depth":0,"limit":1}"#,

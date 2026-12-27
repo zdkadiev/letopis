@@ -14,9 +14,14 @@ use cancellation::{
     CANCELLED_ENVELOPE, GitReadBarrier, WAIT, assert_cancelled_output, assert_index_lock_held,
     create_stdin_fifo, get_lock_identity, wait_until_index_lock_free,
 };
-use letopis::{open_filesystem, service::FileLocker};
+use letopis::{
+    open_filesystem,
+    service::{FileLocker, Refresher},
+    wire_document_refresher,
+};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     ffi::OsStr,
     io::Write,
     process::{Command, Stdio},
@@ -197,7 +202,7 @@ fn cancels_while_provider_request_is_pending() {
     let config = repo.write_config("ollama", &provider.get_base_url(), "fixture");
     repo.seed_vectors(&config, &[("knowledge.md", &[1.0, 0.0])]);
     let mut child = spawn_reading(&repo, "search");
-    let request = json!({"query": CANCELLATION_CANARY, "limit": 1}).to_string();
+    let request = json!({"queries":[CANCELLATION_CANARY], "limit": 1}).to_string();
     child.send_input(request.as_bytes());
     // When: the fixture acknowledges the complete request before signalling.
     barrier.wait_until_entered();
@@ -214,6 +219,72 @@ fn cancels_while_provider_request_is_pending() {
     );
     barrier.release();
     assert!(provider.take_requests().is_empty());
+}
+
+#[test]
+fn cancels_parallel_queries_before_next_group() {
+    // Given: three queries with both responses of the first group held by the provider.
+    let repo = ReadingRepo::new();
+    repo.write_knowledge("knowledge.md", CANCELLATION_CANARY);
+    let mut refresher = wire_document_refresher(repo.get_root()).unwrap();
+    let revision = refresher.refresh(&[]).unwrap().revision;
+    let first = ResponseBarrier::default();
+    let second = ResponseBarrier::default();
+    let provider = start_held_queries(&first, &second);
+    let config = repo.write_config("ollama", &provider.get_base_url(), "fixture");
+    repo.seed_vectors(&config, &[("knowledge.md", &[1.0, 0.0])]);
+    let mut child = spawn_reading(&repo, "search");
+    let request = json!({"queries":["gamma","beta",CANCELLATION_CANARY]}).to_string();
+    child.send_input(request.as_bytes());
+
+    // When: interrupt the actual process while both requests are in flight.
+    first.wait_until_entered();
+    second.wait_until_entered();
+    child.send_sigint();
+    let output = child.collect_output(WAIT);
+
+    // Then: one cancellation is emitted before either response and the last query never starts.
+    assert_cancelled_output(
+        &output,
+        "parallel search",
+        &[CANCELLATION_CANARY, "beta", "gamma"],
+    );
+    assert_eq!(output.stdout, CANCELLED_ENVELOPE);
+    first.release();
+    second.release();
+    let requests = provider.take_requests();
+    assert_eq!(requests.len(), 2);
+
+    // When / Then: a new publication succeeds immediately after cancellation.
+    repo.write_knowledge("new.md", "new");
+    assert!(refresher.refresh(&[]).unwrap().revision > revision);
+}
+
+fn start_held_queries(first: &ResponseBarrier, second: &ResponseBarrier) -> HttpFixture {
+    let body = r#"{"model":"fixture","embeddings":[[1,0]]}"#;
+    HttpFixture::start_by_text(BTreeMap::from([
+        (
+            CANCELLATION_CANARY.into(),
+            FixtureReply::Barrier {
+                barrier: first.clone(),
+                body: body.into(),
+            },
+        ),
+        (
+            "beta".into(),
+            FixtureReply::Barrier {
+                barrier: second.clone(),
+                body: body.into(),
+            },
+        ),
+        (
+            "gamma".into(),
+            FixtureReply::Status {
+                status: 200,
+                body: body.into(),
+            },
+        ),
+    ]))
 }
 
 fn spawn_reading(repo: &ReadingRepo, command: &str) -> cli::OwnedChild {

@@ -21,13 +21,14 @@ use crate::service::{
     BackgroundRunner, BackgroundRunnerService, CheckService, Checker, CommandError, CommandResult,
     ConfigReader, ConfigurationService, DiffService, DocumentError, DocumentErrorKind,
     DocumentRefreshService, DocumentResult, Embedder, EmbeddingError, EmbeddingErrorKind,
-    EmbeddingExecutor, EmbeddingProvider, EmbeddingResult, EmbeddingService, FileError,
-    FileErrorKind, FileIdentity, FileLocker, FileReader, FileResult, FileWriter, GitSnapshots,
-    GraphDiagnostics, GraphDiagnosticsService, GraphService, InitService, Initializer,
-    InspectionService, Inspector, ProvenanceService, Refresher, SearchService, Searcher,
-    ServiceError, ServiceErrorKind, ServiceResult, SnapshotError, SnapshotErrorKind,
-    SnapshotVerifier, SourceDiffer, SourceProvenance, SourceReader, SourceService, StatusReader,
-    StatusService, StorageError, StorageErrorKind, StorageResult, TraversalService, Traverser,
+    EmbeddingExecutor, EmbeddingIndexService, EmbeddingProvider, EmbeddingResult, EmbeddingService,
+    FileError, FileErrorKind, FileIdentity, FileLocker, FileReader, FileResult, FileWriter,
+    GitSnapshots, GraphDiagnostics, GraphDiagnosticsService, GraphService, InitService,
+    Initializer, InspectionService, Inspector, ProvenanceService, Refresher, SearchEmbeddings,
+    SearchService, Searcher, ServiceError, ServiceErrorKind, ServiceResult, SnapshotError,
+    SnapshotErrorKind, SnapshotVerifier, SourceDiffer, SourceProvenance, SourceReader,
+    SourceService, StatusReader, StatusService, StorageError, StorageErrorKind, StorageResult,
+    TraversalService, Traverser,
 };
 use crate::storage::{CacheStorage, VectorStorage};
 use crate::utils::SERVICE_DIRECTORY;
@@ -36,7 +37,7 @@ use std::{
     os::fd::{AsFd, OwnedFd},
     path::Path,
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, atomic::AtomicBool},
     thread,
     time::{Duration, Instant},
 };
@@ -141,13 +142,7 @@ where
     let provider = build_embedding_provider().map_err(map_error_to_service_status_error)?;
     let cache = Rc::new(cache);
     let graph = GraphDiagnosticsService::new(Rc::clone(&cache));
-    let mut service = StatusService {
-        cache,
-        file_reader: &filesystem,
-        graph: &graph,
-        provenance: &provenance,
-        provider: &provider,
-    };
+    let mut service = StatusService::new(cache, &filesystem, &graph, &provenance, &provider);
     operation(&mut service)
 }
 
@@ -172,10 +167,7 @@ where
     let filesystem = LocalFileSystem::new(git.worktree_root_get())
         .map_err(map_error_to_service_configuration_error)?;
     let provider = build_embedding_provider().map_err(map_error_to_service_configuration_error)?;
-    let service = ConfigurationService {
-        file_reader: &filesystem,
-        provider: &provider,
-    };
+    let service = ConfigurationService::new(&filesystem, &provider);
     operation(&service)
 }
 
@@ -278,24 +270,29 @@ fn wire_traverser_with_repository(git: GitRepository) -> ServiceResult<impl Trav
         Rc::clone(&cache),
     )
     .map_err(map_error_to_service_traversal_error)?;
-    let embeddings = wire_embedder(git.worktree_root_get(), Rc::clone(&cache), vector_database)
-        .map_err(map_error_to_service_embedding_error)?;
-    Ok(TraversalService {
-        cache: Rc::clone(&cache),
+    let embeddings = wire_embedding_index(
+        Rc::clone(&cache),
+        vector_database,
+        LocalFileSystem::new(git.worktree_root_get())
+            .map_err(map_error_to_service_embedding_error)?,
+    )
+    .map_err(map_error_to_service_embedding_error)?;
+    Ok(TraversalService::new(
+        Rc::clone(&cache),
         filesystem,
-        refresher: Box::new(refresher),
-        embeddings: Box::new(embeddings),
-        markdown: Box::new(MarkdownParser::new()),
-        sources: Box::new(
+        Box::new(refresher),
+        Box::new(embeddings),
+        Box::new(MarkdownParser::new()),
+        Box::new(
             wire_source_reader(git.worktree_root_get(), Rc::clone(&cache))
                 .map_err(map_error_to_service_traversal_error)?,
         ),
-        provenance: Box::new(
+        Box::new(
             wire_source_provenance_with_repository(git)
                 .map_err(map_error_to_service_traversal_error)?,
         ),
-        graph: Box::new(GraphService::new(cache)),
-    })
+        Box::new(GraphService::new(cache)),
+    ))
 }
 
 /// Builds a source reader for the caller's already selected Git root.
@@ -389,13 +386,13 @@ fn wire_source_differ_with_repository(
         Rc::clone(&cache),
     )
     .map_err(map_diff_setup_error_to_service_error)?;
-    Ok(DiffService {
-        refresher: Box::new(refresher),
+    Ok(DiffService::new(
+        Box::new(refresher),
         cache,
-        revisions: Box::new(git.clone()),
-        snapshots: Box::new(git),
-        file_reader: Box::new(filesystem),
-    })
+        Box::new(git.clone()),
+        Box::new(git),
+        Box::new(filesystem),
+    ))
 }
 
 /// Builds a corpus checker with a pinned reader and live provenance observations.
@@ -469,7 +466,7 @@ fn wire_checker_with_repository(git: GitRepository) -> ServiceResult<impl Checke
 pub fn wire_searcher(start_path: &Path) -> ServiceResult<impl Searcher + use<>> {
     let git = GitRepository::open(start_path, &[SERVICE_DIRECTORY])
         .map_err(map_error_to_service_search_error)?;
-    wire_searcher_with_repository(git)
+    wire_searcher_with_repository(git, Arc::default())
 }
 
 /// Builds a search service that shares its cache with document refresh and embedding
@@ -478,23 +475,25 @@ pub fn wire_searcher(start_path: &Path) -> ServiceResult<impl Searcher + use<>> 
 /// # Arguments
 ///
 /// * `git` — opened repository shared by the service and its collaborators.
+/// * `is_cancelled` — invocation flag checked before starting each query group.
 ///
 /// # Returns
 /// A search service for the worktree.
 ///
 /// # Errors
 /// Reports filesystem, storage, refresh, embedding or provenance setup failures.
-fn wire_searcher_with_repository(git: GitRepository) -> ServiceResult<impl Searcher + use<>> {
+fn wire_searcher_with_repository(
+    git: GitRepository,
+    is_cancelled: Arc<AtomicBool>,
+) -> ServiceResult<impl Searcher + use<>> {
     let filesystem =
         LocalFileSystem::new(git.worktree_root_get()).map_err(map_error_to_service_search_error)?;
     let directory = filesystem
         .directory_create_by_path(Path::new(SERVICE_DIRECTORY))
         .map_err(map_error_to_service_search_error)?;
-    let (vector_database, cache) = crate::open_confined_databases(
-        &git.worktree_root_get().join(SERVICE_DIRECTORY),
-        &directory,
-    )
-    .map_err(map_error_to_service_search_error)?;
+    let service_directory = git.worktree_root_get().join(SERVICE_DIRECTORY);
+    let (vector_database, cache) = open_confined_databases(&service_directory, &directory)
+        .map_err(map_error_to_service_search_error)?;
     let cache = Rc::new(cache);
     let vector_database = Rc::new(vector_database);
     let refresher = wire_document_refresher_with_storage(
@@ -503,17 +502,22 @@ fn wire_searcher_with_repository(git: GitRepository) -> ServiceResult<impl Searc
         Rc::clone(&cache),
     )
     .map_err(map_error_to_service_search_error)?;
-    let embeddings = wire_embedder(git.worktree_root_get(), Rc::clone(&cache), vector_database)
-        .map_err(map_error_to_service_embedding_error)?;
-    Ok(SearchService {
+    let embeddings = wire_embedding_index(
+        Rc::clone(&cache),
+        vector_database,
+        LocalFileSystem::new(git.worktree_root_get()).map_err(map_error_to_service_search_error)?,
+    )
+    .map_err(map_error_to_service_embedding_error)?;
+    Ok(SearchService::new(
+        Box::new(move || open_search_index_reader(&service_directory, &directory)),
+        is_cancelled,
         refresher,
         cache,
         embeddings,
         filesystem,
-        markdown: MarkdownParser::new(),
-        provenance: wire_source_provenance_with_repository(git)
-            .map_err(map_error_to_service_search_error)?,
-    })
+        MarkdownParser::new(),
+        wire_source_provenance_with_repository(git).map_err(map_error_to_service_search_error)?,
+    ))
 }
 
 /// Builds an inspector for knowledge and source metadata in the repository
@@ -632,14 +636,14 @@ fn wire_document_refresher_with_storage(
         LocalFileSystem::new(git.worktree_root_get())
             .map_err(map_error_to_document_path_changed_error)?,
     );
-    Ok(DocumentRefreshService {
+    Ok(DocumentRefreshService::new(
         git,
         filesystem,
-        clock: Box::new(SystemClock::new()),
-        markdown: MarkdownParser::new(),
+        Box::new(SystemClock::new()),
+        MarkdownParser::new(),
         cache,
         provenance,
-    })
+    ))
 }
 
 /// Builds a provenance reader from the opened repository and confines live source reads to its
@@ -682,24 +686,7 @@ pub fn wire_embedding_executor(
 ) -> ServiceResult<impl EmbeddingExecutor + Embedder + use<>> {
     let git = GitRepository::open(start_path, &[SERVICE_DIRECTORY])
         .map_err(map_error_to_service_embedding_error)?;
-    wire_embedding_executor_at_root(git.worktree_root_get())
-}
-
-/// Builds an embedding executor for the given worktree. Opens and initializes the cache and
-/// vector databases as needed.
-///
-/// # Arguments
-///
-/// * `root` — already discovered Git worktree root.
-///
-/// # Returns
-/// An executor for embedding readiness, inference and drain operations.
-///
-/// # Errors
-/// Reports filesystem, storage or provider setup failures.
-fn wire_embedding_executor_at_root(
-    root: &Path,
-) -> ServiceResult<impl EmbeddingExecutor + Embedder + use<>> {
+    let root = git.worktree_root_get();
     let filesystem = LocalFileSystem::new(root).map_err(map_error_to_service_embedding_error)?;
     let directory = filesystem
         .directory_create_by_path(Path::new(SERVICE_DIRECTORY))
@@ -707,17 +694,13 @@ fn wire_embedding_executor_at_root(
     let (vector_database, cache) =
         crate::open_confined_databases(&root.join(SERVICE_DIRECTORY), &directory)
             .map_err(map_error_to_service_embedding_error)?;
-    Ok(EmbeddingService::new(
-        Rc::new(cache),
-        Rc::new(vector_database),
-        filesystem,
-        Box::new(SystemClock::new()),
-        MarkdownParser::new(),
-        build_embedding_provider().map_err(map_error_to_service_embedding_error)?,
-    ))
+    wire_embedding_index(Rc::new(cache), Rc::new(vector_database), filesystem)
+        .map_err(map_error_to_service_embedding_error)
 }
 
-/// Builds a background runner with an optional embedding executor.
+/// Builds an optional background runner for explicit library callers.
+///
+/// Command handlers never start this runner. The embed command runs the executor directly.
 ///
 /// # Arguments
 ///
@@ -770,13 +753,22 @@ pub fn wire_embedder<C: service::CacheDatabase, V: service::VectorDatabase>(
     filesystem
         .directory_create_by_path(Path::new(SERVICE_DIRECTORY))
         .map_err(map_error_to_embedding_internal_error)?;
-    Ok(EmbeddingService::new(
+    wire_embedding_index(cache, vector_database, filesystem)
+}
+
+fn wire_embedding_index<C: service::CacheDatabase, V: service::VectorDatabase>(
+    cache: Rc<C>,
+    vector_database: Rc<V>,
+    filesystem: LocalFileSystem,
+) -> EmbeddingResult<impl SearchEmbeddings + Embedder + EmbeddingExecutor + use<C, V>> {
+    let inference = EmbeddingService::new(build_embedding_provider()?);
+    Ok(EmbeddingIndexService::new(
         cache,
         vector_database,
         filesystem,
-        Box::new(SystemClock::new()),
         MarkdownParser::new(),
-        build_embedding_provider()?,
+        Arc::new(inference),
+        Arc::new(SystemClock::new()),
     ))
 }
 
@@ -986,6 +978,26 @@ fn open_confined_databases(
         VectorStorage::new(vector_writer),
         CacheStorage::new(read, cache_writer),
     ))
+}
+
+/// Opens a search index reader with its own read-only database connection.
+///
+/// # Arguments
+///
+/// * `directory` — Service directory containing both databases.
+/// * `pinned` — Descriptor retained from the initial confined open.
+///
+/// # Returns
+/// A read-only cache connection with the vector database attached for reading.
+///
+/// # Errors
+/// Reports missing, aliased or replaced files and database open failures.
+fn open_search_index_reader(directory: &Path, pinned: &impl AsFd) -> StorageResult<CacheStorage> {
+    with_verified_database_paths(directory, pinned, |_, _| {
+        let read = storage::open_observed_database(&directory.join("cache.db"))?;
+        storage::attach_read_only_vectors(&read, &directory.join("vectors.db"))?;
+        Ok(CacheStorage::new_observed(Some(read)))
+    })
 }
 
 /// Opens read-only status storage if the service directory exists. A missing directory is

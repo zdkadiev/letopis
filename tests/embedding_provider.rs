@@ -39,7 +39,20 @@ mod support;
 use letopis::service::EmbeddingErrorKind;
 use serde_json::{Value, json};
 use std::{num::NonZeroUsize, process::Command};
-use support::embedding::{FixtureReply, HttpFixture};
+use support::embedding::{FixtureReply, HttpFixture, get_query_text};
+
+#[test]
+fn query_fixture_accepts_only_one_input_string() {
+    // Given: a single text or a malformed input for a query-specific reply.
+    let single = json!({"input":["a"]});
+    let invalid = [json!("a"), json!([]), json!([1]), json!(["a", "b"])];
+
+    // When / Then: only a singleton string array can select a reply.
+    assert_eq!(get_query_text(&single), Some("a"));
+    for texts in invalid {
+        assert_eq!(get_query_text(&json!({"input":texts})), None);
+    }
+}
 
 #[test]
 fn sends_native_request_without_silent_truncation_or_unknown_parameters() {

@@ -1,7 +1,7 @@
 //! Actual command coverage for author-controlled discovery policy.
 mod support;
 
-use letopis::service::{CacheDatabase, GitIgnoreMode, StorageRead};
+use letopis::service::{CacheDatabase, GitIgnoreMode, StorageReader};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 use support::{git::isolate_command, reading::ReadingRepo};
@@ -17,11 +17,11 @@ const REFRESH_CASES: &[CommandCase] = &[
     },
     CommandCase {
         args: &["search"],
-        input: br#"{"query":"SharedNeedle","limit":10}"#,
+        input: br#"{"queries":["SharedNeedle"],"limit":10}"#,
     },
     CommandCase {
         args: &["search"],
-        input: br#"{"query":"","limit":10}"#,
+        input: br#"{"queries":["!!!"],"limit":1}"#,
     },
     CommandCase {
         args: &["traverse"],
@@ -103,7 +103,7 @@ fn search_and_inspection_never_return_excluded_owners() {
     // Given: Git-ignored local knowledge is eligible and tracked vendor knowledge is excluded.
     let repo = prepare_repository(GitIgnoreMode::Disabled);
     // When: a real search and complete inspection capture the effective corpus.
-    let search = repo.invoke(&["search"], br#"{"query":"SharedNeedle","limit":10}"#);
+    let search = repo.invoke(&["search"], br#"{"queries":["SharedNeedle"],"limit":10}"#);
     let searched: Value = serde_json::from_slice(&search.stdout).unwrap();
     let mut ids: Vec<_> = searched["result"]
         .as_array()

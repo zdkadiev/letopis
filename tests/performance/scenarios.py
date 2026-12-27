@@ -102,9 +102,10 @@ def prepare_scenario(fixture: dict, name: str, output: Path) -> dict:
     started = time.monotonic()
     shutil.copytree(fixture["repository"], output, copy_function=shutil.copy2)
     binary = fixture.get("binary")
+    search_field = fixture.get("search_field", "queries")
     if binary:
         # Copying changes inodes. Refresh the copy before applying measured edits.
-        initialize_projection(output, binary, full_audit=False)
+        initialize_projection(output, binary, full_audit=False, search_field=search_field)
     hashes = {relative: hash_file(output / relative) for relative in fixture["input_sha256"]}
     files = sorted(key for key in hashes if key.startswith("knowledge/"))
     count = {"refresh_one": 1, "refresh_several": 2, "refresh_bulk": len(files)}.get(name, 0)
@@ -112,7 +113,7 @@ def prepare_scenario(fixture: dict, name: str, output: Path) -> dict:
     for relative in changed:
         path = output / relative
         path.write_bytes(path.read_bytes().replace(b"Synthetic case ", b"Altered___caseX"))
-    command, request = build_request(name)
+    command, request = build_request(name, search_field)
     expected = {"command": command, "id": FIRST_ID,
                 "counts": fixture["counts"], "changed": bool(changed)}
     if command == "traverse":
@@ -157,7 +158,7 @@ def build_traversal_oracle() -> dict:
     return {"edges": edges, "element_ids": ids}
 
 
-def build_request(name: str) -> tuple[str, dict]:
+def build_request(name: str, search_field: str = "queries") -> tuple[str, dict]:
     """Return fixed requests; search edits use a single distinctive token."""
     if name == "inspect":
         return name, {"element_ids": [FIRST_ID]}
@@ -169,13 +170,23 @@ def build_request(name: str) -> tuple[str, dict]:
     if name in ("check", "status"):
         return name, {}
     token = "caseX000000" if name.startswith("refresh") else "000000"
-    return "search", {"query": token, "limit": 10}
+    return "search", build_search_request(token, 10, search_field)
 
 
-def initialize_projection(repository: Path, binary: str, full_audit: bool = True) -> None:
+def build_search_request(text: str, limit: int, search_field: str) -> dict:
+    """Encode the same single text for the selected frozen build."""
+    if search_field == "query":
+        return {"query": text, "limit": limit}
+    if search_field == "queries":
+        return {"queries": [text], "limit": limit}
+    raise ValueError("unknown search field")
+
+
+def initialize_projection(repository: Path, binary: str, full_audit: bool = True,
+                          search_field: str = "queries") -> None:
     """Publish a validated projection outside the latency interval."""
     command = "check" if full_audit else "search"
-    request = b"{}\n" if full_audit else b'{"query":"","limit":1}\n'
+    request = b"{}\n" if full_audit else encode_json(build_search_request("!!!", 1, search_field))
     output = subprocess.run([binary, command], input=request, cwd=repository,
                             env=get_environment(), capture_output=True, timeout=120, check=True)
     response = json.loads(output.stdout)

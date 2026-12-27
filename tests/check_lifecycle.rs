@@ -1,6 +1,5 @@
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead};
-use std::num::NonZeroUsize;
+use letopis::service::{CacheDatabase, StorageReader};
 mod support;
 
 use letopis::{
@@ -168,19 +167,13 @@ fn check_keeps_last_valid_projection_while_reporting_current_file_error() {
         .with_read_tx(|| {
             let view = &storage.cache;
             assert!(
-                view.text_index_get_by_any_token(
-                    &["RetainedOriginal"],
-                    NonZeroUsize::new(100).unwrap()
-                )
-                .unwrap()
-                .is_empty()
+                view.text_index_get_by_any_token(&["RetainedOriginal"])
+                    .unwrap()
+                    .is_empty()
             );
             assert_eq!(
-                view.text_index_get_by_any_token(
-                    &["RepairedCurrent"],
-                    NonZeroUsize::new(100).unwrap()
-                )
-                .unwrap()[0]
+                view.text_index_get_by_any_token(&["RepairedCurrent"])
+                    .unwrap()[0]
                     .id
                     .as_str(),
                 "retained.md"
@@ -229,7 +222,7 @@ fn concurrent_check_publishes_edits_from_both_writers() {
             assert_eq!(nodes.len(), 2);
             for (id, created_at, text) in [("a.md", 42, "LarchEdited"), ("b.md", 73, "BirchEdited")]
             {
-                let node = StorageRead::nodes_get_by_uri(view, &build_target(id))
+                let node = StorageReader::nodes_get_by_uri(view, &build_target(id))
                     .unwrap()
                     .unwrap();
                 let NodeMetadata::Knowledge(metadata) = node.metadata else {
@@ -237,9 +230,7 @@ fn concurrent_check_publishes_edits_from_both_writers() {
                 };
                 assert_eq!(metadata.id.as_str(), id);
                 assert_eq!(metadata.created_at, created_at);
-                let matches = view
-                    .text_index_get_by_any_token(&[text], NonZeroUsize::new(100).unwrap())
-                    .unwrap();
+                let matches = view.text_index_get_by_any_token(&[text]).unwrap();
                 assert_eq!(matches.len(), 1);
                 assert_eq!(matches[0].id.as_str(), id);
             }
@@ -345,7 +336,7 @@ fn get_knowledge(repo: &ReadingRepo, id: &str) -> Option<KnowledgeMetadata> {
     let row = storage
         .cache
         .with_read_tx(|| {
-            Ok::<_, StorageError>(StorageRead::nodes_get_by_uri(
+            Ok::<_, StorageError>(StorageReader::nodes_get_by_uri(
                 &storage.cache,
                 &build_target(id),
             ))

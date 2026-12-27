@@ -75,6 +75,36 @@ pub struct QueryError {
     pub error: String,
 }
 
+/// Infrastructure failure that interrupted query inference.
+#[derive(Debug)]
+pub struct QueryEmbeddingGroupError {
+    /// Primary failure returned to the caller, even if diagnostic publication fails.
+    pub cause: EmbeddingError,
+    /// Last safe provider failure known before interruption, in input order.
+    pub last_error: Option<QueryError>,
+}
+
+impl From<EmbeddingError> for QueryEmbeddingGroupError {
+    fn from(cause: EmbeddingError) -> Self {
+        Self {
+            cause,
+            last_error: None,
+        }
+    }
+}
+
+impl fmt::Display for QueryEmbeddingGroupError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.cause.fmt(formatter)
+    }
+}
+
+impl Error for QueryEmbeddingGroupError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&self.cause)
+    }
+}
+
 /// Local diagnostic reasons; the CLI maps these into its existing error envelope.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum DiagnosticKind {
@@ -170,6 +200,13 @@ pub struct CommandError {
 }
 
 impl CommandError {
+    /// Shared response for the signal handler and interrupted foreground operations.
+    pub(crate) const CANCELLED: Self = Self {
+        kind: CommandErrorKind::Cancelled,
+        message: "command cancelled",
+        cause: None,
+    };
+
     /// Creates a command error with a fixed message.
     ///
     /// # Arguments

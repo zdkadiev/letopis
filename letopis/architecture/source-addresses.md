@@ -1,4 +1,4 @@
-<!-- letopis: {"created_at":1793278392,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
+<!-- letopis: {"created_at":1793278392,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 # Source addresses
 
 `SourceUri` distinguishes normalized repository-relative paths, optionally with
@@ -6,12 +6,15 @@ inclusive line ranges, from opaque absolute HTTP/HTTPS addresses. Parsing does n
 fetch remote URLs. Local range selection uses exact bytes, including line endings,
 and fails when the complete range is unavailable.
 
-`SourceService` resolves a declared source through the storage read view. For a
-local address it observes the file through the filesystem boundary and computes a
-hash for the whole file or selected lines. A missing file or unavailable range is
-reported as source-not-found; a non-regular entry is reported separately as
-not-regular-file. Remote addresses are reported as unfetched with no local
-source hash; their existence or content is not verified over the network.
+`SourceReader::get_source_by_uri` takes only the address. `SourceService` calls
+`with_read_tx` on its injected cache. It joins a compatible scope on the same
+owner or opens a fresh pinned read. Only the outer owner finalizes it. Opening
+a second connection would lose the caller's pinned view.
+
+The pinned view establishes membership. Local file bytes are read live. Unknown
+addresses and knowledge nodes yield `None` before filesystem access. A missing
+file or range yields `SourceNotFound`. Non-regular files are distinguished in
+diagnostics. Remote sources remain unfetched and have no local source hash.
 
 `ProvenanceService` compares the exact addressed local bytes against the declared
 basis. It can also compare those bytes between the basis and a requested Git tree;
@@ -29,11 +32,9 @@ supports the written claim. When the claim or binding requires a different
 source version, verify the replacement tree before recording it.
 
 [Source address type](../../src/domain/source.rs "letopis:type=external;path=src/domain/source.rs")
-
+[Source reader contract](../../src/service/mod.rs#L694-L718 "letopis:type=external;path=src/service/mod.rs#L694-L718")
+[Transaction ownership](../../src/service/mod.rs#L270-L282 "letopis:type=external;path=src/service/mod.rs#L270-L282")
 [Source observation](../../src/service/source.rs "letopis:type=external;path=src/service/source.rs")
-
 [Provenance comparisons](../../src/service/provenance.rs "letopis:type=external;path=src/service/provenance.rs")
-
 [Inspection capture](../../src/service/inspection.rs "letopis:type=external;path=src/service/inspection.rs")
-
 [Measured historical range reuse](../development/performance-bottlenecks.md#historical-range-reuse-2026-11-10 "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#historical-range-reuse-2026-11-10")

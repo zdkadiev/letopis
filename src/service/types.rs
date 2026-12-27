@@ -1,7 +1,7 @@
 //! Shared application data, requests, results and pure value rules.
 use super::error::{
     CommandError, CommandErrorKind, CommandProblem, CommandResult, EmbeddingError,
-    EmbeddingErrorKind, EmbeddingResult,
+    EmbeddingErrorKind, EmbeddingResult, QueryError,
 };
 use crate::{
     domain::{
@@ -18,7 +18,7 @@ use std::{
     num::{NonZeroU32, NonZeroUsize},
 };
 
-/// Default and maximum number of knowledge hits returned by each search channel.
+/// Default and maximum number of knowledge hits returned by search.
 pub(crate) const MAX_SEARCH_LIMIT: NonZeroUsize = match NonZeroUsize::new(100) {
     Some(limit) => limit,
     None => panic!("the fixed search limit must be positive"),
@@ -318,6 +318,34 @@ pub enum QueryEmbedding {
     Unavailable,
 }
 
+/// An inference call that owns the provider and clock but no database handles.
+pub(crate) type QueryEncoder = dyn Fn(&str) -> QueryOutcome + Send + Sync;
+
+/// Result of one attempt, independent of any subsequent database read.
+#[derive(Debug)]
+pub(crate) enum QueryOutcome {
+    /// A finite vector checked by the provider.
+    Vector(Vec<f32>),
+    /// A safe diagnostic recorded at the failure time.
+    ProviderFailure(QueryError),
+    /// An infrastructure failure aborting the search.
+    Interrupted(EmbeddingError),
+}
+
+/// Transient query results awaiting one diagnostic publication for the search.
+#[derive(Debug, PartialEq)]
+pub enum QueryEmbeddingGroup {
+    /// One result per submitted text under the captured configuration.
+    Ready {
+        /// Ordered vectors with an unavailable position for each failed attempt.
+        embeddings: Vec<QueryEmbedding>,
+        /// Safe diagnostic for the last failed text in input order.
+        last_error: Option<QueryError>,
+    },
+    /// The configuration cannot be used. Skip all remaining groups.
+    Unavailable,
+}
+
 /// Immutable configuration and vector dimensions captured for query execution.
 pub struct QueryEmbeddingRequest<'a> {
     /// Query text sent once to the configured provider; never persisted.
@@ -501,15 +529,32 @@ pub struct InspectedElement {
     pub hash: Option<Sha256>,
 }
 
-/// Literal search text, normalized restrictions and bounded retrieval/result limit.
+/// Independent search texts, normalized restrictions and final result limit.
 #[derive(Debug)]
 pub struct SearchRequest {
-    /// Uninterpreted user query, tokenized by the search service.
-    pub query: String,
-    /// Positive per-channel and final limit; search caps it at 100.
+    /// Original nonblank strings, tokenized independently by the search service.
+    pub queries: Vec<String>,
+    /// Positive final result limit; search caps it at 100.
     pub limit: NonZeroUsize,
     /// Normalized source, revision and current-flag restrictions.
     pub filters: SearchFilters,
+}
+
+impl SearchRequest {
+    /// Validates all search texts without changing their spelling.
+    ///
+    /// # Errors
+    ///
+    /// An invalid request if the list is empty or any string is blank.
+    pub fn validate_queries(&self) -> CommandResult<()> {
+        if self.queries.is_empty() || self.queries.iter().any(|query| query.trim().is_empty()) {
+            return Err(CommandError::new(
+                CommandErrorKind::InvalidRequest,
+                "search requires nonblank queries",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Observed knowledge and source freshness reasons from the existing X-1 contract.

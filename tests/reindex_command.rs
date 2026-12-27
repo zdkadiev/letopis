@@ -1,6 +1,5 @@
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead};
-use std::num::NonZeroUsize;
+use letopis::service::{CacheDatabase, StorageReader};
 mod support;
 use letopis::{
     domain::{EdgeTarget, KnowledgeId},
@@ -33,8 +32,7 @@ fn reindex_binary_rebuilds_unchanged_fts_and_returns_next_revision() {
         .with_read_tx(|| {
             let read = &storage.cache;
             assert_eq!(
-                read.text_index_get_by_any_token(&["AlphaToken"], NonZeroUsize::new(100).unwrap())
-                    .unwrap()[0]
+                read.text_index_get_by_any_token(&["AlphaToken"]).unwrap()[0]
                     .id
                     .as_str(),
                 "a.md"
@@ -83,24 +81,19 @@ fn reindex_binary_preserves_invalid_owner_and_exposes_current_diagnostic() {
         .with_read_tx(|| {
             let read = &storage.cache;
             assert_eq!(
-                read.text_index_get_by_any_token(&["AlphaToken"], NonZeroUsize::new(100).unwrap())
-                    .unwrap()[0]
+                read.text_index_get_by_any_token(&["AlphaToken"]).unwrap()[0]
                     .id
                     .as_str(),
                 "a.md"
             );
             assert_eq!(
-                read.text_index_get_by_any_token(
-                    &["CharlieToken"],
-                    NonZeroUsize::new(100).unwrap()
-                )
-                .unwrap()[0]
+                read.text_index_get_by_any_token(&["CharlieToken"]).unwrap()[0]
                     .id
                     .as_str(),
                 "b.md"
             );
             assert!(
-                read.text_index_get_by_any_token(&["BravoToken"], NonZeroUsize::new(100).unwrap())
+                read.text_index_get_by_any_token(&["BravoToken"])
                     .unwrap()
                     .is_empty()
             );
@@ -173,7 +166,7 @@ fn reindex_reuses_vectors_without_waiting_for_held_embed_lock() {
         .cache
         .with_read_tx(|| {
             let read = &storage.cache;
-            let node = StorageRead::nodes_get_by_uri(
+            let node = StorageReader::nodes_get_by_uri(
                 read,
                 &EdgeTarget::Knowledge(KnowledgeId::parse("a.md").unwrap()),
             )
@@ -209,18 +202,13 @@ fn reindex_reuses_vectors_and_only_requests_the_missing_hash() {
     });
     let config = repo.write_config("ollama", &http.get_base_url(), "fixture");
     repo.seed_vectors(&config, &[("a.md", &[1.0, 0.0, 0.0])]);
-    let files = open_filesystem(repo.get_root()).unwrap();
-    let lock = files
-        .lock_try_acquire_by_path(std::path::Path::new(".letopis/embed.lock"))
-        .unwrap()
-        .unwrap();
-    // When: rebuild only the disposable cache while automatic embedding is excluded.
+    // When: a full index rebuild publishes documents without starting inference.
     fs::remove_file(repo.get_root().join(".letopis/cache.db")).unwrap();
     assert_eq!(reindex(&repo)["result"]["revision"], 1);
     assert!(http.take_requests().is_empty());
-    drop(lock);
+    // When: the user requests vectors for all eligible documents.
     assert_eq!(
-        get_response(&repo.invoke(&["embed", "--drain"], b""), 0),
+        get_response(&repo.invoke(&["embed"], b""), 0),
         json!({"ok":true,"result":{}})
     );
     // Then: no recomputation of a.md; its exact seed and the new vector both survive.
@@ -236,7 +224,7 @@ fn reindex_reuses_vectors_and_only_requests_the_missing_hash() {
         .with_read_tx(|| {
             let read = &storage.cache;
             for (id, vector) in [("a.md", vec![1., 0., 0.]), ("b.md", vec![0., 1., 0.])] {
-                let node = StorageRead::nodes_get_by_uri(
+                let node = StorageReader::nodes_get_by_uri(
                     read,
                     &EdgeTarget::Knowledge(KnowledgeId::parse(id).unwrap()),
                 )
@@ -276,7 +264,7 @@ fn reindex_preserves_author_basis_bytes_head_and_index() {
         .cache
         .with_read_tx(|| {
             let read = &storage.cache;
-            let node = StorageRead::nodes_get_by_uri(
+            let node = StorageReader::nodes_get_by_uri(
                 read,
                 &EdgeTarget::Knowledge(KnowledgeId::parse("a.md").unwrap()),
             )
@@ -328,19 +316,15 @@ fn reindex_reports_safe_capture_failure_and_keeps_previous_revision() {
             let read = &storage.cache;
             assert_eq!(read.project_get_by_id().unwrap(), 1);
             assert_eq!(
-                read.text_index_get_by_any_token(&["AlphaToken"], NonZeroUsize::new(100).unwrap())
-                    .unwrap()[0]
+                read.text_index_get_by_any_token(&["AlphaToken"]).unwrap()[0]
                     .id
                     .as_str(),
                 "a.md"
             );
             assert!(
-                read.text_index_get_by_any_token(
-                    &["UnpublishedToken"],
-                    NonZeroUsize::new(100).unwrap()
-                )
-                .unwrap()
-                .is_empty()
+                read.text_index_get_by_any_token(&["UnpublishedToken"])
+                    .unwrap()
+                    .is_empty()
             );
             Ok::<_, StorageError>(())
         })
@@ -353,7 +337,7 @@ fn reindex(repo: &ReadingRepo) -> Value {
     response
 }
 fn search_ids(repo: &ReadingRepo, query: &str) -> Vec<String> {
-    let input = json!({"query":query,"limit":10}).to_string();
+    let input = json!({"queries":[query],"limit":10}).to_string();
     let response = get_response(&repo.invoke(&["search"], input.as_bytes()), 0);
     let mut ids: Vec<String> = response["result"]
         .as_array()

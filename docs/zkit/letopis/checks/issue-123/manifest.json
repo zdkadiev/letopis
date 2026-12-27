@@ -1,0 +1,341 @@
+{
+  "baseline": "f877e7981857e28602386a8ad204e8c19160ae39",
+  "builds": {
+    "baseline": "b898a6215d04cc9c0098c90f978970bb276784a2107017886468ad6f326c53c3",
+    "current": "3761d9da3e1d9f33282a713f8408d9d3d72059dbd32588e26110fe4825c6c969",
+    "diagnostic": "b1c60eb84006a8956c0ee2e7dd46a47f594e629e82e729e02cf645cd404d0015",
+    "p1": "1e121d49e05826a08f8e78ebf379aad5a5c73328a28dcc45e71384b49087fa64",
+    "p10": "c5fd8fd38a5617e0b6227e701df84b2b33b0815aa3c8da31e91e107bdb323763",
+    "p3": "5d934cb9053c32ecab6fa0eb3cf532efa5f631479731786446d6466ca30c97bc",
+    "p4": "eff0d78c253d879635d370141c4c9a7dfc9d4ba84f0bda8914e6ee92761a99a7"
+  },
+  "cases": "84cfedbecdbac872b63c22ef501e20073f2051e78f28cf508e1c2bea5a1f510d",
+  "channels_sha256": {
+    "10000-fts": "a3c2d9525ef8695c0b3af5eb6bae5035284a7e775e81d3297f012fd31cb2020b",
+    "10000-hybrid": "267675bb5a3d7312183fb9ee797d8b2160ade06ff73286435e68f2e0b9f89ffd",
+    "100000-fts": "f1968d2392fd896a85d4e55e7c3f0b73058367ff3adacd3b207a639ab481aed8",
+    "100000-hybrid": "c2d8588c2ceae009e475a55fb047546239eb325b9321bce6d2d42551c882f3a9"
+  },
+  "corpora": [
+    {
+      "bindings": 186,
+      "content": "8716432cf96c39e5e8a137989198284d7623a45d3e38300d4b7d80170307b623",
+      "identity": "e846c969e920c885c3dd571528a9e8bab67a2619a1a84c57f35d5837f8542b78",
+      "size": 10000,
+      "vectors": "1457918051b879e2fc8eb3d7f003daf93ecfeb187fa395bff91b766a3eb28ca3"
+    },
+    {
+      "bindings": 186,
+      "content": "39621bc3ece7919968dba5009c14951acb339c0404fdf28c098cf1ed2eda3f27",
+      "identity": "e846c969e920c885c3dd571528a9e8bab67a2619a1a84c57f35d5837f8542b78",
+      "size": 100000,
+      "vectors": "c01ed2a02500f0e7c05e35fd86303e19e037050f0e8c44d976d598aa26924579"
+    }
+  ],
+  "corpus_revision": "845edd537f5e58f4a9e6ce2d8841b20476955ed4",
+  "cpu": "Apple M4 Pro",
+  "current": "33bb4a7d9bd7a1509985201a3fd016f5a96be49b",
+  "fixed_delay_ms": 100,
+  "focused": "c85f79c28555c0914ddd8421724a211a6139969545e36942fbad4ca402e89933",
+  "host": "macOS-26.7.3-arm64-arm-64bit",
+  "logical_cores": 14,
+  "memory_bytes": 51539607552,
+  "model": "embeddinggemma:300m-qat-q4_0",
+  "model_digest": "101341d65c2ccbf23f16650b79d30b9fca94a45ffa09a9984c600157b81a58df",
+  "ollama": "0.40.26",
+  "python": "3.12.16",
+  "questions": "303d6b26f0cb8bd33d7b0ec7daeabc15ab26f6e157d7e81fb96b3cc1680448b1",
+  "raw_logs": {
+    "10000-fts/samples": {
+      "invocations": 3900,
+      "rows": 1392,
+      "sha256": "68b9fd793662caafbeb67902691008c93a6adf72ed60433f779fdf04aacff984"
+    },
+    "10000-hybrid/fixed": {
+      "invocations": 32,
+      "rows": 32,
+      "sha256": "9a44c86728dd351655779cef284406ef4882a43197e508cee8ba39e6208837cf"
+    },
+    "10000-hybrid/real": {
+      "invocations": 32,
+      "rows": 32,
+      "sha256": "fae278cacb1d6de27298e4890a6d0834dd48186168d55da124c36eec5d109e0e"
+    },
+    "10000-hybrid/samples": {
+      "invocations": 3900,
+      "rows": 1392,
+      "sha256": "54c028d53cb093d5ee6443e9bc11e67445bf138e5604244823c152763b6debcd"
+    },
+    "100000-fts/samples": {
+      "invocations": 3909,
+      "rows": 1401,
+      "sha256": "276daa5509368caf72249d6acb1e56c96150765d00975ff39a8df124ca5b35b2"
+    },
+    "100000-hybrid/fixed": {
+      "invocations": 32,
+      "rows": 32,
+      "sha256": "ee8b9d45c550a0e87ece0cba73e666e817da34f555479cd13401dd936a55de6d"
+    },
+    "100000-hybrid/real": {
+      "invocations": 32,
+      "rows": 32,
+      "sha256": "b295cdf061cd55ea7eacbe7a9014929d86500fc87ddd9a41400f50ea23efdf30"
+    },
+    "100000-hybrid/samples": {
+      "invocations": 3909,
+      "rows": 1401,
+      "sha256": "c2d0a8745fcc2ec5890033d33efaa7b10b6d7e4fe3112ae63f74485817c38b47"
+    }
+  },
+  "recall_percent": {
+    "10000-fts": {
+      "1": {
+        "current": [
+          30.56,
+          36.11,
+          38.89,
+          44.44
+        ],
+        "legacy100": [
+          30.56,
+          36.11,
+          38.89,
+          44.44
+        ]
+      },
+      "10": {
+        "current": [
+          5.96,
+          16.07,
+          32.89,
+          85.77
+        ],
+        "maximum": [
+          6.76,
+          22.06,
+          32.54,
+          83.3
+        ],
+        "separate": [
+          3.4,
+          15.2,
+          27.73,
+          82.55
+        ]
+      },
+      "3": {
+        "current": [
+          36.11,
+          58.33,
+          69.44,
+          88.89
+        ],
+        "maximum": [
+          47.22,
+          69.44,
+          75.0,
+          88.89
+        ],
+        "separate": [
+          33.33,
+          63.89,
+          75.0,
+          88.89
+        ]
+      }
+    },
+    "10000-hybrid": {
+      "1": {
+        "current": [
+          47.22,
+          69.44,
+          72.22,
+          75.0
+        ],
+        "legacy100": [
+          47.22,
+          69.44,
+          72.22,
+          75.0
+        ]
+      },
+      "10": {
+        "current": [
+          5.25,
+          29.64,
+          49.05,
+          90.88
+        ],
+        "maximum": [
+          6.76,
+          29.66,
+          45.72,
+          85.98
+        ],
+        "separate": [
+          4.53,
+          22.43,
+          43.08,
+          87.07
+        ]
+      },
+      "3": {
+        "current": [
+          47.22,
+          80.56,
+          88.89,
+          100.0
+        ],
+        "maximum": [
+          55.56,
+          77.78,
+          94.44,
+          100.0
+        ],
+        "separate": [
+          47.22,
+          80.56,
+          94.44,
+          100.0
+        ]
+      }
+    },
+    "100000-fts": {
+      "1": {
+        "current": [
+          27.78,
+          36.11,
+          38.89,
+          44.44
+        ],
+        "legacy100": [
+          27.78,
+          36.11,
+          38.89,
+          44.44
+        ]
+      },
+      "10": {
+        "current": [
+          5.96,
+          17.23,
+          32.52,
+          86.91
+        ],
+        "maximum": [
+          6.76,
+          20.55,
+          33.62,
+          82.92
+        ],
+        "separate": [
+          3.03,
+          13.69,
+          27.73,
+          82.18
+        ]
+      },
+      "3": {
+        "current": [
+          36.11,
+          58.33,
+          69.44,
+          88.89
+        ],
+        "maximum": [
+          47.22,
+          69.44,
+          75.0,
+          88.89
+        ],
+        "separate": [
+          30.56,
+          63.89,
+          75.0,
+          88.89
+        ]
+      }
+    },
+    "100000-hybrid": {
+      "1": {
+        "current": [
+          47.22,
+          66.67,
+          69.44,
+          75.0
+        ],
+        "legacy100": [
+          47.22,
+          66.67,
+          72.22,
+          75.0
+        ]
+      },
+      "10": {
+        "current": [
+          5.25,
+          30.01,
+          49.42,
+          90.81
+        ],
+        "maximum": [
+          6.76,
+          29.66,
+          44.19,
+          84.79
+        ],
+        "separate": [
+          4.53,
+          22.43,
+          43.08,
+          84.44
+        ]
+      },
+      "3": {
+        "current": [
+          47.22,
+          80.56,
+          91.67,
+          97.22
+        ],
+        "maximum": [
+          55.56,
+          77.78,
+          94.44,
+          97.22
+        ],
+        "separate": [
+          47.22,
+          80.56,
+          94.44,
+          97.22
+        ]
+      }
+    }
+  },
+  "recall_prefixes": [
+    1,
+    5,
+    10,
+    100
+  ],
+  "revision": {
+    "10000-fts": 3,
+    "10000-hybrid": 3,
+    "100000-fts": 3,
+    "100000-hybrid": 3
+  },
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "summary_sha256": "df94a4399dfc22767d76bfa184e1de24945ec66bba649cae371243593e0778d1",
+  "timing_harness_sha256": [
+    "b47ac62b9613e924cfd1999dc20cbc1735d743c267af6f3ecfc1e6a6bf69c36e",
+    "3fee74892ac6afa39ff06454c812746d914e2378469be4ccea13d79b7beb3910"
+  ],
+  "widths": {
+    "current": 2,
+    "p1": 1,
+    "p10": 10,
+    "p3": 3,
+    "p4": 4
+  }
+}

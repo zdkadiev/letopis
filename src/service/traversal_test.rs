@@ -10,7 +10,7 @@ mod bindings {
         markdown::MarkdownParser,
         service::{
             DocumentError, DocumentErrorKind, DocumentResult, ElementAddress, GraphNeighbor,
-            GraphNodeKey, GraphNodeRef, GraphRead, KnowledgeMetadata, NeighborPageRequest,
+            GraphNodeKey, GraphNodeRef, GraphReader, KnowledgeMetadata, NeighborPageRequest,
             ProvenanceObservation, ProvenanceRequest, SearchFlag, SnapshotError, SourceProvenance,
             SourceRevisionComparison, SourceRevisionRequest, SourceService, StorageResult,
         },
@@ -33,7 +33,7 @@ mod bindings {
     fn observes_large_source_bindings_pagewise() {
         // Given: source bindings and provenance observations have recorded call order.
         let events = Rc::new(RefCell::new(Vec::new()));
-        let read = BindingRead {
+        let binding_reader = BindingGraphReader {
             events: events.clone(),
             count: 70,
             fail_at: None,
@@ -51,7 +51,7 @@ mod bindings {
             LocalFileSystem::new(root.path()).unwrap(),
         );
         let observations = LinkObservations {
-            storage_read: &read,
+            storage_reader: &binding_reader,
             filesystem: &filesystem,
             markdown: &MarkdownParser,
             sources: &sources,
@@ -93,7 +93,7 @@ mod bindings {
     fn observes_empty_bindings_once_to_preserve_basis_validation() {
         // Given: source bindings and provenance observations have recorded call order.
         let events = Rc::new(RefCell::new(Vec::new()));
-        let read = BindingRead {
+        let binding_reader = BindingGraphReader {
             events: events.clone(),
             count: 0,
             fail_at: None,
@@ -111,7 +111,7 @@ mod bindings {
             LocalFileSystem::new(root.path()).unwrap(),
         );
         let observations = LinkObservations {
-            storage_read: &read,
+            storage_reader: &binding_reader,
             filesystem: &filesystem,
             markdown: &MarkdownParser,
             sources: &sources,
@@ -128,7 +128,7 @@ mod bindings {
     fn propagates_late_provenance_failure_without_partial_flags_or_further_pages() {
         // Given: source bindings and provenance observations have recorded call order.
         let events = Rc::new(RefCell::new(Vec::new()));
-        let read = BindingRead {
+        let binding_reader = BindingGraphReader {
             events: events.clone(),
             count: 70,
             fail_at: None,
@@ -146,7 +146,7 @@ mod bindings {
             LocalFileSystem::new(root.path()).unwrap(),
         );
         let observations = LinkObservations {
-            storage_read: &read,
+            storage_reader: &binding_reader,
             filesystem: &filesystem,
             markdown: &MarkdownParser,
             sources: &sources,
@@ -169,7 +169,7 @@ mod bindings {
     fn reports_late_binding_page_failure_after_completed_observations() {
         // Given: source bindings and provenance observations have recorded call order.
         let events = Rc::new(RefCell::new(Vec::new()));
-        let read = BindingRead {
+        let binding_reader = BindingGraphReader {
             events: events.clone(),
             count: 70,
             fail_at: Some(64),
@@ -186,7 +186,7 @@ mod bindings {
             LocalFileSystem::new(root.path()).unwrap(),
         );
         let observations = LinkObservations {
-            storage_read: &read,
+            storage_reader: &binding_reader,
             filesystem: &filesystem,
             markdown: &MarkdownParser,
             sources: &sources,
@@ -214,7 +214,7 @@ mod bindings {
         );
     }
 
-    struct BindingRead {
+    struct BindingGraphReader {
         events: Rc<RefCell<Vec<String>>>,
         count: usize,
         fail_at: Option<usize>,
@@ -225,7 +225,7 @@ mod bindings {
         observed: RefCell<Vec<String>>,
     }
 
-    impl GraphRead for BindingRead {
+    impl GraphReader for BindingGraphReader {
         fn nodes_get_by_uri(&self, uri: &ElementAddress) -> StorageResult<Option<GraphNodeRef>> {
             assert_eq!(uri.as_str(), "b.md");
             self.events.borrow_mut().push("resolve".into());
@@ -356,12 +356,12 @@ mod scoped {
         markdown::MarkdownParser,
         service::{
             CacheDatabase, CommandErrorKind, ConfigState, DocumentError, DocumentErrorKind,
-            DocumentResult, DrainOutcome, ElementAddress, Embedder, EmbeddingErrorKind,
+            DocumentResult, ElementAddress, EmbeddingErrorKind, EmbeddingReadiness,
             EmbeddingResult, GraphService, KnowledgeMetadata, NodeMetadata, ProvenanceObservation,
-            ProvenanceRequest, QueryEmbedding, QueryEmbeddingRequest, RefreshOutcome, Refresher,
-            SearchFlag, SnapshotError, SourceMetadata, SourceObservation, SourceProvenance,
-            SourceReader, SourceRevisionComparison, SourceRevisionRequest, SourceService,
-            StorageRead, TraversalDirection, TraversalMode, TraversalRequest, Traverser,
+            ProvenanceRequest, RefreshOutcome, Refresher, SearchFlag, SnapshotError,
+            SourceMetadata, SourceObservation, SourceProvenance, SourceReader,
+            SourceRevisionComparison, SourceRevisionRequest, SourceService, StorageReader,
+            TraversalDirection, TraversalMode, TraversalRequest, Traverser,
         },
         storage::TestDatabases,
     };
@@ -677,25 +677,10 @@ mod scoped {
         }
     }
 
-    impl Embedder for Readiness {
-        fn get_configuration(&mut self) -> EmbeddingResult<ConfigState> {
+    impl EmbeddingReadiness for Readiness {
+        fn prepare_model(&mut self) -> EmbeddingResult<ConfigState> {
             self.events.borrow_mut().push("readiness".into());
             Ok(std::mem::replace(&mut self.state, ConfigState::Missing))
-        }
-
-        fn drain(&mut self) -> EmbeddingResult<DrainOutcome> {
-            panic!("unexpected drain")
-        }
-
-        fn embed_query(&mut self, _: &str) -> EmbeddingResult<QueryEmbedding> {
-            panic!("query inference")
-        }
-
-        fn embed_query_with_config(
-            &mut self,
-            _: QueryEmbeddingRequest<'_>,
-        ) -> EmbeddingResult<QueryEmbedding> {
-            panic!("query inference")
         }
     }
 
@@ -847,8 +832,8 @@ mod traced_storage {
         domain::{Edge, EdgeTarget, KnowledgeId, RepoPath, Sha256, TreeOid},
         service::{
             ElementAddress, EmbeddingFailure, EmbeddingWork, FileRow, GraphNeighbor, GraphNodeRef,
-            GraphRead, NeighborPageRequest, QueryError, StorageError, StorageErrorKind,
-            StorageRead, StorageResult, StoredNode, TextMatch, VectorMatch, VectorOutcome,
+            GraphReader, NeighborPageRequest, QueryError, StorageError, StorageErrorKind,
+            StorageReader, StorageResult, StoredNode, TextMatch, VectorMatch, VectorOutcome,
         },
     };
     use std::{cell::RefCell, collections::BTreeSet, num::NonZeroUsize, rc::Rc};
@@ -899,12 +884,12 @@ mod traced_storage {
         }
     }
 
-    impl GraphRead for TracedStorage {
+    impl GraphReader for TracedStorage {
         fn nodes_get_by_uri(&self, uri: &ElementAddress) -> StorageResult<Option<GraphNodeRef>> {
             self.events
                 .borrow_mut()
                 .push(format!("resolve:{}", uri.as_str()));
-            GraphRead::nodes_get_by_uri(&self.inner, uri)
+            GraphReader::nodes_get_by_uri(&self.inner, uri)
         }
 
         fn edges_get_by_row_id_and_type(
@@ -931,7 +916,7 @@ mod traced_storage {
         }
     }
 
-    impl StorageRead for TracedStorage {
+    impl StorageReader for TracedStorage {
         fn nodes_get_by_kind(&self) -> StorageResult<u64> {
             self.inner.nodes_get_by_kind()
         }
@@ -952,7 +937,7 @@ mod traced_storage {
             self.events
                 .borrow_mut()
                 .push(format!("metadata:{}", uri.as_str()));
-            StorageRead::nodes_get_by_uri(&self.inner, uri)
+            StorageReader::nodes_get_by_uri(&self.inner, uri)
         }
 
         fn project_get_by_id(&self) -> StorageResult<u64> {
@@ -1000,11 +985,7 @@ mod traced_storage {
             self.inner.files_get()
         }
 
-        fn text_index_get_by_any_token(
-            &self,
-            _: &[&str],
-            _limit: NonZeroUsize,
-        ) -> StorageResult<Vec<TextMatch>> {
+        fn text_index_get_by_any_token(&self, _: &[&str]) -> StorageResult<Vec<TextMatch>> {
             panic!("query text")
         }
 
@@ -1043,7 +1024,6 @@ mod traced_storage {
             _: &Sha256,
             _: &[f32],
             _: usize,
-            _limit: NonZeroUsize,
         ) -> StorageResult<VectorOutcome<Vec<VectorMatch>>> {
             panic!("query vectors")
         }

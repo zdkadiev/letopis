@@ -2,56 +2,95 @@ use crate::support::get_current;
 use letopis::service::StorageError;
 use letopis::service::TransactionError;
 use letopis::service::{CacheDatabase, VectorDatabase};
-use std::num::NonZeroUsize;
 use support::{Databases, open_storage};
 #[path = "support/storage.rs"]
 mod support;
 use letopis::{
     domain::Sha256,
-    service::{StorageErrorKind, StorageRead, VectorOutcome},
+    service::{StorageErrorKind, StorageReader, VectorOutcome},
 };
 use tempfile::TempDir;
 
 #[test]
-fn nearest_limits_current_knowledge_after_joins_and_ties() {
+fn nearest_returns_all_current_knowledge_after_joins_and_ties() {
     // Given: the closest vector is orphaned; far vectors tie and one has two nodes.
     let root = TempDir::new().unwrap();
-    let storage = build_bounded_nearest_fixture(&root);
+    let storage = build_nearest_fixture(&root);
     let identity = Sha256::digest(b"model");
-    for (limit, expected) in [
-        (1, &["z.md"][..]),
-        (2, &["z.md", "a.md"][..]),
-        (3, &["z.md", "a.md", "b.md"][..]),
-        (10, &["z.md", "a.md", "b.md", "c.md"][..]),
-    ] {
-        // When: SQL selects bounded current knowledge hits from the full native search.
-        let hits = storage
-            .cache
-            .with_read_tx(|| {
-                storage.cache.vector_index_get_by_vector(
-                    &identity,
-                    &[1.0, 0.0],
-                    2,
-                    NonZeroUsize::new(limit).unwrap(),
-                )
-            })
-            .unwrap();
-        // Then: orphans consume no slots; tied and shared-vector nodes use URI order.
-        assert_eq!(
-            unwrap_current(hits)
-                .iter()
-                .map(|hit| hit.id.as_str())
-                .collect::<Vec<_>>(),
-            expected
-        );
-    }
+    // When: native search joins every matching vector to current knowledge.
+    let hits = storage
+        .cache
+        .with_read_tx(|| {
+            storage
+                .cache
+                .vector_index_get_by_vector(&identity, &[1.0, 0.0], 2)
+        })
+        .unwrap();
+    // Then: orphans are absent and tied nodes follow knowledge address order.
+    assert_eq!(
+        unwrap_current(hits)
+            .iter()
+            .map(|hit| hit.id.as_str())
+            .collect::<Vec<_>>(),
+        ["z.md", "a.md", "b.md", "c.md"]
+    );
 }
 
 #[test]
-fn nearest_does_not_decode_an_unselected_malformed_uri() {
-    // Given: a lower-scoring current knowledge URI is malformed in persisted storage.
+fn nearest_keeps_sparse_and_shared_vector_matches() {
+    // Given: one vector has no current knowledge.
     let root = TempDir::new().unwrap();
-    let storage = build_bounded_nearest_fixture(&root);
+    let storage = open_storage(&root.path().join("cache"), &root.path().join("vectors")).unwrap();
+    let identity = Sha256::digest(b"model");
+    storage.vectors.reset_vectors(None, &identity).unwrap();
+    store(&storage, &identity, &Sha256::digest(b"shared"), &[0.0, 1.0]);
+    let get_ids = || {
+        let matches = storage
+            .cache
+            .with_read_tx(|| {
+                storage
+                    .cache
+                    .vector_index_get_by_vector(&identity, &[1.0, 0.0], 2)
+            })
+            .unwrap();
+        let mut ids = Vec::new();
+        for vector_match in unwrap_current(matches) {
+            ids.push(vector_match.id.as_str().to_owned());
+        }
+        ids
+    };
+    // When / Then: the join yields no matches.
+    assert!(get_ids().is_empty());
+
+    // Given: three knowledge nodes now share the only vector.
+    storage
+        .cache
+        .with_write_tx(|| {
+            for id in ["c.md", "a.md", "b.md"] {
+                storage
+                    .cache
+                    .nodes_upsert_by_id(&support::build_knowledge(id, "shared"))?;
+            }
+            Ok::<_, StorageError>(())
+        })
+        .unwrap();
+    // When / Then: the search returns all three IDs in tie order.
+    assert_eq!(get_ids(), ["a.md", "b.md", "c.md"]);
+
+    // Given: six closer vectors have no matching knowledge.
+    for index in 0..6 {
+        let search_hash = Sha256::digest(&[index]);
+        store(&storage, &identity, &search_hash, &[1.0, 0.0]);
+    }
+    // When / Then: the sparse join still yields the same ordered matches.
+    assert_eq!(get_ids(), ["a.md", "b.md", "c.md"]);
+}
+
+#[test]
+fn nearest_rejects_malformed_address_in_tail() {
+    // Given: a lower-scoring knowledge address is malformed in storage.
+    let root = TempDir::new().unwrap();
+    let storage = build_nearest_fixture(&root);
     let connection = rusqlite::Connection::open(root.path().join("c")).unwrap();
     connection
         .execute(
@@ -60,39 +99,21 @@ fn nearest_does_not_decode_an_unselected_malformed_uri() {
         )
         .unwrap();
     let identity = Sha256::digest(b"model");
-    // When: SQL selects only the nearest valid knowledge hit.
-    let hits = storage
+    // When: the nearest knowledge address is valid.
+    let error = storage
         .cache
         .with_read_tx(|| {
             storage
                 .cache
-                .vector_index_get_by_vector(&identity, &[1.0, 0.0], 2, NonZeroUsize::MIN)
-        })
-        .unwrap();
-    // Then: the malformed lower hit is never decoded into a Rust candidate.
-    assert_eq!(unwrap_current(hits)[0].id.as_str(), "z.md");
-    // When: the requested pool includes the malformed hit.
-    let error = storage
-        .cache
-        .with_read_tx(|| {
-            storage.cache.vector_index_get_by_vector(
-                &identity,
-                &[1.0, 0.0],
-                2,
-                NonZeroUsize::new(2).unwrap(),
-            )
+                .vector_index_get_by_vector(&identity, &[1.0, 0.0], 2)
         })
         .unwrap_err()
         .into_inner();
-    // Then: selected-row corruption remains a typed error.
+    // Then: corruption of a lower hit still fails the whole read.
     assert_eq!(error.get_kind(), StorageErrorKind::InternalError);
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keep the sequential transaction scenario and its assertions together"
-)]
 fn text_hash_shares_one_vector() {
     // Catches duplicate keys, lost bytes, and one-to-one rather than text joins.
     // Given: two knowledge nodes sharing the same search text.
@@ -105,53 +126,36 @@ fn text_hash_shares_one_vector() {
         storage.vectors.reset_vectors(None, &identity).unwrap(),
         VectorOutcome::Current(true)
     );
-    let cache_result = storage
+    let revision = storage
         .cache
         .with_write_tx(|| {
-            let cache = &storage.cache;
             for id in ["a.md", "b.md"] {
-                cache
-                    .nodes_upsert_by_id(&support::build_knowledge(id, "shared"))
-                    .unwrap();
+                storage
+                    .cache
+                    .nodes_upsert_by_id(&support::build_knowledge(id, "shared"))?;
             }
-
-            cache.project_get_revision()
+            storage.cache.project_get_revision()
         })
-        .map_err(TransactionError::into_inner);
-    assert_eq!(cache_result.unwrap(), 1);
+        .unwrap();
+    assert_eq!(revision, 1);
     let row = store(&storage, &identity, &hash, &[1.0, 0.0, 0.0]);
-    storage
+    let again = storage
         .vectors
         .with_write_tx(&identity, || {
-            let unit = &storage.vectors;
-            let again = unit.store_vector(&hash, &[0.0, 1.0, 0.0], 3).unwrap();
-            assert_eq!(again.row_id, row);
-            assert!(!again.is_inserted);
-
-            Ok::<_, StorageError>(())
+            storage.vectors.store_vector(&hash, &[0.0, 1.0, 0.0], 3)
         })
         .map(get_current)
         .unwrap();
+    assert_eq!(again.row_id, row);
+    assert!(!again.is_inserted);
     storage
         .cache
         .with_read_tx(|| {
-            let read = &storage.cache;
-            assert_eq!(
-                unwrap_current(
-                    read.vector_keys_get_by_search_hash(&identity, &hash)
-                        .unwrap()
-                ),
-                Some(vec![1.0, 0.0, 0.0])
-            );
-            let matches = unwrap_current(
-                read.vector_index_get_by_vector(
-                    &identity,
-                    &[1.0, 0.0, 0.0],
-                    3,
-                    NonZeroUsize::new(100).unwrap(),
-                )
-                .unwrap(),
-            );
+            let cache = &storage.cache;
+            let stored = cache.vector_keys_get_by_search_hash(&identity, &hash)?;
+            assert_eq!(unwrap_current(stored), Some(vec![1.0, 0.0, 0.0]));
+            let nearest = cache.vector_index_get_by_vector(&identity, &[1.0, 0.0, 0.0], 3)?;
+            let matches = unwrap_current(nearest);
             assert_eq!(
                 matches.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
                 ["a.md", "b.md"]
@@ -161,7 +165,7 @@ fn text_hash_shares_one_vector() {
                     .iter()
                     .all(|m| m.search_hash == hash && m.distance == 0.0)
             );
-            assert_eq!(read.project_get_by_id().unwrap(), 1);
+            assert_eq!(cache.project_get_by_id()?, 1);
             Ok::<_, StorageError>(())
         })
         .unwrap();
@@ -192,8 +196,7 @@ fn vectors_require_matching_identity() {
                 VectorOutcome::ConfigChanged
             ));
             assert!(matches!(
-                read.vector_index_get_by_vector(&m2, &[], 0, NonZeroUsize::new(100).unwrap())
-                    .unwrap(),
+                read.vector_index_get_by_vector(&m2, &[], 0).unwrap(),
                 VectorOutcome::ConfigChanged
             ));
             Ok::<_, StorageError>(())
@@ -289,13 +292,8 @@ fn current_node_hash_excludes_old_vector() {
             let read = &storage.cache;
             // When: nearest vectors are joined to the currently published node hashes.
             let matches = unwrap_current(
-                read.vector_index_get_by_vector(
-                    &m1,
-                    &[1.0, 0.0, 0.0],
-                    3,
-                    NonZeroUsize::new(100).unwrap(),
-                )
-                .unwrap(),
+                read.vector_index_get_by_vector(&m1, &[1.0, 0.0, 0.0], 3)
+                    .unwrap(),
             );
             // Then: nearest-vector results join only the current node hash.
             assert_eq!(matches.len(), 1);
@@ -465,15 +463,13 @@ fn nearest_validates_query_and_orders_all_candidates_by_distance_then_id() {
     let root = TempDir::new().unwrap();
     let storage = open_storage(&root.path().join("cache"), &root.path().join("vectors")).unwrap();
     let identity = Sha256::digest(b"M1");
-    let limit = NonZeroUsize::new(3).unwrap();
     storage.vectors.reset_vectors(None, &identity).unwrap();
     storage
         .cache
         .with_write_tx(|| {
             let unit = &storage.cache;
             for (id, text) in [("z.md", "close"), ("b.md", "far"), ("a.md", "far")] {
-                unit.nodes_upsert_by_id(&support::build_knowledge(id, text))
-                    .unwrap();
+                unit.nodes_upsert_by_id(&support::build_knowledge(id, text))?;
             }
 
             unit.project_get_revision()
@@ -484,18 +480,13 @@ fn nearest_validates_query_and_orders_all_candidates_by_distance_then_id() {
         ("close", [1.0, 0.0, 0.0]),
         ("far", [0.0, 1.0, 0.0]),
     ] {
-        store(
-            &storage,
-            &identity,
-            &Sha256::digest(text.as_bytes()),
-            &vector,
-        );
+        let hash = Sha256::digest(text.as_bytes());
+        store(&storage, &identity, &hash, &vector);
     }
     storage
         .cache
         .with_read_tx(|| {
             let read = &storage.cache;
-            // When / Then: invalid queries are rejected before valid distance ordering is checked.
             for (query, dimensions) in [
                 (vec![], 0),
                 (vec![f32::NAN], 1),
@@ -505,12 +496,12 @@ fn nearest_validates_query_and_orders_all_candidates_by_distance_then_id() {
             ] {
                 // When / Then: each invalid vector or dimension combination returns an error.
                 assert!(
-                    read.vector_index_get_by_vector(&identity, &query, dimensions, limit)
+                    read.vector_index_get_by_vector(&identity, &query, dimensions)
                         .is_err()
                 );
             }
             let matches = unwrap_current(
-                read.vector_index_get_by_vector(&identity, &[1.0, 0.0, 0.0], 3, limit)
+                read.vector_index_get_by_vector(&identity, &[1.0, 0.0, 0.0], 3)
                     .unwrap(),
             );
             assert_eq!(
@@ -563,15 +554,11 @@ fn publish_hash<C: CacheDatabase, V: VectorDatabase>(storage: &Databases<C, V>, 
         .unwrap();
 }
 
-fn assert_nearest(read: &dyn StorageRead, identity: &Sha256, query: &[f32]) {
+fn assert_nearest(storage_reader: &dyn StorageReader, identity: &Sha256, query: &[f32]) {
     let matches = unwrap_current(
-        read.vector_index_get_by_vector(
-            identity,
-            query,
-            query.len(),
-            NonZeroUsize::new(100).unwrap(),
-        )
-        .unwrap(),
+        storage_reader
+            .vector_index_get_by_vector(identity, query, query.len())
+            .unwrap(),
     );
     assert_eq!(matches.len(), 1);
     assert_eq!(matches[0].id.as_str(), "a.md");
@@ -586,7 +573,7 @@ fn unwrap_current<T>(outcome: VectorOutcome<T>) -> T {
     }
 }
 
-fn build_bounded_nearest_fixture(
+fn build_nearest_fixture(
     root: &TempDir,
 ) -> Databases<impl CacheDatabase + use<>, impl VectorDatabase + use<>> {
     let storage = open_storage(&root.path().join("c"), &root.path().join("v")).unwrap();

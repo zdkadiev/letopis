@@ -1,5 +1,5 @@
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead};
+use letopis::service::{CacheDatabase, StorageReader};
 use support::storage::open_storage;
 mod support;
 

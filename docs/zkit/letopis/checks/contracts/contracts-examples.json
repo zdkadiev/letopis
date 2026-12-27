@@ -98,9 +98,25 @@
     {
       "command": "search",
       "kind": "input",
+      "valid": false,
+      "value": {
+        "query": "legacy"
+      }
+    },
+    {
+      "command": "search",
+      "kind": "input",
+      "valid": false,
+      "value": {
+        "queries": []
+      }
+    },
+    {
+      "command": "search",
+      "kind": "input",
       "valid": true,
       "value": {
-        "query": "атомарная запись",
+        "queries": ["атомарная запись", "atomic commit"],
         "limit": 5,
         "filters": {
           "source_revisions": []
@@ -271,7 +287,7 @@
       "kind": "input",
       "valid": false,
       "value": {
-        "query": "x",
+        "queries": ["x"],
         "limit": 0
       }
     },
@@ -280,7 +296,7 @@
       "kind": "input",
       "valid": false,
       "value": {
-        "query": "x",
+        "queries": ["x"],
         "limit": 1,
         "filters": {
           "types": [
@@ -405,7 +421,7 @@
       "kind": "input",
       "valid": false,
       "value": {
-        "query": "x",
+        "queries": ["x"],
         "limit": 1,
         "filters": {
           "source_revisions": [
@@ -809,6 +825,42 @@
         "element_ids": [
           "knowledge/decisions.md#sqlite wal"
         ]
+      }
+    },
+    {
+      "command": "embed",
+      "kind": "input",
+      "valid": true,
+      "value": {}
+    },
+    {
+      "command": "embed",
+      "kind": "input",
+      "valid": false,
+      "value": {
+        "wait": true
+      }
+    },
+    {
+      "command": "embed",
+      "kind": "success",
+      "valid": true,
+      "value": {
+        "ok": true,
+        "result": {}
+      }
+    },
+    {
+      "command": "embed",
+      "kind": "error",
+      "valid": true,
+      "value": {
+        "ok": false,
+        "error": {
+          "code": "internal_error",
+          "message": "Ошибка операции",
+          "details": {}
+        }
       }
     },
     {

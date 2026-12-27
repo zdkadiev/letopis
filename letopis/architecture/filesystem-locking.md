@@ -1,5 +1,5 @@
 ## Lock operations and identity checks {#operations}
-<!-- letopis: {"created_at":1793816837,"source_snapshot":"55e01a3c79ab0430582c7dd5603de7f9d70a5521"} -->
+<!-- letopis: {"created_at":1793816837,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 `LocalFileSystem` implements `FileReader`, `FileWriter` and `FileLocker`. The
 component keeps no cross-thread lock: single-owner state uses `RefCell` for the
@@ -34,7 +34,7 @@ itself, observation reports no owner.
 [Lock interface](../../src/service/mod.rs "letopis:type=external;path=src/service/mod.rs")
 
 ## Error mapping and boundaries {#errors}
-<!-- letopis: {"created_at":1793816837,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
+<!-- letopis: {"created_at":1793816837,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 Aliased or non-regular coordination entries produce typed `FileError` values.
 The document lock consumer maps those kinds to invalid requests; other consumers
@@ -43,7 +43,7 @@ also surface as file errors.
 
 [Document coordination](../../src/service/document_refresher.rs "letopis:type=external;path=src/service/document_refresher.rs")
 
-[Embedding coordination](../../src/service/embedding.rs "letopis:type=external;path=src/service/embedding.rs")
+[Embedding coordination](../../src/service/embedding_drain.rs "letopis:type=external;path=src/service/embedding_drain.rs")
 
 [Document lock error mapping](../../src/service/utils.rs "letopis:type=external;path=src/service/utils.rs")
 

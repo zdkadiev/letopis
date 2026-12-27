@@ -6,7 +6,7 @@ use storage_support::{Databases, open_storage};
 mod storage_support;
 use letopis::{
     domain::Sha256,
-    service::{StorageErrorKind, StorageRead, VectorOutcome},
+    service::{StorageErrorKind, StorageReader, VectorOutcome},
 };
 use rusqlite::{Connection, types::Value};
 use tempfile::TempDir;
@@ -184,13 +184,14 @@ fn seed_state<C: CacheDatabase, V: VectorDatabase>(storage: &Databases<C, V>, id
         .unwrap();
 }
 
-fn assert_state(read: &dyn StorageRead, identity: &Sha256) {
+fn assert_state(storage_reader: &dyn StorageReader, identity: &Sha256) {
     assert_eq!(
-        read.vector_keys_get_by_search_hash(identity, &Sha256::digest(b"vector"))
+        storage_reader
+            .vector_keys_get_by_search_hash(identity, &Sha256::digest(b"vector"))
             .unwrap(),
         VectorOutcome::Current(Some(vec![4.0, 5.0, 6.0]))
     );
-    let VectorOutcome::Current(Some(failure)) = read
+    let VectorOutcome::Current(Some(failure)) = storage_reader
         .embed_failures_get_by_search_hash(identity, &Sha256::digest(b"attempt"))
         .unwrap()
     else {
@@ -198,7 +199,7 @@ fn assert_state(read: &dyn StorageRead, identity: &Sha256) {
     };
     assert_eq!(failure.attempts, 1);
     assert_eq!(failure.error.as_deref(), Some("current failure sentinel"));
-    assert_eq!(read.meta_get_by_id().unwrap(), Some(*identity));
+    assert_eq!(storage_reader.meta_get_by_id().unwrap(), Some(*identity));
 }
 
 fn get_failure_bytes(root: &TempDir) -> Vec<Vec<Value>> {

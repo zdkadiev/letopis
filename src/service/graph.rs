@@ -1,6 +1,6 @@
 use super::{
     CacheDatabase, CommandError, CommandErrorKind, CommandResult, ElementAddress, GraphNeighbor,
-    GraphNodeKey, GraphRead, GraphWalk, NEIGHBOR_PAGE_QUANTUM, NeighborCursor, NeighborDirection,
+    GraphNodeKey, GraphReader, GraphWalk, NEIGHBOR_PAGE_QUANTUM, NeighborCursor, NeighborDirection,
     NeighborPageRequest, TransactionError, TraversalDirection, TraversalRequest,
 };
 use crate::domain::{Edge, EdgeTarget, Graph};
@@ -17,7 +17,7 @@ pub(crate) struct GraphService<C> {
 }
 
 struct Discovery<'a> {
-    graph_read: &'a dyn GraphRead,
+    graph_reader: &'a dyn GraphReader,
     queue: Vec<GraphNodeKey>,
     visited: BTreeSet<GraphNodeKey>,
     elements: Vec<EdgeTarget>,
@@ -30,7 +30,7 @@ struct NeighborStreams<'a> {
 }
 
 struct NeighborStream<'a> {
-    graph_read: &'a dyn GraphRead,
+    graph_reader: &'a dyn GraphReader,
     direction: NeighborDirection,
     buffer: VecDeque<GraphNeighbor>,
     after: Option<NeighborCursor>,
@@ -62,7 +62,7 @@ impl<C: CacheDatabase> GraphWalk for GraphService<C> {
 
 impl<'a> Discovery<'a> {
     fn resolve_starts(
-        graph_read: &'a dyn GraphRead,
+        graph_reader: &'a dyn GraphReader,
         request: &TraversalRequest,
     ) -> CommandResult<Self> {
         if request.element_ids.is_empty() {
@@ -72,7 +72,7 @@ impl<'a> Discovery<'a> {
             ));
         }
         let mut state = Self {
-            graph_read,
+            graph_reader,
             queue: Vec::new(),
             visited: BTreeSet::new(),
             elements: Vec::new(),
@@ -80,7 +80,7 @@ impl<'a> Discovery<'a> {
         };
         for id in &request.element_ids {
             let node = state
-                .graph_read
+                .graph_reader
                 .nodes_get_by_uri(id)
                 .map_err(map_error_to_traversal_graph_command_error)?
                 .ok_or_else(build_traversal_start_not_found_error)?;
@@ -117,7 +117,7 @@ impl<'a> Discovery<'a> {
     }
 
     fn expand(&mut self, node: GraphNodeKey, request: &TraversalRequest) -> CommandResult<()> {
-        let mut streams = NeighborStreams::new(self.graph_read, request.direction);
+        let mut streams = NeighborStreams::new(self.graph_reader, request.direction);
         while let Some(neighbor) = streams.get_next_neighbor(node, request)? {
             self.consider(neighbor, request);
             if self.elements.len() == request.limit.get() {
@@ -159,12 +159,12 @@ impl<'a> Discovery<'a> {
 }
 
 impl<'a> NeighborStreams<'a> {
-    fn new(graph_read: &'a dyn GraphRead, direction: TraversalDirection) -> Self {
+    fn new(graph_reader: &'a dyn GraphReader, direction: TraversalDirection) -> Self {
         Self {
             outgoing: (direction != TraversalDirection::Incoming)
-                .then(|| NeighborStream::new(graph_read, NeighborDirection::Outgoing)),
+                .then(|| NeighborStream::new(graph_reader, NeighborDirection::Outgoing)),
             incoming: (direction != TraversalDirection::Outgoing)
-                .then(|| NeighborStream::new(graph_read, NeighborDirection::Incoming)),
+                .then(|| NeighborStream::new(graph_reader, NeighborDirection::Incoming)),
         }
     }
 
@@ -214,9 +214,9 @@ impl<'a> NeighborStreams<'a> {
 }
 
 impl<'a> NeighborStream<'a> {
-    fn new(graph_read: &'a dyn GraphRead, direction: NeighborDirection) -> Self {
+    fn new(graph_reader: &'a dyn GraphReader, direction: NeighborDirection) -> Self {
         Self {
-            graph_read,
+            graph_reader,
             direction,
             buffer: VecDeque::new(),
             after: None,
@@ -231,7 +231,7 @@ impl<'a> NeighborStream<'a> {
         let limit = NonZeroUsize::new(NEIGHBOR_PAGE_QUANTUM)
             .ok_or_else(build_invalid_neighbor_quantum_error)?;
         let page = self
-            .graph_read
+            .graph_reader
             .edges_get_by_row_id_and_type(&NeighborPageRequest {
                 node,
                 direction: self.direction,

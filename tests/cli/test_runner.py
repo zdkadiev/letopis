@@ -79,6 +79,20 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(manifest['status'], 'FAIL')
             self.assertIn('FileNotFoundError', manifest['error'])
 
+    def test_search_schema_requires_queries(self):
+        # Given: the published search request schema.
+        from jsonschema import Draft202012Validator
+        root = Path(__file__).resolve().parents[2]
+        catalogue = json.loads((root / run.SCHEMA).read_text())
+        validator = Draft202012Validator({'$defs': catalogue['$defs'], '$ref': '#/$defs/SearchInput'})
+        # When / Then: repeated texts and punctuation are allowed, legacy and empty inputs fail.
+        self.assertTrue(validator.is_valid({"queries": ["x", "x"]}))
+        self.assertTrue(validator.is_valid({"queries": ["!!!"]}))
+        self.assertTrue(validator.is_valid({"queries": ["\ufeff", "\u001c"]}))
+        self.assertFalse(validator.is_valid({"query": "x"}))
+        for queries in [None, [], 'x', [1], [None], [''], ['\u0085'], ['x', ' \t\n\u2003']]:
+            self.assertFalse(validator.is_valid({"queries": queries}), queries)
+
     def test_schema_selects_command_and_exit_not_catalogue_union(self):
         # Given
         from jsonschema import ValidationError
@@ -231,8 +245,8 @@ class RunnerTests(unittest.TestCase):
             'PRODUCT_READING ' + json.dumps(record) + '\n' for record in records))
         run.capture_reading_responses(evidence, catalogue)
 
-    def test_handler_capture_distinguishes_status_from_reindex_revision(self):
-        # Given
+    def test_handler_capture_distinguishes_status_from_index_revision(self):
+        # Given: status and other handler receipts sharing the success envelope.
         root = Path(__file__).resolve().parents[2]
         catalogue = json.loads((root / run.SCHEMA).read_text())
         records = [
@@ -247,37 +261,41 @@ class RunnerTests(unittest.TestCase):
             evidence = Path(directory)
             (evidence / 'handlers.log').write_text(''.join(
                 'CLI_RESPONSE ' + json.dumps(r) + '\n' for r in records))
-            # When
+            # When: the runner classifies and validates the receipts.
             run.capture_handler_responses(evidence, catalogue)
             observed = json.loads((evidence / 'handler-responses.json').read_text())
-            # Then
+            # Then: the embedding counters identify status.
             self.assertEqual(observed[-1]['command'], 'status')
 
     def test_reindex_product_receipts_require_valid_actual_output(self):
-        # Given
+        # Given: an actual full index response with all publication counts.
         from jsonschema import ValidationError
         root = Path(__file__).resolve().parents[2]
         catalogue = json.loads((root / run.SCHEMA).read_text())
         with tempfile.TemporaryDirectory() as directory:
             evidence = Path(directory)
             log = evidence / 'reindex.log'
-            log.write_text('PRODUCT_REINDEX {"ok":true,"result":{"revision":7}}\n')
-            # When
+            result = {'revision': 7, 'published': True, 'files_updated': 2, 'files_removed': 0,
+                      'invalid_files_updated': 1}
+            log.write_text('PRODUCT_REINDEX ' + json.dumps({'ok': True, 'result': result}) + '\n')
+            # When: the runner reads the product log.
             run.capture_reindex_responses(evidence, catalogue)
             observed = json.loads((evidence / 'product-reindex-responses.json').read_text())
-            # Then
-            self.assertEqual(observed[0]['response']['result'], {'revision': 7})
-            log.write_text('PRODUCT_REINDEX {"ok":true,"result":{"revision":"7"}}\n')
-            # When / Then
+            # Then: it validates and retains the complete result.
+            self.assertEqual(observed[0]['command'], 'index')
+            self.assertEqual(observed[0]['response']['result'], result)
+            invalid = {'ok': True, 'result': {**result, 'revision': '7'}}
+            log.write_text('PRODUCT_REINDEX ' + json.dumps(invalid) + '\n')
+            # When / Then: an invalid revision type fails validation.
             with self.assertRaises(ValidationError):
                 run.capture_reindex_responses(evidence, catalogue)
             log.write_text('CLI_RESPONSE {"ok":true,"result":{"revision":7}}\n')
-            # When / Then
+            # When / Then: injected handler records cannot replace product output.
             with self.assertRaises(AssertionError):
                 run.capture_reindex_responses(evidence, catalogue)
 
-    def test_handler_capture_validates_reindex_command_shape(self):
-        # Given
+    def test_handler_capture_validates_index_command_shape(self):
+        # Given: a handler log with an extra result to classify.
         from jsonschema import ValidationError
         root = Path(__file__).resolve().parents[2]
         catalogue = json.loads((root / run.SCHEMA).read_text())
@@ -294,18 +312,21 @@ class RunnerTests(unittest.TestCase):
                 (evidence / 'handlers.log').write_text(''.join(
                     'CLI_RESPONSE ' + json.dumps(r) + '\n' for r in records))
                 run.capture_handler_responses(evidence, catalogue)
-            # When
-            capture({'revision': 7})
+            # When: the runner receives a complete index result.
+            result = {'revision': 7, 'published': False, 'files_updated': 0, 'files_removed': 0,
+                      'invalid_files_updated': 0}
+            capture(result)
             records = json.loads((evidence / 'handler-responses.json').read_text())
-            # Then
-            self.assertEqual(records[-1]['command'], 'reindex')
-            for invalid in ({'revision': '7'}, {'revision': 7, 'extra': 1}):
-                # When / Then
+            # Then: only the full index shape is accepted.
+            self.assertEqual(records[-1]['command'], 'index')
+            for invalid in ({'revision': 7}, {**result, 'revision': '7'}, {**result, 'extra': 1},
+                            {**result, 'embedding_backlog': 1}):
+                # When / Then: incomplete or conflicting fields fail validation.
                 with self.assertRaises(ValidationError):
                     capture(invalid)
 
     def test_transport_accepts_check_success_and_rejects_invalid_input_before_io(self):
-        # Given
+        # Given: isolated product fixtures for valid and invalid requests.
         root = Path(__file__).resolve().parents[2]
         catalogue = json.loads((root / run.SCHEMA).read_text())
         repositories = []
@@ -324,13 +345,15 @@ class RunnerTests(unittest.TestCase):
                 elif argv[1] == 'inspect' and stdin != b'{}':
                     (cwd / '.letopis').mkdir(exist_ok=True)
                     response = {'ok': False, 'error': {'code': 'not_found', 'message': 'unknown', 'details': {}}}
-                elif argv[1:] == ['reindex'] and stdin == b'{}':
+                elif argv[1:] == ['index', '--full'] and stdin in (b'{}', b'{"paths":[]}'):
                     (cwd / '.letopis').mkdir(exist_ok=True)
-                    response = {'ok': True, 'result': {'revision': 1}}
+                    response = {'ok': True, 'result': {'revision': 1, 'published': True,
+                        'files_updated': 1, 'files_removed': 0, 'invalid_files_updated': 0}}
                 elif argv[1] == 'search':
+                    self.assertEqual(json.loads(stdin), {'queries': ['absent'], 'limit': 1})
                     (cwd / '.letopis').mkdir(exist_ok=True)
                     response = {'ok': True, 'result': []}
-                elif argv[1:] == ['embed', '--drain'] and not stdin:
+                elif (argv[1:], stdin) in [(['embed'], b'{}'), (['embed', '--drain'], b'')]:
                     response = {'ok': True, 'result': {}}
                 else:
                     self.assertEqual(expected, 1)
@@ -340,16 +363,17 @@ class RunnerTests(unittest.TestCase):
                     check_cases.append((stdin, expected, (cwd / '.letopis').exists()))
                 (evidence / name).write_text(json.dumps(response) + terminator)
                 Path(str(evidence / name) + '.stderr').write_bytes(b'')
-            # When
+            # When: the runner collects the transport receipts.
             run.capture_transport(root, evidence, execute, Path('/product'), catalogue)
-            # Then
+            # Then: each request uses a new repository and only valid commands initialize it.
             self.assertEqual(len(repositories), len(set(repositories)))
             self.assertEqual(check_cases, [(b'{}', 0, True), (b'{"extra":1}', 1, False)])
             observed = json.loads((evidence / 'product-transport-responses.json').read_text())
             self.assertEqual(observed[0]['response'], {'ok': True, 'result': {'problems': []}})
-            self.assertTrue(any(r['command'] == 'reindex' and r['exit'] == 0 for r in observed))
+            self.assertEqual([r['exit'] for r in observed if r['command'] == 'index'], [0, 0, 1])
+            self.assertEqual([r['exit'] for r in observed if r['command'] == 'embed'], [1, 0])
             terminator = "\n{}\n"
-            # When / Then
+            # When / Then: an extra response line invalidates the run.
             with self.assertRaises(AssertionError):
                 run.capture_transport(root, evidence, execute, Path('/product'), catalogue)
 
@@ -397,7 +421,7 @@ class RunnerTests(unittest.TestCase):
         search = {'ok': True, 'result': [{'element_id': 'knowledge/cache.md',
             'path': 'knowledge/cache.md', 'lines': [1, 3], 'revision': 1, 'flags': []}]}
         records = [{'case': case, 'command': 'search', 'exit': 0, 'response': search}
-                   for case in ['load', 'background', 'provider_failure', 'invalid_neighbor', 'text_race']]
+                   for case in ['load', 'explicit_embed', 'provider_failure', 'invalid_neighbor', 'text_race']]
         records.append({'case': 'inspect', 'command': 'inspect', 'exit': 0,
                         'response': {'ok': True, 'result': {'snapshot': 'a' * 40,
                             'elements': {'knowledge/cache.md': {'path': 'knowledge/cache.md',
@@ -421,7 +445,7 @@ class RunnerTests(unittest.TestCase):
                      'tests/cli/Dockerfile', '.dockerignore', run.SCHEMA,
                      'tests/cli_drain.rs', 'tests/support/drain.rs',
                      'tests/document_refresh.rs', 'tests/embedding_service.rs',
-                     'tests/thin_slice.rs', 'tests/support/thin_slice.rs', 'skills/letopis/SKILL.md',
+                     'tests/thin_slice.rs', 'tests/support/thin_slice.rs',
                      'tests/fixtures/markdown/thin_slice/cache.rs', 'tests/fixtures/markdown/thin_slice/cache.md.in',
                      'tests/fixtures/markdown/thin_slice/flow.md.in',
                      'tests/fixtures/git/sha-mbles-1.bin', 'tests/fixtures/config/corpus.json',
@@ -455,13 +479,13 @@ class RunnerTests(unittest.TestCase):
                 'detached_child_has_exact_context_null_fds_and_no_service_descriptors'),
             'kernel-exclusion': ('tests/cli_process.rs', ['--test', 'cli_process'],
                 'two_released_probes_yield_exactly_one_active_drain'),
-            'captured-config': ('src/service/embedding.rs', ['--lib'],
-                'service::embedding::tests::captured_query_never_rereads_or_resets_configuration'),
-            'candidate-hash': ('src/service/search.rs', ['--lib'],
+            'captured-config': ('src/service/embedding_index_test.rs', ['--lib'],
+                'service::embedding_index::tests::captured_query_never_rereads_or_resets_configuration'),
+            'candidate-hash': ('src/service/search_test.rs', ['--lib'],
                 'service::search::tests::candidate_metadata_rejects_wrong_rows_and_search_hashes'),
             'reopen-cache': ('tests/search_consistency.rs', ['--test', 'search_consistency'],
                 'concurrent_publication_preserves_old_membership_coordinates_and_revision'),
-            'live-inspect-reread': ('src/service/inspection.rs', ['--lib'],
+            'live-inspect-reread': ('src/service/inspection_test.rs', ['--lib'],
                 'service::inspection::tests::capture_writes_each_blob_before_reading_the_next_file'),
         }
         # When: both configured control suites are inventoried.
@@ -480,22 +504,20 @@ class RunnerTests(unittest.TestCase):
                     'fn ' + test.rsplit('::', 1)[-1] + '('), 1)
 
     def test_lock_capture_requires_exact_relocated_tests_and_selector(self):
-        # Given: independent libtest receipts cover old and relocated lock-test modules.
+        # Given: independent receipts cover both groups of local filesystem lock tests.
         expected = [
             'filesystem::local::tests::index_owner_writes_pid_after_acquiring_lock',
             'filesystem::local::tests::std_file_and_rustix_locks_exclude_each_other_for_both_names',
-            'filesystem::lock::tests::lock_open_rejects_replacement_and_never_recreates_observed_deletion',
-            'filesystem::lock::tests::owner_drop_unlocks_while_duplicate_descriptor_remains_open',
-            'filesystem::lock::tests::retries_interrupted_lock_acquisition_until_success',
-            'filesystem::lock_tests::lock_observation_is_read_only_and_ownership_persists_until_drop',
+            'filesystem::local::tests::lock_open_rejects_replacement_and_never_recreates_observed_deletion',
+            'filesystem::local::tests::owner_drop_unlocks_while_duplicate_descriptor_remains_open',
+            'filesystem::local::tests::retries_interrupted_lock_acquisition_until_success',
+            'filesystem::local::tests::lock_tests::lock_observation_is_read_only_and_ownership_persists_until_drop',
         ]
         root = Path(__file__).resolve().parents[2]
-        modules = {'filesystem::local::tests': 'src/filesystem/document_tests.rs',
-                   'filesystem::lock::tests': 'src/filesystem/local_tests.rs',
-                   'filesystem::lock_tests': 'src/filesystem/lock_tests.rs'}
+        source = (root / 'src/filesystem/local_test.rs').read_text()
         for selector in expected:
-            module, test = selector.rsplit('::', 1)
-            self.assertEqual((root / modules[module]).read_text().count('fn ' + test + '('), 1)
+            test = selector.rsplit('::', 1)[-1]
+            self.assertEqual(source.count('fn ' + test + '('), 1)
         with tempfile.TemporaryDirectory() as directory:
             evidence = Path(directory)
             records = expected

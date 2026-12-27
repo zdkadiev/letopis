@@ -1,7 +1,7 @@
 //! Product-only denial/tracing intervals; Git fixtures and oracles run outside them.
 
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead};
+use letopis::service::{CacheDatabase, StorageReader};
 mod support;
 
 use letopis::{
@@ -90,7 +90,7 @@ fn configured_discovery_modes_and_patterns_use_no_git_helpers() {
             let result = denial.run_successful_command(
                 repo.get_root(),
                 &["search"],
-                r#"{"query":"DiscoveryNeedle","limit":5}"#,
+                r#"{"queries":["DiscoveryNeedle"],"limit":5}"#,
             );
             // Then: tracked patterns and the standard-ignore toggle govern results without helpers.
             let ids: Vec<_> = result
@@ -135,7 +135,7 @@ fn model_free_commands_use_only_local_library_git() {
         let search = denial.run_successful_command(
             repo.get_root(),
             &["search"],
-            r#"{"query":"Needle","limit":5}"#,
+            r#"{"queries":["Needle"],"limit":5}"#,
         );
         assert_eq!(search.as_array().unwrap().len(), 1);
         assert_eq!(search[0]["element_id"], "note.md");
@@ -167,7 +167,7 @@ fn model_free_commands_use_only_local_library_git() {
         let refreshed = denial.run_successful_command(
             repo.get_root(),
             &["search"],
-            r#"{"query":"Updated","limit":5}"#,
+            r#"{"queries":["Updated"],"limit":5}"#,
         );
         assert_eq!(refreshed[0]["element_id"], "note.md");
         denial.assert_no_trap();
@@ -218,7 +218,7 @@ fn error_paths_never_fall_back_to_executable_git() {
         fs::remove_file(&object).unwrap();
         fs::write(object, b"corrupted private bytes").unwrap();
         // When / Then: independent expected errors, without accepting partial success.
-        let query = json!({"query":"Needle","limit":5,"filters":{"source_revisions":[oid]}});
+        let query = json!({"queries":["Needle"],"limit":5,"filters":{"source_revisions":[oid]}});
         denial.assert_command_failure(
             repo.get_root(),
             &["search"],
@@ -306,7 +306,7 @@ fn nonempty_direct_drain_uses_owned_local_provider_without_git_helpers() {
                 .unwrap();
             assert_eq!(work, VectorOutcome::Current(None));
             let id = EdgeTarget::Knowledge(KnowledgeId::parse("note.md").unwrap());
-            let node = StorageRead::nodes_get_by_uri(read, &id).unwrap().unwrap();
+            let node = StorageReader::nodes_get_by_uri(read, &id).unwrap().unwrap();
             let NodeMetadata::Knowledge(node) = node.metadata else {
                 panic!("knowledge node")
             };

@@ -109,7 +109,7 @@ def _execute_phase(options: argparse.Namespace, receipt: dict) -> None:
                     if _has_initialized_identity(service / "vectors.db", pin["config_identity"]):
                         receipt["before_observation"] = _observe(options, manifest, pin, "before-")
                     process = _run_product(options, repository, ["search"],
-                                           b'{"query":"","limit":1}')
+                                           b'{"queries":["!!!"],"limit":1}')
                 observation = _observe(options, manifest, pin)
         receipt["observation"] = observation
         if process is not None and process["outcome"] != "success":
@@ -126,7 +126,7 @@ def _prepare_pin(options: argparse.Namespace, service: Path) -> dict:
         existing["config"] if existing else {"provider": "ollama", "model": MODEL,
                                            "parameters": {"base_url": BASE_URL}, "max_retries": 2})
     _verify_config(config)
-    config_bytes = _encode_json(config)
+    config_bytes = _encode_json({"embedding_model": {"enabled": True, **config}})
     canonical = json.dumps(config, sort_keys=True, separators=(",", ":")).encode("ascii")
     pin = {"schema_version": 1, "corpus_sha256": _hash_file(options.corpus),
            "binaries": {"product": _hash_file(options.binary), "observer": _hash_file(options.observer)},

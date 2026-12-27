@@ -41,11 +41,11 @@ def run_canary(binary: Path, root: Path) -> dict:
             "commit", "-qm", "Vector-only canary")
     (repository / ".letopis").mkdir(mode=0o700)
     configure_provider(repository, "http://127.0.0.1:1/api", False)
-    _, fts = invoke_cli(binary, repository, {"args": ["search"], "request": {"query": "vectorprobe", "limit": 1}})
+    _, fts = invoke_cli(binary, repository, {"args": ["search"], "request": {"queries": ["vectorprobe"], "limit": 1}})
     with start_provider(root / "provider") as provider:
         configure_provider(repository, provider.url, True)
         with embed_lease(repository):
-            invoke_cli(binary, repository, {"args": ["search"], "request": {"query": "", "limit": 1}})
+            invoke_cli(binary, repository, {"args": ["search"], "request": {"queries": ["!!!"], "limit": 1}})
             # A direct drain must observe the held product-compatible kernel lock.
             invoke_cli(binary, repository, {"args": ["embed", "--drain"], "request": {}})
             interoperable = provider.get_counters()["requests"] == 0
@@ -53,7 +53,7 @@ def run_canary(binary: Path, root: Path) -> dict:
                 raise ValueError("embed lock interoperability failed")
         drain, _ = invoke_cli(binary, repository, {"args": ["embed", "--drain"], "request": {}})
         before = provider.get_counters()["requests"]
-        _, vector = invoke_cli(binary, repository, {"args": ["search"], "request": {"query": "vectorprobe", "limit": 1}})
+        _, vector = invoke_cli(binary, repository, {"args": ["search"], "request": {"queries": ["vectorprobe"], "limit": 1}})
         delta = provider.get_counters()["requests"] - before
         _, checked = invoke_cli(binary, repository, {"args": ["check"], "request": {}})
         assert_embed_released(repository)
@@ -188,7 +188,7 @@ def run_campaign(args, build: dict, evidence: Path) -> None:
         configure_provider(repository, provider.url, True)
         with embed_lease(repository):
             invoke_cli(Path(build["executable"]), repository,
-                       {"args": ["search"], "request": {"query": "", "limit": 1}})
+                       {"args": ["search"], "request": {"queries": ["!!!"], "limit": 1}})
         scenario = {"repository": repository, "argv": ["search"],
                     "stdin": encode_json(build_request("search")[1]),
                     "expected": {"command": "search", "id": "knowledge/part-0000.md#node-000000",
@@ -197,7 +197,7 @@ def run_campaign(args, build: dict, evidence: Path) -> None:
         observe_vectors(scenario, Path(observer["executable"]), evidence / "coverage")
         before = provider.get_counters()["requests"]
         record, result = invoke_cli(Path(build["executable"]), repository,
-                               {"args": ["search"], "request": {"query": "vectorprobe", "limit": 1}})
+                               {"args": ["search"], "request": {"queries": ["vectorprobe"], "limit": 1}})
         delta = provider.get_counters()["requests"] - before
         record.update(embedding_mode="fake_vectors", scope="client/storage overhead, not semantic model performance")
         record.update(query_request_delta=delta, validation={"valid": delta >= 1 and len(result) == 1,

@@ -12,7 +12,7 @@ use crate::{
         GraphDiagnosticsService, KnowledgeMetadata, NodeMetadata, ProvenanceIssue,
         ProvenanceObservation, ProvenanceRequest, RefreshOutcome, Refresher, SearchFlag,
         SnapshotError, SnapshotState, SnapshotVerifier, SourceProvenance, SourceRevisionComparison,
-        SourceRevisionRequest, StorageError, StorageErrorKind, StorageRead,
+        SourceRevisionRequest, StorageError, StorageErrorKind, StorageReader,
         utils::CheckObservations,
     },
     storage::TestDatabases,
@@ -34,13 +34,13 @@ struct RecordingStorage<S> {
 }
 
 struct RecordingDiagnostics {
-    storage: Rc<dyn StorageRead>,
+    storage_reader: Rc<dyn StorageReader>,
     inner: Box<dyn GraphDiagnostics>,
     events: Events,
 }
 
 struct PublishingDiagnostics {
-    storage: Rc<dyn StorageRead>,
+    storage_reader: Rc<dyn StorageReader>,
     inner: Box<dyn GraphDiagnostics>,
     writer: RefCell<TestDatabases>,
 }
@@ -81,7 +81,7 @@ fn collection_groups_changed_sources_by_element_and_keeps_independent_issues() {
     let cache = Rc::new(storage.cache_storage);
     let graph = GraphDiagnosticsService::new(Rc::clone(&cache));
     let observations = CheckObservations {
-        storage_read: cache.as_ref(),
+        storage_reader: cache.as_ref(),
         graph: &graph,
         provenance: &ChangedSources,
     };
@@ -135,7 +135,7 @@ fn observes_each_selected_knowledge_element_with_all_bindings_for_its_normalized
     let cache = Rc::new(storage.cache_storage);
     let graph = GraphDiagnosticsService::new(Rc::clone(&cache));
     let observations = CheckObservations {
-        storage_read: cache.as_ref(),
+        storage_reader: cache.as_ref(),
         graph: &graph,
         provenance: &ChangedSources,
     };
@@ -398,7 +398,7 @@ fn check_refreshes_before_opening_one_read() {
 
 #[test]
 fn check_reuses_same_view_for_each_knowledge_observation() {
-    // Given
+    // Given: the diagnostic reader can trigger a publication from an independent writer.
     let directory = tempfile::tempdir().unwrap();
     let mut writer = open_storage(&directory);
     publish_nodes(
@@ -408,7 +408,7 @@ fn check_reuses_same_view_for_each_knowledge_observation() {
     let probes = Probes::default();
     let cache = Rc::new(open_storage(&directory).cache_storage);
     let diagnostics = PublishingDiagnostics {
-        storage: cache.clone(),
+        storage_reader: cache.clone(),
         inner: Box::new(GraphDiagnosticsService::new(Rc::clone(&cache))),
         writer: RefCell::new(writer),
     };
@@ -430,10 +430,10 @@ fn check_reuses_same_view_for_each_knowledge_observation() {
         },
     );
 
-    // When
+    // When: publication occurs during the first check.
     let report = service.check(&[]).unwrap();
 
-    // Then
+    // Then: both source observations use the same original revision.
     assert_eq!(*probes.borrow(), ["a".repeat(40), "a".repeat(40)]);
     assert_eq!(
         get_findings(&report.problems),
@@ -444,7 +444,7 @@ fn check_reuses_same_view_for_each_knowledge_observation() {
     );
     // When: a new invocation observes the newly committed metadata.
     let report = service.check(&[]).unwrap();
-    // Then
+    // Then: the second check sees the new bindings.
     assert_eq!(
         *probes.borrow(),
         [
@@ -573,11 +573,11 @@ use crate::service::test_utils::{
     delegate_cache_reads, delegate_cache_writes, delegate_graph_reads,
 };
 
-impl<S: crate::service::CacheDatabase> crate::service::StorageRead for RecordingStorage<S> {
+impl<S: crate::service::CacheDatabase> crate::service::StorageReader for RecordingStorage<S> {
     delegate_cache_reads!();
 }
 
-impl<S: crate::service::CacheDatabase> crate::service::GraphRead for RecordingStorage<S> {
+impl<S: crate::service::CacheDatabase> crate::service::GraphReader for RecordingStorage<S> {
     delegate_graph_reads!();
 }
 
@@ -623,7 +623,7 @@ impl<S: crate::service::CacheDatabase> crate::service::CacheDatabase for Recordi
 impl RecordingDiagnostics {
     fn new<C: crate::service::CacheDatabase + 'static>(storage: Rc<C>, events: Events) -> Self {
         Self {
-            storage: storage.clone(),
+            storage_reader: storage.clone(),
             inner: Box::new(GraphDiagnosticsService::new(storage)),
             events,
         }
@@ -633,20 +633,20 @@ impl RecordingDiagnostics {
 impl GraphDiagnostics for RecordingDiagnostics {
     fn find_problems(&self, paths: &[RepoPath]) -> CommandResult<Vec<CommandProblem>> {
         self.events.borrow_mut().push("diagnostics");
-        assert_eq!(self.storage.project_get_by_id().unwrap(), 1);
+        assert_eq!(self.storage_reader.project_get_by_id().unwrap(), 1);
         self.inner.find_problems(paths)
     }
 }
 
 impl GraphDiagnostics for PublishingDiagnostics {
     fn find_problems(&self, paths: &[RepoPath]) -> CommandResult<Vec<CommandProblem>> {
-        let revision = self.storage.project_get_by_id().unwrap();
+        let revision = self.storage_reader.project_get_by_id().unwrap();
         let findings = self.inner.find_problems(paths)?;
         publish_nodes(
             &mut self.writer.borrow_mut(),
             &[build_node("a.md", "b"), build_node("b.md", "b")],
         );
-        assert_eq!(self.storage.project_get_by_id().unwrap(), revision);
+        assert_eq!(self.storage_reader.project_get_by_id().unwrap(), revision);
         Ok(findings)
     }
 }
@@ -916,7 +916,7 @@ mod pinned {
         service::{
             CacheDatabase, Checker, CommandProblem, CommandResult, DocumentResult,
             GraphDiagnostics, ProvenanceObservation, ProvenanceRequest, SnapshotError,
-            SourceProvenance, SourceRevisionComparison, SourceRevisionRequest, StorageRead,
+            SourceProvenance, SourceRevisionComparison, SourceRevisionRequest, StorageReader,
             check::CheckService,
         },
         storage::TestDatabases,
@@ -927,10 +927,10 @@ mod pinned {
         rc::Rc,
     };
 
-    struct PublishingBindings(RefCell<TestDatabases>, Rc<dyn StorageRead>);
+    struct PublishingBindings(RefCell<TestDatabases>, Rc<dyn StorageReader>);
     type RecordedSources = Vec<(Option<TreeOid>, BTreeSet<SourceUri>)>;
     struct Observations(Rc<RefCell<RecordedSources>>);
-    struct OneRead {
+    struct SingleReadStorage {
         inner: crate::storage::CacheStorage,
         count: Rc<Cell<usize>>,
     }
@@ -943,7 +943,7 @@ mod pinned {
         publish_bindings(&mut writer, "a", "old.rs");
         let observations = Rc::new(RefCell::new(Vec::new()));
         let count = Rc::new(Cell::new(0));
-        let cache = Rc::new(OneRead {
+        let cache = Rc::new(SingleReadStorage {
             inner: open_storage(&directory).cache_storage,
             count: count.clone(),
         });
@@ -1025,15 +1025,15 @@ mod pinned {
         delegate_cache_reads, delegate_cache_writes, delegate_graph_reads,
     };
 
-    impl crate::service::StorageRead for OneRead {
+    impl crate::service::StorageReader for SingleReadStorage {
         delegate_cache_reads!();
     }
 
-    impl crate::service::GraphRead for OneRead {
+    impl crate::service::GraphReader for SingleReadStorage {
         delegate_graph_reads!();
     }
 
-    impl crate::service::CacheDatabase for OneRead {
+    impl crate::service::CacheDatabase for SingleReadStorage {
         delegate_cache_writes!();
 
         fn with_read_tx<T, E, F>(&self, operation: F) -> Result<T, TransactionError<E>>
@@ -1125,7 +1125,7 @@ mod batches {
         // When: common check/status problem collection observes these owners.
         let diagnostics = GraphDiagnosticsService::new(std::rc::Rc::clone(&cache));
         let observations = CheckObservations {
-            storage_read: cache.as_ref(),
+            storage_reader: cache.as_ref(),
             graph: &diagnostics,
             provenance: &provenance,
         };

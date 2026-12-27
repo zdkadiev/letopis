@@ -1,6 +1,6 @@
 use crate::support::storage::get_current;
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead, VectorDatabase};
+use letopis::service::{CacheDatabase, StorageReader, VectorDatabase};
 use support::reading::ReadingRepo;
 use support::storage::{Databases, open_storage};
 mod support;
@@ -10,7 +10,7 @@ use letopis::{
     open_filesystem,
     service::{
         ConfigState, DrainOutcome, Embedder, EmbeddingConfig, EmbeddingErrorKind, EmbeddingFailure,
-        FileLocker, FileRow, KnowledgeMetadata, NodeMetadata, QueryEmbedding,
+        FileLocker, FileRow, KnowledgeMetadata, NodeMetadata, QueryEmbedding, QueryEmbeddingGroup,
         QueryEmbeddingRequest, QueryError, VectorOutcome,
     },
     wire_embedder,
@@ -230,12 +230,7 @@ impl Fixture {
             .with_read_tx(|| {
                 Ok::<_, StorageError>({
                     let read = &storage.cache;
-                    let matches = read
-                        .text_index_get_by_any_token(
-                            &["knowledge"],
-                            NonZeroUsize::new(100).unwrap(),
-                        )
-                        .unwrap();
+                    let matches = read.text_index_get_by_any_token(&["knowledge"]).unwrap();
                     Corpus {
                         rows,
                         files,
@@ -280,6 +275,55 @@ impl<T> Drop for Operation<T> {
             }
         }
     }
+}
+
+#[test]
+fn search_preserves_provider_failure_when_dimensions_recheck_fails() {
+    use letopis::service::{CommandErrorKind, Refresher, SearchFilters, SearchRequest, Searcher};
+    // Given: the first dimensions read succeeds and the provider pauses before its invalid reply.
+    let repo = ReadingRepo::new();
+    let (server, barrier) = start_paused(r#"{"model":"fixture","embeddings":[]}"#);
+    let config = repo.write_config("ollama", &server.get_base_url(), "fixture");
+    repo.write_knowledge("a.md", "needle");
+    let root = repo.get_root().to_path_buf();
+    let mut refresher = letopis::wire_document_refresher(&root).unwrap();
+    refresher.refresh(&[]).unwrap();
+    let hash = seed_discovery_embedding_state(&repo, &config);
+    let connection = Connection::open(root.join(".letopis/vectors.db")).unwrap();
+    let worker = Operation::spawn(barrier.clone(), move || {
+        letopis::wire_searcher(&root)
+            .unwrap()
+            .search(&SearchRequest {
+                queries: vec!["needle".into()],
+                limit: NonZeroUsize::MIN,
+                filters: SearchFilters::default(),
+            })
+    });
+    barrier.wait_until_entered();
+
+    // When: the second dimensions read fails while identity and diagnostic storage remain valid.
+    let updated = connection
+        .execute(
+            "update vector_index_config set val = 'invalid' where id = 2",
+            [],
+        )
+        .unwrap();
+    let error = worker.join().unwrap().unwrap_err();
+    connection
+        .execute("update vector_index_config set val = 3 where id = 2", [])
+        .unwrap();
+
+    // Then: search reports the read error and publishes the provider failure under the original identity.
+    assert_eq!(updated, 1);
+    assert_eq!(error.get_kind(), CommandErrorKind::InternalError);
+    assert_eq!(error.get_message(), "cannot search knowledge");
+    assert_eq!(server.take_requests().len(), 1);
+    let state = get_discovery_embedding_state(&repo, &config, &hash);
+    assert_eq!(state.identity, Some(config.get_identity()));
+    assert_eq!(
+        state.query_error.unwrap().error,
+        "invalid embedding response"
+    );
 }
 
 #[test]
@@ -922,20 +966,13 @@ fn cleanup_retains_skipped_and_exhausted_references_and_removes_orphans() {
         .vectors
         .with_write_tx(&config.get_identity(), || {
             let unit = &storage.vectors;
-            unit.embed_failures_upsert_by_search_hash_and_attempts(&exhausted, 2)
-                .unwrap();
-            unit.embed_failures_upsert_by_search_hash_and_attempts(&exhausted, 2)
-                .unwrap();
-            unit.embed_failures_upsert_by_search_hash_and_attempts(&skipped, 2)
-                .unwrap();
-            unit.embed_failures_update_by_search_hash(&skipped, "prior skipped failure")
-                .unwrap();
-            unit.embed_failures_upsert_by_search_hash_and_attempts(&orphan, 2)
-                .unwrap();
-            unit.store_vector(&known, &[1., 2., 3.], 3).unwrap();
-            unit.embed_failures_update_by_search_hash(&exhausted, "failure")
-                .unwrap();
-            unit.store_vector(&orphan, &[1., 2., 3.], 3).unwrap();
+            for hash in [&exhausted, &exhausted, &skipped, &orphan] {
+                unit.embed_failures_upsert_by_search_hash_and_attempts(hash, 2)?;
+            }
+            unit.embed_failures_update_by_search_hash(&skipped, "prior skipped failure")?;
+            unit.store_vector(&known, &[1., 2., 3.], 3)?;
+            unit.embed_failures_update_by_search_hash(&exhausted, "failure")?;
+            unit.store_vector(&orphan, &[1., 2., 3.], 3)?;
 
             Ok::<_, StorageError>(())
         })
@@ -962,7 +999,7 @@ fn cleanup_retains_skipped_and_exhausted_references_and_removes_orphans() {
     assert!(
         storage
             .cache
-            .with_read_tx(|| StorageRead::nodes_get_by_uri(&storage.cache, &id))
+            .with_read_tx(|| StorageReader::nodes_get_by_uri(&storage.cache, &id))
             .unwrap()
             .is_some()
     );
@@ -1045,6 +1082,46 @@ fn captured_query_checks_identity_before_http_and_before_diagnostic_commit() {
         assert!(server.take_requests().is_empty());
         assert_eq!(fixture.get_query_error(), error);
     }
+}
+
+#[test]
+fn identity_change_during_parallel_inference_discards_the_whole_group() {
+    // Given: a model is replaced while a pair of requests is running.
+    let fixture = Fixture::new();
+    let (server, barrier) = start_paused(r#"{"model":"fixture","embeddings":[[1,2,3]]}"#);
+    let captured = fixture.write_config(&server.get_base_url(), 0);
+    fixture.open_service().get_configuration().unwrap();
+    let root = fixture.root.path().to_path_buf();
+    let worker = Operation::spawn(barrier.clone(), move || {
+        open_service_at(&root)
+            .embed_query_group(&captured, None, &["first", "second"])
+            .unwrap()
+    });
+    barrier.wait_until_entered();
+    let replacement = fixture.write_config(&server.get_base_url(), 1);
+    seed_query_error(&fixture, &replacement);
+
+    // When: both valid vectors arrive for the old model.
+    let outcome = worker.join().unwrap();
+
+    // Then: the group is discarded before publication regardless of request order.
+    assert_eq!(outcome, QueryEmbeddingGroup::Unavailable);
+    let requests = server.take_requests();
+    assert_eq!(requests.len(), 2);
+    for text in ["first", "second"] {
+        assert!(
+            requests
+                .iter()
+                .any(|body| body["input"] == serde_json::json!([text]))
+        );
+    }
+    assert_eq!(
+        fixture.get_query_error(),
+        Some(QueryError {
+            at: 7,
+            error: "replacement diagnostic".into()
+        })
+    );
 }
 
 #[test]

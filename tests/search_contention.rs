@@ -1,6 +1,6 @@
 use crate::support::storage::get_current;
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead, VectorDatabase};
+use letopis::service::{CacheDatabase, StorageReader, VectorDatabase};
 mod support;
 
 use letopis::{
@@ -8,7 +8,9 @@ use letopis::{
     wire_document_refresher, wire_searcher,
 };
 use rusqlite::Connection;
-use std::{num::NonZeroUsize, path::PathBuf, sync::mpsc, thread, time::Duration};
+use std::{
+    collections::BTreeMap, num::NonZeroUsize, path::PathBuf, sync::mpsc, thread, time::Duration,
+};
 use support::{
     embedding::{FixtureReply, HttpFixture, ResponseBarrier},
     reading::ReadingRepo,
@@ -22,6 +24,47 @@ const RESULT_WAIT: Duration = Duration::from_secs(10);
 enum WritePhase {
     BeforeConfiguration,
     AfterInference,
+}
+
+#[test]
+fn diagnostic_stays_unchanged_until_the_last_group_finishes() {
+    // Given: an existing diagnostic and a first group containing a provider failure.
+    let repo = ReadingRepo::new();
+    repo.write_knowledge("a.md", "alpha");
+    let barrier = ResponseBarrier::default();
+    let server = start_paused_after_failure(&barrier);
+    seed_diagnostic(&repo, &server);
+    let storage = repo.open_storage();
+    let get_error = || {
+        storage
+            .cache
+            .with_read_tx(|| storage.cache.query_error_get_by_id())
+            .unwrap()
+            .unwrap()
+            .error
+    };
+
+    // When: an independent reader observes the diagnostic during the final inference.
+    let root = repo.get_root();
+    let (during, links) = thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            wire_searcher(root).unwrap().search(&SearchRequest {
+                filters: Default::default(),
+                queries: ["alpha", "beta", "gamma"].map(String::from).to_vec(),
+                limit: NonZeroUsize::MIN,
+            })
+        });
+        barrier.wait_until_entered();
+        let during = get_error();
+        barrier.release();
+        (during, worker.join().unwrap().unwrap())
+    });
+
+    // Then: the previous diagnostic changes only after the remaining requests finish.
+    assert_eq!(during, "old diagnostic");
+    assert_eq!(get_error(), "embedding provider rejected request");
+    assert_eq!(links.len(), 1);
+    assert_eq!(server.take_requests().len(), 3);
 }
 
 #[test]
@@ -40,6 +83,32 @@ fn query_success_waits_for_drain_write_before_clearing_diagnostic() {
 fn query_failure_waits_for_drain_write_and_returns_fts_results() {
     // Given / When / Then: the helper constructs the fixture, runs the search and checks the result.
     assert_search_survives_writer(WritePhase::AfterInference, "malformed");
+}
+
+fn start_paused_after_failure(barrier: &ResponseBarrier) -> HttpFixture {
+    HttpFixture::start_by_text(BTreeMap::from([
+        (
+            "alpha".into(),
+            FixtureReply::Status {
+                status: 500,
+                body: String::new(),
+            },
+        ),
+        (
+            "beta".into(),
+            FixtureReply::Status {
+                status: 200,
+                body: SUCCESS.into(),
+            },
+        ),
+        (
+            "gamma".into(),
+            FixtureReply::Barrier {
+                barrier: barrier.clone(),
+                body: SUCCESS.into(),
+            },
+        ),
+    ]))
 }
 
 fn assert_search_survives_writer(phase: WritePhase, response: &str) {
@@ -80,6 +149,11 @@ fn prepare_fixture(response: &str) -> (ReadingRepo, HttpFixture, ResponseBarrier
         barrier: barrier.clone(),
         body: response.into(),
     });
+    seed_diagnostic(&repo, &server);
+    (repo, server, barrier)
+}
+
+fn seed_diagnostic(repo: &ReadingRepo, server: &HttpFixture) {
     let config = repo.write_config("ollama", &server.get_base_url(), "fixture");
     wire_document_refresher(repo.get_root())
         .unwrap()
@@ -97,7 +171,6 @@ fn prepare_fixture(response: &str) -> (ReadingRepo, HttpFixture, ResponseBarrier
         })
         .map(get_current)
         .unwrap();
-    (repo, server, barrier)
 }
 
 fn run_during_write(
@@ -117,7 +190,7 @@ fn run_during_write(
         sender
             .send(searcher.search(&SearchRequest {
                 filters: Default::default(),
-                query: "sqlite".into(),
+                queries: vec!["sqlite".into()],
                 limit: NonZeroUsize::new(5).unwrap(),
             }))
             .unwrap();

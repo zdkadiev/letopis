@@ -1,11 +1,10 @@
 use super::storage::open_storage;
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead};
+use letopis::service::{CacheDatabase, StorageReader};
 use letopis::{
     domain::{Edge, EdgeTarget, KnowledgeId, RepoPath, SourceUri},
     service::{FileRow, NodeMetadata, StoredNode},
 };
-use std::num::NonZeroUsize;
 use std::{fs, path::Path, process::Command};
 use tempfile::TempDir;
 
@@ -64,14 +63,7 @@ impl DocumentRepo {
         .unwrap();
         storage
             .cache
-            .with_read_tx(|| {
-                Ok::<_, StorageError>(
-                    storage
-                        .cache
-                        .text_index_get_by_any_token(&[text], NonZeroUsize::new(100).unwrap()),
-                )
-            })
-            .unwrap()
+            .with_read_tx(|| storage.cache.text_index_get_by_any_token(&[text]))
             .unwrap()
             .into_iter()
             .map(|row| row.id.as_str().to_owned())

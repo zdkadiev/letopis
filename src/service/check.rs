@@ -4,7 +4,7 @@ use super::utils::{
 };
 use super::{
     CacheDatabase, CheckReport, Checker, CommandError, CommandErrorKind, CommandResult,
-    DocumentError, GraphDiagnostics, Refresher, SourceProvenance, TransactionError,
+    DocumentError, GraphDiagnostics, Refresher, SourceProvenance, StorageReader, TransactionError,
     utils::CheckObservations,
 };
 use crate::domain::RepoPath;
@@ -60,9 +60,9 @@ impl<D: Refresher, P: SourceProvenance, C: CacheDatabase> Checker for CheckServi
         .map_err(map_check_document_error_to_command_error)?;
         self.cache
             .with_read_tx(|| {
-                let view: &dyn super::StorageRead = self.cache.as_ref();
+                let storage_reader: &dyn StorageReader = self.cache.as_ref();
                 if paths.is_empty()
-                    && view
+                    && storage_reader
                         .project_get_by_id()
                         .map_err(map_storage_error_to_check_corpus_command_error)?
                         != outcome.revision
@@ -73,7 +73,7 @@ impl<D: Refresher, P: SourceProvenance, C: CacheDatabase> Checker for CheckServi
                     ));
                 }
                 let observations = CheckObservations {
-                    storage_read: self.cache.as_ref(),
+                    storage_reader,
                     graph: self.diagnostics.as_ref(),
                     provenance: &self.provenance,
                 };

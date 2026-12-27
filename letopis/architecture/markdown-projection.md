@@ -1,7 +1,7 @@
 # Markdown indexing
 
 ## Discovery and candidate selection {#discovery}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 Marked Markdown in the Git worktree is the authored knowledge; SQLite is its
 searchable projection. `GitWorktreeListing::worktree_paths_get_by_ignore_mode_and_ignore_bytes`
@@ -71,7 +71,7 @@ not the parser.
 [Projection and publication](#publication "letopis:type=related_to;path=letopis/architecture/markdown-projection.md#publication")
 
 ## Refresh and publication {#publication}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"55e01a3c79ab0430582c7dd5603de7f9d70a5521"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 `DocumentRefreshService` compares candidate file state with cached observations.
 A routine refresh can return early when nothing requires publication and the

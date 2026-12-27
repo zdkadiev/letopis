@@ -1,16 +1,72 @@
 mod support;
 
-use letopis::domain::TreeOid;
+use letopis::{domain::TreeOid, service::Refresher, wire_document_refresher};
 use serde_json::{Value, json};
 use std::fs;
 use support::{
+    embedding::{FixtureReply, HttpFixture},
     provenance::{build_note, create_basis},
     reading::ReadingRepo,
 };
 
 #[test]
+fn combined_filters_require_one_binding_across_text_and_vector_channels() {
+    // Given: split.md has the requested path and matching bytes on different bindings.
+    let repo = ReadingRepo::new();
+    let basis = create_basis(
+        repo.get_root(),
+        &[("a.rs", b"original"), ("b.rs", b"stable")],
+    );
+    let revision = create_basis(
+        repo.get_root(),
+        &[("a.rs", b"changed"), ("b.rs", b"stable")],
+    );
+    repo.write("a.rs", b"changed");
+    repo.write("b.rs", b"stable");
+    repo.write(
+        "split.md",
+        build_note(Some(&basis), &["a.rs", "b.rs"], "needle needle").as_bytes(),
+    );
+    write_note(&repo, "match.md", Some(&revision), &["a.rs"]);
+    repo.write(
+        "vector.md",
+        build_note(Some(&revision), &["a.rs"], "semantic").as_bytes(),
+    );
+    let server = HttpFixture::start(FixtureReply::Status {
+        status: 200,
+        body: r#"{"model":"fixture","embeddings":[[1,0]]}"#.into(),
+    });
+    let config = repo.write_config("ollama", &server.get_base_url(), "fixture");
+    wire_document_refresher(repo.get_root())
+        .unwrap()
+        .refresh(&[])
+        .unwrap();
+    repo.seed_vectors(
+        &config,
+        &[
+            ("split.md", &[1.0, 0.0]),
+            ("match.md", &[0.0, 1.0]),
+            ("vector.md", &[1.0, 1.0]),
+        ],
+    );
+
+    // When: two queries retrieve the split candidate from both channels.
+    let response = invoke(
+        &repo,
+        &json!({"queries":["needle", "absent"],"filters":{
+            "sources":["a.rs"], "source_revisions":[revision.as_str()]
+        }}),
+    );
+
+    // Then: only knowledge with both conditions on a.rs contributes to either channel.
+    assert_eq!(response["ok"], true);
+    assert_eq!(ids(&response["result"]), ["match.md", "vector.md"]);
+    assert_eq!(server.take_requests().len(), 2);
+}
+
+#[test]
 fn empty_and_duplicate_selectors_preserve_literal_ids() {
-    // Given
+    // Given: two notes with different lengths and one source binding.
     let repo = ReadingRepo::new();
     repo.write("code.rs", b"old\n");
     let basis = create_basis(repo.get_root(), &[("code.rs", b"old\n")]);
@@ -18,13 +74,12 @@ fn empty_and_duplicate_selectors_preserve_literal_ids() {
     write_note(&repo, "b.md", None, &[]);
     // Each note has one query token; only a.md has an extra visible source label.
     // BM25 length normalization therefore orders the shorter b.md first.
-    // When / Then
     for filters in [json!({}), json!({"sources":[],"source_revisions":[]})] {
-        // When / Then
+        // When / Then: empty filters preserve the order of the unfiltered search.
         assert_eq!(search_ids(&repo, &filters), ["b.md", "a.md"]);
     }
     assert_eq!(
-        ids(&invoke(&repo, &json!({"query":"needle","limit":10}))["result"]),
+        ids(&invoke(&repo, &json!({"queries":["needle"],"limit":10}))["result"]),
         ["b.md", "a.md"]
     );
     for filters in [
@@ -33,7 +88,7 @@ fn empty_and_duplicate_selectors_preserve_literal_ids() {
         json!({"sources":["unknown.rs","code.rs"]}),
         json!({"source_revisions":[basis.as_str(),basis.as_str()]}),
     ] {
-        // When / Then
+        // When / Then: equivalent restrictions select the same note once.
         assert_eq!(search_ids(&repo, &filters), ["a.md"]);
     }
 }
@@ -198,9 +253,8 @@ fn current_changed_missing_and_invalid_notes_drive_all_recheck_modes() {
 
 #[test]
 fn invalid_filter_shapes_and_addresses_are_invalid_requests() {
-    // Given
+    // Given: a repository and malformed search filters.
     let repo = ReadingRepo::new();
-    // When / Then
     for filters in [
         json!(null),
         json!([]),
@@ -217,20 +271,20 @@ fn invalid_filter_shapes_and_addresses_are_invalid_requests() {
     ] {
         let value = invoke(
             &repo,
-            &json!({"query":"needle","limit":1,"filters":filters}),
+            &json!({"queries":["needle"],"limit":1,"filters":filters}),
         );
-        // When / Then
+        // When / Then: each malformed restriction rejects the request.
         assert_eq!(value["error"]["code"], "invalid_request", "{filters}");
     }
 }
 
 #[test]
 fn every_requested_root_is_validated_even_after_a_matching_tree() {
-    // Given
+    // Given: a valid basis and a missing revision ordered after it.
     let repo = ReadingRepo::new();
     let valid = create_basis(repo.get_root(), &[("code.rs", b"old\n")]);
     let missing = "f".repeat(40);
-    // When / Then
+    // When / Then: verify the second revision is absent and sorts last.
     assert!(valid.as_str() < missing.as_str());
     let mut command = std::process::Command::new("git");
     support::git::isolate_command(&mut command);
@@ -245,7 +299,7 @@ fn every_requested_root_is_validated_even_after_a_matching_tree() {
     );
     write_note(&repo, "note.md", Some(&valid), &["code.rs"]);
     for (query, sources) in [
-        ("", json!([])),
+        ("!!!", json!([])),
         (" * : ", json!([])),
         ("absent", json!([])),
         ("needle", json!(["missing.rs"])),
@@ -253,34 +307,34 @@ fn every_requested_root_is_validated_even_after_a_matching_tree() {
     ] {
         let value = invoke(
             &repo,
-            &json!({"query":query,"limit":1,"filters":{
+            &json!({"queries":[query],"limit":1,"filters":{
             "sources":sources,"source_revisions":[valid.as_str(),missing]}}),
         );
-        // When / Then
+        // When / Then: the missing revision fails even when no candidates are expected.
         assert_eq!(value["error"]["code"], "not_found", "{query:?}");
     }
     let empty = ReadingRepo::new();
     let value = invoke(
         &empty,
-        &json!({"query":"needle","limit":1,"filters":{"source_revisions":[missing]}}),
+        &json!({"queries":["needle"],"limit":1,"filters":{"source_revisions":[missing]}}),
     );
     assert_eq!(value["error"]["code"], "not_found");
 }
 
 #[test]
-fn ineligible_sql_head_leaves_an_underfilled_result_without_refill() {
+fn eligible_hit_after_excluded_head_fills_limit_one() {
     // Given: the strongest lexical hit has no matching source; a lower hit does.
     let repo = ReadingRepo::new();
     write_note(&repo, "a.md", None, &["code.rs"]);
     write_note(&repo, "b.md", None, &[]);
-    // When: a limit-one SQL pool is filtered by the source selector.
+    // When: the source filter excludes the head at limit one.
     let value = invoke(
         &repo,
-        &json!({"query":"needle","limit":1,"filters":{"sources":["code.rs"]}}),
+        &json!({"queries":["needle"],"limit":1,"filters":{"sources":["code.rs"]}}),
     );
-    // Then: no outside candidate is fetched to replace the excluded head.
+    // Then: the only result is the lower hit with the requested source.
     assert_eq!(value["ok"], true);
-    assert!(ids(&value["result"]).is_empty());
+    assert_eq!(ids(&value["result"]), ["a.md"]);
 }
 
 fn write_note(repo: &ReadingRepo, path: &str, basis: Option<&TreeOid>, sources: &[&str]) {
@@ -292,7 +346,7 @@ fn search_ids(repo: &ReadingRepo, filters: &Value) -> Vec<String> {
 fn search(repo: &ReadingRepo, filters: &Value) -> Value {
     let value = invoke(
         repo,
-        &json!({"query":"needle","limit":10,"filters":filters}),
+        &json!({"queries":["needle"],"limit":10,"filters":filters}),
     );
     assert_eq!(value["ok"], true, "{value}");
     value["result"].clone()

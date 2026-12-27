@@ -1,6 +1,6 @@
 use super::CacheStorage;
 use crate::service::{
-    CacheDatabase, StorageError, StorageErrorKind, StorageRead, TransactionError,
+    CacheDatabase, StorageError, StorageErrorKind, StorageReader, TransactionError,
 };
 use rusqlite::Connection;
 
@@ -463,7 +463,7 @@ mod cancellation_tests {
         process::SigintListener,
         service::{
             CacheDatabase, CommandError, CommandErrorKind, FileRow, KnowledgeMetadata,
-            NodeMetadata, StorageRead, StoredNode,
+            NodeMetadata, StorageReader, StoredNode,
         },
     };
     use rusqlite::Connection;
@@ -832,8 +832,9 @@ mod cancellation_tests {
         }
     }
 
-    fn get_text_matches_by_token(read: &dyn StorageRead, token: &str) -> Vec<String> {
-        read.text_index_get_by_any_token(&[token], std::num::NonZeroUsize::new(100).unwrap())
+    fn get_text_matches_by_token(storage_reader: &dyn StorageReader, token: &str) -> Vec<String> {
+        storage_reader
+            .text_index_get_by_any_token(&[token])
             .expect("literal token lookup")
             .into_iter()
             .map(|found| found.id.as_str().to_owned())
@@ -1022,7 +1023,7 @@ mod graph_tests {
     #[test]
     fn groups_external_sources_from_both_declaration_tables_and_keeps_knowledge_without_bindings() {
         use super::super::{CacheStorage, transaction};
-        use crate::service::StorageRead;
+        use crate::service::StorageReader;
 
         // Given: resolved and unresolved declarations, including a duplicate binding.
         let connection = Connection::open_in_memory().unwrap();
@@ -1094,7 +1095,7 @@ mod graph_tests {
 mod file_tests {
     use super::super::{CacheStorage, transaction};
     use crate::service::StorageErrorKind;
-    use crate::service::StorageRead;
+    use crate::service::StorageReader;
     use rusqlite::Connection;
 
     #[test]
@@ -1123,7 +1124,7 @@ mod neighbor_tests {
     use super::super::{
         CacheStorage, edges_get_by_row_id_and_type, nodes_get_by_source_snapshot, transaction,
     };
-    use crate::service::StorageRead;
+    use crate::service::StorageReader;
     use crate::{
         domain::{EdgeType, TreeOid},
         service::{

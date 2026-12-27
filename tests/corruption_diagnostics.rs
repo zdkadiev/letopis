@@ -1,4 +1,4 @@
-use letopis::service::{CacheDatabase, StorageRead};
+use letopis::service::{CacheDatabase, StorageReader};
 mod support;
 
 use serde_json::{Value, json};

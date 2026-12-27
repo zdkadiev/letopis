@@ -39,20 +39,21 @@ class RunnerTests(unittest.TestCase):
 
     def test_load_pins_explicit_config_and_holds_barrier_through_observer(self) -> None:
         # Given: fixture prepared by setUp
-        # When
+        # When: the runner loads the corpus with the embedding lock held.
         result = self._run("load", "load")
-        # Then
+        # Then: the request refreshes the corpus without matching or triggering inference.
         self.assertEqual(result, 0)
         receipt = self._read("load/runner-receipt.json")
         self.assertEqual(receipt["status"], "backlog")
         self.assertEqual(receipt["observation"]["unique_search_hashes"], 10)
         self.assertEqual(receipt["observation"]["covered_nodes"], 0)
         config = json.loads((self.repository / ".letopis/config.json").read_text())
-        self.assertEqual(config, {"provider": "ollama", "model": "embeddinggemma:300m-qat-q4_0",
-                                 "parameters": {"base_url": "http://127.0.0.1:11434/api"},
-                                 "max_retries": 2})
+        model = {"provider": "ollama", "model": "embeddinggemma:300m-qat-q4_0",
+                 "parameters": {"base_url": "http://127.0.0.1:11434/api"}, "max_retries": 2}
+        self.assertEqual(config, {"embedding_model": {"enabled": True, **model}})
+        self.assertEqual(receipt["pin"]["config"], model)
         self.assertEqual(self._read("load/refresh-process.json")["stdin_hex"],
-                         b'{"query":"","limit":1}'.hex())
+                         b'{"queries":["!!!"],"limit":1}'.hex())
         self.assertEqual((self.repository / ".letopis/embed.lock").stat().st_mode & 0o777, 0o600)
 
     def test_evidence_collision_keeps_old_receipt_byte_identical(self) -> None:
@@ -96,18 +97,21 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse((self.root / "input-drift/observer-process.json").exists())
 
     def test_timeout_observes_partial_coverage_and_resume_preserves_vectors(self) -> None:
-        # Given: fixture prepared by setUp
-        # When / Then
+        # Given: the worker records three vectors, then deliberately blocks for 30 seconds.
         self.assertEqual(self._run("load", "load"), 0)
         with patch.dict(os.environ, {"CONTROL": "partial"}):
-            # When / Then
-            self.assertEqual(self._run("drain", "partial", "--max-seconds", "0.1"), 1)
+            # When: allow interpreter startup under load, then time out the blocked worker.
+            self.assertEqual(self._run("drain", "partial", "--max-seconds", "2"), 1)
+
+        # Then: the observer sees the partial results before a retry.
         partial = self._read("partial/runner-receipt.json")
         self.assertEqual(partial["observation"]["covered_nodes"], 3)
         self.assertEqual(self._read("partial/drain-process.json")["outcome"], "timeout")
         saved = (self.root / "partial/observation.json").read_bytes()
-        # When / Then
+
+        # When: the next invocation finishes the work.
         self.assertEqual(self._run("drain", "complete"), 0)
+        # Then: the previous observation and the three vectors survive.
         self.assertEqual(self._read("complete/runner-receipt.json")["verdict"], "populated")
         self.assertEqual((self.root / "partial/observation.json").read_bytes(), saved)
         self.assertEqual((self.repository / ".letopis/preserved").read_text(), "three-vectors")
@@ -491,7 +495,7 @@ control = os.environ.get('CONTROL', '')
 assert 'GIT_DIR' not in os.environ and 'OPENAI_API_KEY' not in os.environ
 assert 'LETOPIS_CORPUS_REQUEST' not in os.environ
 if sys.argv[1:] == ['search']:
-    assert sys.stdin.buffer.read() == b'{{"query":"","limit":1}}'
+    assert sys.stdin.buffer.read() == b'{{"queries":["!!!"],"limit":1}}'
     lock = (root / 'embed.lock').open('r+b')
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -500,7 +504,8 @@ if sys.argv[1:] == ['search']:
     else:
         raise RuntimeError('missing backlog barrier')
     (root / 'cache.db').touch()
-    config = json.loads((root / 'config.json').read_text())
+    config = json.loads((root / 'config.json').read_text())['embedding_model']
+    assert config.pop('enabled') is True
     identity = hashlib.sha256(json.dumps(config, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     with sqlite3.connect(root / 'vectors.db') as database:
         for definition in ('meta(id INTEGER PRIMARY KEY, config_identity TEXT)',
@@ -555,7 +560,8 @@ if not (root / 'coverage').exists():
 control = os.environ.get('CONTROL', '')
 if control == 'observer-failure':
     sys.exit(7)
-config = json.loads((root / 'config.json').read_text())
+config = json.loads((root / 'config.json').read_text())['embedding_model']
+assert config.pop('enabled') is True
 identity = hashlib.sha256(json.dumps(config, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 with sqlite3.connect(root / 'vectors.db') as database:
     assert database.execute('SELECT config_identity FROM meta WHERE id=1').fetchone() == (identity,)

@@ -1,6 +1,5 @@
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead};
-use std::num::NonZeroUsize;
+use letopis::service::{CacheDatabase, StorageReader};
 mod support;
 
 use letopis::domain::RepoPath;
@@ -226,18 +225,14 @@ fn assert_invalid_projection(repo: &ReadingRepo) {
             assert_eq!(read.nodes_get().unwrap().len(), 1);
             assert!(read.edges_get_by_source_id(None).unwrap().is_empty());
             assert_eq!(
-                read.text_index_get_by_any_token(
-                    &["CharlieToken"],
-                    NonZeroUsize::new(100).unwrap()
-                )
-                .unwrap()[0]
+                read.text_index_get_by_any_token(&["CharlieToken"]).unwrap()[0]
                     .id
                     .as_str(),
                 "b.md"
             );
             for token in ["AlphaToken", "BravoToken"] {
                 assert!(
-                    read.text_index_get_by_any_token(&[token], NonZeroUsize::new(100).unwrap())
+                    read.text_index_get_by_any_token(&[token])
                         .unwrap()
                         .is_empty()
                 );
@@ -284,15 +279,13 @@ fn assert_repaired_projection(repo: &ReadingRepo) {
             assert_eq!(read.nodes_get().unwrap().len(), 2);
             assert!(read.edges_get_by_source_id(None).unwrap().is_empty());
             for (token, id) in [("DeltaToken", "a.md"), ("CharlieToken", "b.md")] {
-                let found = read
-                    .text_index_get_by_any_token(&[token], NonZeroUsize::new(100).unwrap())
-                    .unwrap();
+                let found = read.text_index_get_by_any_token(&[token]).unwrap();
                 assert_eq!(found.len(), 1);
                 assert_eq!(found[0].id.as_str(), id);
             }
             for token in ["AlphaToken", "BravoToken"] {
                 assert!(
-                    read.text_index_get_by_any_token(&[token], NonZeroUsize::new(100).unwrap())
+                    read.text_index_get_by_any_token(&[token])
                         .unwrap()
                         .is_empty()
                 );

@@ -189,7 +189,7 @@
             "$ref": "#/$defs/Diagnostic"
           },
           "minItems": 1,
-          "description": "D-95: non-fatal warnings of this call (drain not started); not stored. The last query-embedding error is a status problem (D-62)."
+          "description": "Non-fatal warnings of this call are not stored. The last query-embedding error is a status problem (D-62)."
         }
       },
       "required": [
@@ -278,7 +278,7 @@
             "$ref": "#/$defs/Diagnostic"
           },
           "minItems": 1,
-          "description": "D-95: non-fatal warnings of this call (drain not started); not stored. The last query-embedding error is a status problem (D-62)."
+          "description": "Non-fatal warnings of this call are not stored. The last query-embedding error is a status problem (D-62)."
         }
       },
       "required": [
@@ -314,21 +314,27 @@
     "SearchInput": {
       "type": "object",
       "properties": {
-        "query": {
-          "$ref": "#/$defs/Text"
+        "queries": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]"
+          },
+          "description": "Each search string must contain a character outside Unicode White_Space. Exact duplicates contribute once. Strings without letters or numbers skip matching and embedding."
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "default": 100,
-          "description": "Optional positive integer; omitted defaults to 100, explicit values above 100 are clamped to 100. Each SQL channel and final output use the effective limit."
+          "description": "Optional positive integer defining the final number of unique links. Defaults to 100 and values above 100 are capped at 100."
         },
         "filters": {
           "$ref": "#/$defs/Filters"
         }
       },
       "required": [
-        "query"
+        "queries"
       ],
       "additionalProperties": false
     },
@@ -360,7 +366,7 @@
             "$ref": "#/$defs/Diagnostic"
           },
           "minItems": 1,
-          "description": "D-95: non-fatal warnings of this call (drain not started); not stored. The last query-embedding error is a status problem (D-62)."
+          "description": "Non-fatal warnings of this call are not stored. The last query-embedding error is a status problem (D-62)."
         }
       },
       "required": [
@@ -480,7 +486,7 @@
             "$ref": "#/$defs/Diagnostic"
           },
           "minItems": 1,
-          "description": "D-95: non-fatal warnings of this call (drain not started); not stored. The last query-embedding error is a status problem (D-62)."
+          "description": "Non-fatal warnings of this call are not stored. The last query-embedding error is a status problem (D-62)."
         }
       },
       "required": [
@@ -587,7 +593,7 @@
             "$ref": "#/$defs/Diagnostic"
           },
           "minItems": 1,
-          "description": "D-95: non-fatal warnings of this call (drain not started); not stored. The last query-embedding error is a status problem (D-62)."
+          "description": "Non-fatal warnings of this call are not stored. The last query-embedding error is a status problem (D-62)."
         }
       },
       "required": [
@@ -735,7 +741,7 @@
             "$ref": "#/$defs/Diagnostic"
           },
           "minItems": 1,
-          "description": "D-95: non-fatal warnings of this call (drain not started); not stored. The last query-embedding error is a status problem (D-62)."
+          "description": "Non-fatal warnings of this call are not stored. The last query-embedding error is a status problem (D-62)."
         }
       },
       "required": [
@@ -807,7 +813,7 @@
             "$ref": "#/$defs/Diagnostic"
           },
           "minItems": 1,
-          "description": "D-95: non-fatal warnings of this call (drain not started); not stored. The last query-embedding error is a status problem (D-62)."
+          "description": "Non-fatal warnings of this call are not stored. The last query-embedding error is a status problem (D-62)."
         }
       },
       "required": [
@@ -874,7 +880,7 @@
             "$ref": "#/$defs/Diagnostic"
           },
           "minItems": 1,
-          "description": "D-95: non-fatal warnings of this call (drain not started); not stored. The last query-embedding error is a status problem (D-62)."
+          "description": "Non-fatal warnings of this call are not stored. The last query-embedding error is a status problem (D-62)."
         }
       },
       "required": [
@@ -1078,7 +1084,7 @@
           "type": "array",
           "items": {"$ref": "#/$defs/Diagnostic"},
           "minItems": 1,
-          "description": "D-95: non-fatal warnings of this call (drain not started); not stored. The last query-embedding error is a status problem (D-62)."
+          "description": "Non-fatal warnings of this call are not stored. The last query-embedding error is a status problem (D-62)."
         }
       },
       "required": ["ok", "result"],
@@ -1141,6 +1147,7 @@
       "$ref": "#/$defs/DiffOutput"
     }
   ],
+  "x-document-embeddings": "Only explicit embed invocations compute document vectors. No CLI command launches a background worker.",
   "x-commands": {
     "init": {
       "input": {
@@ -1189,7 +1196,7 @@
         "$ref": "#/$defs/Failure"
       },
       "x-idempotency": "natural",
-      "description": "Read current metadata; snapshot OID can vary with corpus.",
+      "description": "Refresh the index and retain a snapshot for the requested metadata.",
       "stdout": "one JSON",
       "exit": {
         "success": 0,
@@ -1207,7 +1214,7 @@
         "$ref": "#/$defs/Failure"
       },
       "x-idempotency": "natural",
-      "description": "Read; SQL-selected top-L per channel, L=min(limit or 100,100), then freshness/filtering/fusion within the bounded pool; no refill; FTS fallback.",
+      "description": "Refresh the index. Only query strings may be sent to the embedding provider. Read each distinct query in its own transaction against the same knowledge revision. Filter complete text and semantic rankings. Sum weighted reciprocal ranks and apply the limit once, without per-query quotas. A provider failure drops only that query’s semantic ranking.",
       "stdout": "one JSON",
       "exit": {
         "success": 0,
@@ -1268,6 +1275,24 @@
         "error": 1
       }
     },
+    "embed": {
+      "input": {
+        "$ref": "#/$defs/Empty"
+      },
+      "success": {
+        "$ref": "#/$defs/EmptyOutput"
+      },
+      "error": {
+        "$ref": "#/$defs/Failure"
+      },
+      "x-idempotency": "safe-retry",
+      "description": "Explicitly compute missing document vectors from the published index under embed.lock. Does not refresh the index. Waits for its own work. Check status for provider failures or pending work.",
+      "stdout": "one JSON",
+      "exit": {
+        "success": 0,
+        "error": 1
+      }
+    },
     "embed --drain": {
       "input": {
         "$ref": "#/$defs/Empty"
@@ -1279,8 +1304,8 @@
         "$ref": "#/$defs/Failure"
       },
       "x-idempotency": "safe-retry",
-      "x-internal": true,
-      "description": "Internal, not for agents (D-94/D-95): detached drain under embed.lock of texts without a vector; exits 0 with an empty result when no work is left or another drain holds the lock.",
+      "x-alias-for": "embed",
+      "description": "Equivalent to the public embed command.",
       "stdout": "one JSON",
       "exit": {
         "success": 0,

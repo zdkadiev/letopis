@@ -15,7 +15,7 @@ CONTROLS = [
      '.stdout(Stdio::inherit())\n            .stderr(Stdio::inherit())',
      'detached_child_has_exact_context_null_fds_and_no_service_descriptors',
      'stdout EOF before child release'),
-    ('kernel-exclusion', 'src/filesystem/lock.rs', 'lock_retry_acquisition(|| file.try_lock())',
+    ('kernel-exclusion', 'src/filesystem/local.rs', 'lock_retry_acquisition(|| file.try_lock())',
      'lock_retry_acquisition(|| { let _ = file; Ok::<(), TryLockError>(()) })',
      'two_released_probes_yield_exactly_one_active_drain',
      'left: Bool(true)\n right: false'),
@@ -23,17 +23,17 @@ CONTROLS = [
 
 
 READING_CONTROLS = [
-    ('captured-config', 'src/service/embedding.rs',
-     '        if self.provider.config_validate(request.config).is_err() {',
-     '        let _ = self.get_configuration()?;\n        if self.provider.config_validate(request.config).is_err() {',
-     ['--lib'], 'service::embedding::tests::captured_query_never_rereads_or_resets_configuration',
+    ('captured-config', 'src/service/embedding_index.rs',
+     '        let group = self.embed_query_group(request.config, request.dimensions, &[request.text]);',
+     '        let _ = self.get_configuration();\n        let group = self.embed_query_group(request.config, request.dimensions, &[request.text]);',
+     ['--lib'], 'service::embedding_index::tests::captured_query_never_rereads_or_resets_configuration',
      'left: 1'),
     ('candidate-hash', 'src/service/search.rs',
-     'if candidate.metadata.search_hash != hit.search_hash {',
-     'if false {',
+     'MatchIdentity::Vector(hash) => *self.search_hash.get_or_insert(hash) == hash,',
+     'MatchIdentity::Vector(hash) => { self.search_hash.get_or_insert(hash); true },',
      ['--lib'], 'service::search::tests::candidate_metadata_rejects_wrong_rows_and_search_hashes',
-     'assertion failed:'),
-    # Nested owner scopes join; restart the actual SQLite snapshot before FTS instead.
+     'called `Result::unwrap_err()` on an `Ok` value'),
+    # Restarting only the worker read exposes new IDs absent from the pinned metadata.
     ('reopen-cache', 'src/storage/cache.rs',
      '        let expression = build_fts_expression(tokens)?;',
      '        let expression = build_fts_expression(tokens)?;\n        db.execute_batch("commit; begin deferred")?;',
@@ -42,7 +42,7 @@ READING_CONTROLS = [
     # Keep captured metadata: reparsing this fixture's unmarked second read would panic first.
     ('live-inspect-reread', 'src/service/inspection.rs',
      '        captured.collect_metadata(&path, parsed, requested);',
-     '        let _ = map_document_file(self.filesystem.file_get_by_path(Path::new(path.as_str()))).map_err(map_document_error)?;\n        captured.collect_metadata(&path, parsed, requested);',
+     '        let _ = self.filesystem.file_get_by_path(Path::new(path.as_str()));\n        captured.collect_metadata(&path, parsed, requested);',
      ['--lib'], 'service::inspection::tests::capture_writes_each_blob_before_reading_the_next_file',
      'assertion `left == right` failed'),
 ]

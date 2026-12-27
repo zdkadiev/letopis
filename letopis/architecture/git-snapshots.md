@@ -1,7 +1,7 @@
 # Git snapshots and write cleanup
 
 ## Git snapshot storage {#snapshot-storage}
-<!-- letopis: {"created_at":1793278392,"source_snapshot":"55e01a3c79ab0430582c7dd5603de7f9d70a5521"} -->
+<!-- letopis: {"created_at":1793278392,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 `GitRepository` discovers a non-bare worktree in process through the pinned gix
 library. Product snapshot operations do not invoke the Git executable. The adapter
 rejects object stores configured with Git alternates and rechecks this condition
@@ -40,7 +40,7 @@ state of one exact root and never creates, writes or retains objects.
 [Shared-permission test oracle](#shared-permissions "letopis:type=related_to;path=letopis/architecture/git-snapshots.md#shared-permissions")
 
 ## Git write cleanup ownership {#write-cleanup}
-<!-- letopis: {"created_at":1793816837,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
+<!-- letopis: {"created_at":1793816837,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 Composition shares one `Arc<GitWriteCleanup>` across the writing Git adapters of
 a command. It owns the actual temporary resources independently of the foreground
 stack, so a handled interruption can release them before process exit.
@@ -66,17 +66,17 @@ removes and drops its resource under the same gate, normal completion removes an
 commits under the gate, and object publication verifies that the lease still owns
 a stage.
 
-Cancellation drains the map, detaches each stage onto a fresh owned sibling,
+The SIGINT listener sets a separate command flag before writing the response.
+Only after the output attempt does it initiate Git shutdown. Shutdown sets
+the Git cancellation flag, drains the map, detaches each stage onto a fresh owned sibling,
 retries `DirectoryNotEmpty`, and re-registers a stage it could not remove. It
 reports cleanup failure but still attempts every resource, so an arbitrary
 filesystem failure can leave residue.
 
 [Git write cleanup](../../src/git/cleanup.rs "letopis:type=external;path=src/git/cleanup.rs")
-
 [Durable object and ref writes](../../src/git/durability.rs "letopis:type=external;path=src/git/durability.rs")
-
-[Foreground listener wiring](../../src/lib.rs "letopis:type=external;path=src/lib.rs")
-
+[Foreground listener wiring](../../src/commands.rs "letopis:type=external;path=src/commands.rs")
+[Repository composition](../../src/lib.rs "letopis:type=external;path=src/lib.rs")
 [Git snapshot storage](#snapshot-storage "letopis:type=related_to;path=letopis/architecture/git-snapshots.md#snapshot-storage")
 
 ## Shared Git object-directory permission oracle {#shared-permissions}

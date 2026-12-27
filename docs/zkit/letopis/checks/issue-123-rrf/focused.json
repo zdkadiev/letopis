@@ -1,0 +1,754 @@
+[
+  {
+    "id": 0,
+    "queries": [
+      "QueryCandidates search_hash",
+      "query embedding configuration identity",
+      "current vectors search_hash"
+    ],
+    "10000": {
+      "gold": [
+        "letopis/architecture/embedding-execution.md#service",
+        "letopis/architecture/search-pipeline.md#request-bounds"
+      ],
+      "single": [
+        7,
+        1
+      ],
+      "one": [
+        1,
+        2
+      ],
+      "two": [
+        1,
+        2
+      ]
+    },
+    "100000": {
+      "gold": [
+        "letopis/architecture/embedding-execution.md#service",
+        "letopis/architecture/search-pipeline.md#request-bounds"
+      ],
+      "single": [
+        7,
+        1
+      ],
+      "one": [
+        1,
+        2
+      ],
+      "two": [
+        1,
+        2
+      ]
+    }
+  },
+  {
+    "id": 1,
+    "queries": [
+      "GitWorktreeListing",
+      "how are directories pruned during discovery",
+      "ignore rules"
+    ],
+    "10000": {
+      "gold": [
+        "letopis/architecture/markdown-projection.md#discovery"
+      ],
+      "single": [
+        1
+      ],
+      "one": [
+        1
+      ],
+      "two": [
+        1
+      ]
+    },
+    "100000": {
+      "gold": [
+        "letopis/architecture/markdown-projection.md#discovery"
+      ],
+      "single": [
+        1
+      ],
+      "one": [
+        1
+      ],
+      "two": [
+        1
+      ]
+    }
+  },
+  {
+    "id": 2,
+    "queries": [
+      "MarkdownCodec file_parse",
+      "Markdown parser input",
+      "invalid Markdown publication"
+    ],
+    "10000": {
+      "gold": [
+        "letopis/architecture/markdown-projection.md#diagnostics",
+        "letopis/architecture/markdown-projection.md#pipeline"
+      ],
+      "single": [
+        4,
+        2
+      ],
+      "one": [
+        3,
+        2
+      ],
+      "two": [
+        3,
+        1
+      ]
+    },
+    "100000": {
+      "gold": [
+        "letopis/architecture/markdown-projection.md#diagnostics",
+        "letopis/architecture/markdown-projection.md#pipeline"
+      ],
+      "single": [
+        4,
+        2
+      ],
+      "one": [
+        2,
+        3
+      ],
+      "two": [
+        3,
+        1
+      ]
+    }
+  },
+  {
+    "id": 3,
+    "queries": [
+      "StatusService backlog",
+      "disabled embeddings",
+      "backlog count"
+    ],
+    "10000": {
+      "gold": [
+        "letopis/architecture/cli-observation.md#status"
+      ],
+      "single": [
+        1
+      ],
+      "one": [
+        1
+      ],
+      "two": [
+        1
+      ]
+    },
+    "100000": {
+      "gold": [
+        "letopis/architecture/cli-observation.md#status"
+      ],
+      "single": [
+        1
+      ],
+      "one": [
+        1
+      ],
+      "two": [
+        1
+      ]
+    }
+  },
+  {
+    "id": 4,
+    "queries": [
+      "SourceUri диапазон строк",
+      "local line ranges",
+      "remote URL"
+    ],
+    "10000": {
+      "gold": [
+        "letopis/architecture/source-addresses.md"
+      ],
+      "single": [
+        1
+      ],
+      "one": [
+        1
+      ],
+      "two": [
+        1
+      ]
+    },
+    "100000": {
+      "gold": [
+        "letopis/architecture/source-addresses.md"
+      ],
+      "single": [
+        1
+      ],
+      "one": [
+        1
+      ],
+      "two": [
+        1
+      ]
+    }
+  },
+  {
+    "id": 5,
+    "queries": [
+      "vec1 flat cos",
+      "exact vector index",
+      "SQL candidate limit"
+    ],
+    "10000": {
+      "gold": [
+        "letopis/architecture/storage.md#bounded-sql",
+        "letopis/architecture/storage.md#vec1-modes"
+      ],
+      "single": [
+        8874,
+        1
+      ],
+      "one": [
+        9,
+        1
+      ],
+      "two": [
+        9,
+        1
+      ]
+    },
+    "100000": {
+      "gold": [
+        "letopis/architecture/storage.md#bounded-sql",
+        "letopis/architecture/storage.md#vec1-modes"
+      ],
+      "single": [
+        77495,
+        1
+      ],
+      "one": [
+        9,
+        1
+      ],
+      "two": [
+        9,
+        1
+      ]
+    }
+  },
+  {
+    "id": 6,
+    "queries": [
+      "Why can search return fewer links than the requested limit?",
+      "search filters",
+      "limit after ranking"
+    ],
+    "10000": {
+      "gold": [
+        "letopis/architecture/search-pipeline.md#request-bounds"
+      ],
+      "single": [
+        1
+      ],
+      "one": [
+        1
+      ],
+      "two": [
+        1
+      ]
+    },
+    "100000": {
+      "gold": [
+        "letopis/architecture/search-pipeline.md#request-bounds"
+      ],
+      "single": [
+        1
+      ],
+      "one": [
+        1
+      ],
+      "two": [
+        1
+      ]
+    }
+  },
+  {
+    "id": 7,
+    "queries": [
+      "Как выполняется фоновое построение векторов и что происходит при ошибках?",
+      "блокировка индексации",
+      "ошибки вычисления эмбеддингов"
+    ],
+    "10000": {
+      "gold": [
+        "letopis/architecture/embedding-execution.md#drain-execution",
+        "letopis/architecture/embedding-execution.md#work-and-failures"
+      ],
+      "single": [
+        14,
+        4
+      ],
+      "one": [
+        25,
+        15
+      ],
+      "two": [
+        25,
+        15
+      ]
+    },
+    "100000": {
+      "gold": [
+        "letopis/architecture/embedding-execution.md#drain-execution",
+        "letopis/architecture/embedding-execution.md#work-and-failures"
+      ],
+      "single": [
+        18,
+        4
+      ],
+      "one": [
+        42,
+        10
+      ],
+      "two": [
+        42,
+        10
+      ]
+    }
+  },
+  {
+    "id": 8,
+    "queries": [
+      "Как получить текст знания из одного снимка Git?",
+      "inspect",
+      "Git objects"
+    ],
+    "10000": {
+      "gold": [
+        "letopis/architecture/cli-observation.md#inspect-results",
+        "letopis/architecture/git-snapshots.md#snapshot-storage"
+      ],
+      "single": [
+        1,
+        2
+      ],
+      "one": [
+        1,
+        2
+      ],
+      "two": [
+        1,
+        2
+      ]
+    },
+    "100000": {
+      "gold": [
+        "letopis/architecture/cli-observation.md#inspect-results",
+        "letopis/architecture/git-snapshots.md#snapshot-storage"
+      ],
+      "single": [
+        1,
+        2
+      ],
+      "one": [
+        1,
+        2
+      ],
+      "two": [
+        1,
+        2
+      ]
+    }
+  },
+  {
+    "id": 9,
+    "queries": [
+      "Which layer connects the CLI to services and what does the domain own?",
+      "CLI wiring",
+      "domain responsibilities"
+    ],
+    "10000": {
+      "gold": [
+        "letopis/architecture/component-boundaries.md#command-wiring",
+        "letopis/architecture/component-boundaries.md#component-boundaries"
+      ],
+      "single": [
+        2,
+        1
+      ],
+      "one": [
+        1,
+        2
+      ],
+      "two": [
+        1,
+        2
+      ]
+    },
+    "100000": {
+      "gold": [
+        "letopis/architecture/component-boundaries.md#command-wiring",
+        "letopis/architecture/component-boundaries.md#component-boundaries"
+      ],
+      "single": [
+        1,
+        2
+      ],
+      "one": [
+        1,
+        2
+      ],
+      "two": [
+        1,
+        2
+      ]
+    }
+  },
+  {
+    "id": 10,
+    "queries": [
+      "Как исключить каталог из индексации при инициализации репозитория?",
+      "ignore",
+      "исключения при обнаружении файлов"
+    ],
+    "10000": {
+      "gold": [
+        "letopis/architecture/cli-observation.md#initialization",
+        "letopis/architecture/markdown-projection.md#discovery"
+      ],
+      "single": [
+        4,
+        1
+      ],
+      "one": [
+        3,
+        1
+      ],
+      "two": [
+        4,
+        1
+      ]
+    },
+    "100000": {
+      "gold": [
+        "letopis/architecture/cli-observation.md#initialization",
+        "letopis/architecture/markdown-projection.md#discovery"
+      ],
+      "single": [
+        4,
+        1
+      ],
+      "one": [
+        3,
+        1
+      ],
+      "two": [
+        3,
+        1
+      ]
+    }
+  },
+  {
+    "id": 11,
+    "queries": [
+      "How are links traversed and how does the depth limit work?",
+      "graph traversal",
+      "breadth first depth"
+    ],
+    "10000": {
+      "gold": [
+        "letopis/architecture/search-pipeline.md#graph-and-traversal"
+      ],
+      "single": [
+        1
+      ],
+      "one": [
+        1
+      ],
+      "two": [
+        1
+      ]
+    },
+    "100000": {
+      "gold": [
+        "letopis/architecture/search-pipeline.md#graph-and-traversal"
+      ],
+      "single": [
+        1
+      ],
+      "one": [
+        1
+      ],
+      "two": [
+        1
+      ]
+    }
+  },
+  {
+    "id": 12,
+    "queries": [
+      "search",
+      "query embedding failure",
+      "search limit"
+    ],
+    "10000": {
+      "gold": [
+        "letopis/architecture/embedding-execution.md#service",
+        "letopis/architecture/search-pipeline.md#request-bounds"
+      ],
+      "single": [
+        997,
+        998
+      ],
+      "one": [
+        3,
+        8
+      ],
+      "two": [
+        7,
+        9
+      ]
+    },
+    "100000": {
+      "gold": [
+        "letopis/architecture/embedding-execution.md#service",
+        "letopis/architecture/search-pipeline.md#request-bounds"
+      ],
+      "single": [
+        9985,
+        9983
+      ],
+      "one": [
+        3,
+        8
+      ],
+      "two": [
+        5,
+        16
+      ]
+    }
+  },
+  {
+    "id": 13,
+    "queries": [
+      "storage",
+      "SQLite schema",
+      "read write transactions"
+    ],
+    "10000": {
+      "gold": [
+        "letopis/architecture/storage.md#schemas",
+        "letopis/architecture/storage.md#scopes"
+      ],
+      "single": [
+        997,
+        998
+      ],
+      "one": [
+        7,
+        1
+      ],
+      "two": [
+        9,
+        1
+      ]
+    },
+    "100000": {
+      "gold": [
+        "letopis/architecture/storage.md#schemas",
+        "letopis/architecture/storage.md#scopes"
+      ],
+      "single": [
+        9997,
+        9998
+      ],
+      "one": [
+        7,
+        1
+      ],
+      "two": [
+        8,
+        1
+      ]
+    }
+  },
+  {
+    "id": 14,
+    "queries": [
+      "knowledge source",
+      "source addresses",
+      "knowledge identity"
+    ],
+    "10000": {
+      "gold": [
+        "letopis/architecture/search-pipeline.md#graph-and-traversal",
+        "letopis/architecture/source-addresses.md"
+      ],
+      "single": [
+        996,
+        995
+      ],
+      "one": [
+        3,
+        5
+      ],
+      "two": [
+        5,
+        3
+      ]
+    },
+    "100000": {
+      "gold": [
+        "letopis/architecture/search-pipeline.md#graph-and-traversal",
+        "letopis/architecture/source-addresses.md"
+      ],
+      "single": [
+        9272,
+        7273
+      ],
+      "one": [
+        3,
+        4
+      ],
+      "two": [
+        5,
+        2
+      ]
+    }
+  },
+  {
+    "id": 15,
+    "queries": [
+      "Git snapshot",
+      "inspect coordinates",
+      "snapshot tree"
+    ],
+    "10000": {
+      "gold": [
+        "letopis/architecture/cli-observation.md#inspect-results",
+        "letopis/architecture/git-snapshots.md#snapshot-storage"
+      ],
+      "single": [
+        4,
+        1
+      ],
+      "one": [
+        1,
+        2
+      ],
+      "two": [
+        1,
+        2
+      ]
+    },
+    "100000": {
+      "gold": [
+        "letopis/architecture/cli-observation.md#inspect-results",
+        "letopis/architecture/git-snapshots.md#snapshot-storage"
+      ],
+      "single": [
+        11,
+        1
+      ],
+      "one": [
+        1,
+        2
+      ],
+      "two": [
+        1,
+        2
+      ]
+    }
+  },
+  {
+    "id": 16,
+    "queries": [
+      "embedding configuration",
+      "provider selection",
+      "initial embedding setup"
+    ],
+    "10000": {
+      "gold": [
+        "letopis/architecture/cli-observation.md#initialization",
+        "letopis/architecture/embedding-execution.md#providers"
+      ],
+      "single": [
+        1,
+        5
+      ],
+      "one": [
+        2,
+        3
+      ],
+      "two": [
+        2,
+        3
+      ]
+    },
+    "100000": {
+      "gold": [
+        "letopis/architecture/cli-observation.md#initialization",
+        "letopis/architecture/embedding-execution.md#providers"
+      ],
+      "single": [
+        1,
+        5
+      ],
+      "one": [
+        2,
+        3
+      ],
+      "two": [
+        1,
+        3
+      ]
+    }
+  },
+  {
+    "id": 17,
+    "queries": [
+      "check status",
+      "check scope",
+      "status problems"
+    ],
+    "10000": {
+      "gold": [
+        "letopis/architecture/cli-observation.md#check-scope",
+        "letopis/architecture/cli-observation.md#status"
+      ],
+      "single": [
+        1992,
+        452
+      ],
+      "one": [
+        15,
+        90
+      ],
+      "two": [
+        8,
+        91
+      ]
+    },
+    "100000": {
+      "gold": [
+        "letopis/architecture/cli-observation.md#check-scope",
+        "letopis/architecture/cli-observation.md#status"
+      ],
+      "single": [
+        19988,
+        1104
+      ],
+      "one": [
+        11,
+        145
+      ],
+      "two": [
+        6,
+        147
+      ]
+    }
+  }
+]

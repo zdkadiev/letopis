@@ -137,22 +137,20 @@ mod input_tests {
     }
 
     #[test]
-    fn drain_accepts_only_eof_or_empty_object() {
-        // Given
-        for body in ["", " \n\t", "{}"] {
-            // When / Then
-            assert!(matches!(
-                parse(&["embed", "--drain"], body).unwrap(),
-                Request::Drain
-            ));
-        }
-        // Given
-        for body in ["null", "[]", r#"{"extra":1}"#, "{} {}", "\u{b}", "\u{c}"] {
-            // When / Then
-            assert_eq!(
-                parse(&["embed", "--drain"], body).unwrap_err().get_kind(),
-                CommandErrorKind::InvalidRequest
-            );
+    fn embed_accepts_only_empty_input_or_an_empty_object() {
+        // Given: both supported spellings of the document embedding command.
+        for args in [&["embed"][..], &["embed", "--drain"]] {
+            // When / Then: empty input and an empty object select the same operation.
+            for body in ["", " \n\t", "{}"] {
+                assert!(matches!(parse(args, body).unwrap(), Request::Embed));
+            }
+            // When / Then: unsupported fields and malformed requests are rejected.
+            for body in ["null", "[]", r#"{"extra":1}"#, "{} {}", "\u{b}", "\u{c}"] {
+                assert_eq!(
+                    parse(args, body).unwrap_err().get_kind(),
+                    CommandErrorKind::InvalidRequest
+                );
+            }
         }
     }
 
@@ -170,7 +168,7 @@ mod input_tests {
         let mut cases = vec![
             vec![],
             vec!["unknown".into()],
-            vec!["embed".into()],
+            vec!["embed".into(), "--unknown".into()],
             vec!["embed".into(), "--drain".into(), "--drain".into()],
             vec!["inspect".into(), "--drain".into()],
             vec!["check".into(), "extra".into()],
@@ -429,7 +427,7 @@ mod transport_tests {
         assert_eq!(value, json!({"ok":true,"result":{"problems":[]}}));
     }
     #[test]
-    fn check_with_background_warning_preserves_findings() {
+    fn check_with_warning_preserves_findings() {
         // Given: a check finding and a warning to include in the response.
         let result = ResponseResult::Check(build_report());
         let warning = build_problem();
@@ -602,9 +600,8 @@ mod config_tests {
 
 mod search_tests {
     //! Injected transport doubles only; real service behavior lives in binary tests.
-    use crate::cli::{
-        Request, ResponseResult, build_command_response, request_parse, response_write,
-    };
+    use crate::cli::response::build_command_response;
+    use crate::cli::{Request, ResponseResult, request_parse, response_write};
     use crate::{
         domain::{KnowledgeId, LineRange, RepoPath},
         service::{CommandErrorKind, CommandResult, RecheckFilter, SearchFlag, SearchLink},
@@ -613,39 +610,72 @@ mod search_tests {
     use std::{collections::BTreeSet, ffi::OsString};
 
     #[test]
-    fn parse_search_rejects_null_duplicate_unknown_numeric_and_trailing_inputs() {
-        // Given: search bodies with invalid shapes, fields, numbers or trailing input.
+    fn search_requires_nonblank_queries() {
+        // Given: repeated strings and punctuation are legal search texts.
+        // When / Then: the parser accepts them together without enforcing uniqueness.
+        assert!(parse(r#"{"queries":["x","x","!!!"]}"#).is_ok());
+
+        // Given: a byte order mark and a file separator are outside Unicode White_Space.
+        // When / Then: each character alone is a valid search text.
+        assert!(parse(r#"{"queries":["\ufeff","\u001c"]}"#).is_ok());
+
+        // Given: missing, malformed, duplicate or unexpected fields invalidate the whole request.
         for body in [
             "{}",
             r#"{"limit":1}"#,
-            r#"{"query":null,"limit":1}"#,
-            r#"{"query":1,"limit":1}"#,
-            r#"{"query":"x","query":"y","limit":1}"#,
-            r#"{"query":"x","limit":1,"limit":2}"#,
-            r#"{"query":"x","limit":1,"filters":{},"filters":{}}"#,
-            r#"{"query":"x","limit":null}"#,
-            r#"{"query":"x","limit":0}"#,
-            r#"{"query":"x","limit":-1}"#,
-            r#"{"query":"x","limit":1.0}"#,
-            r#"{"query":"x","limit":1e0}"#,
-            r#"{"query":"x","limit":"1"}"#,
-            r#"{"query":"x","limit":true}"#,
-            r#"{"query":"x","limit":18446744073709551616}"#,
-            r#"{"query":"x","limit":1,"extra":1}"#,
-            r#"{"query":"x","limit":1,"filters":null}"#,
-            r#"{"query":"x","limit":1,"filters":[]}"#,
-            r#"{"query":"x","limit":1,"filters":{"needs_recheck":null}}"#,
-            r#"{"query":"x","limit":1,"filters":{"needs_recheck":1}}"#,
-            r#"{"query":"x","limit":1,"filters":{"needs_recheck":true,"needs_recheck":false}}"#,
-            r#"{"query":"x","limit":1,"filters":{"sources":null}}"#,
-            r#"{"query":"x","limit":1,"filters":{"sources":[null]}}"#,
-            r#"{"query":"x","limit":1,"filters":{"sources":[],"sources":[]}}"#,
-            r#"{"query":"x","limit":1,"filters":{"source_revisions":null}}"#,
-            r#"{"query":"x","limit":1,"filters":{"source_revisions":[1]}}"#,
-            r#"{"query":"x","limit":1,"filters":{"source_revisions":[],"source_revisions":[]}}"#,
-            r#"{"query":"x","limit":1,"filters":{"unknown":1}}"#,
-            r#"{"query":"x","limit":1,"filters":{"source_revisions":["bad"]}}"#,
-            r#"{"query":"x","limit":1} {}"#,
+            r#"{"queries":null}"#,
+            r#"{"queries":[]}"#,
+            r#"{"queries":1}"#,
+            r#"{"queries":"x"}"#,
+            r#"{"queries":["x",null]}"#,
+            r#"{"queries":["x",1]}"#,
+            r#"{"queries":["x",""]}"#,
+            r#"{"queries":["x"," \t\n\u2003"]}"#,
+            r#"{"queries":["\u0085"]}"#,
+            r#"{"queries":["x"],"queries":["y"]}"#,
+            r#"{"query":"x"}"#,
+            r#"{"queries":["x"],"query":"x"}"#,
+            r#"{"queries":["x"],"paths":[]}"#,
+            r#"{"queries":["x"],"unknown":true}"#,
+        ] {
+            // When / Then: every invalid body fails before command execution.
+            assert_eq!(
+                parse(body).unwrap_err().get_kind(),
+                CommandErrorKind::InvalidRequest,
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_search_rejects_null_duplicate_unknown_numeric_and_trailing_inputs() {
+        // Given: search bodies with invalid shapes, fields, numbers or trailing input.
+        for body in [
+            r#"{"queries":["x"],"limit":1,"limit":2}"#,
+            r#"{"queries":["x"],"limit":1,"filters":{},"filters":{}}"#,
+            r#"{"queries":["x"],"limit":null}"#,
+            r#"{"queries":["x"],"limit":0}"#,
+            r#"{"queries":["x"],"limit":-1}"#,
+            r#"{"queries":["x"],"limit":1.0}"#,
+            r#"{"queries":["x"],"limit":1e0}"#,
+            r#"{"queries":["x"],"limit":"1"}"#,
+            r#"{"queries":["x"],"limit":true}"#,
+            r#"{"queries":["x"],"limit":18446744073709551616}"#,
+            r#"{"queries":["x"],"limit":1,"extra":1}"#,
+            r#"{"queries":["x"],"limit":1,"filters":null}"#,
+            r#"{"queries":["x"],"limit":1,"filters":[]}"#,
+            r#"{"queries":["x"],"limit":1,"filters":{"needs_recheck":null}}"#,
+            r#"{"queries":["x"],"limit":1,"filters":{"needs_recheck":1}}"#,
+            r#"{"queries":["x"],"limit":1,"filters":{"needs_recheck":true,"needs_recheck":false}}"#,
+            r#"{"queries":["x"],"limit":1,"filters":{"sources":null}}"#,
+            r#"{"queries":["x"],"limit":1,"filters":{"sources":[null]}}"#,
+            r#"{"queries":["x"],"limit":1,"filters":{"sources":[],"sources":[]}}"#,
+            r#"{"queries":["x"],"limit":1,"filters":{"source_revisions":null}}"#,
+            r#"{"queries":["x"],"limit":1,"filters":{"source_revisions":[1]}}"#,
+            r#"{"queries":["x"],"limit":1,"filters":{"source_revisions":[],"source_revisions":[]}}"#,
+            r#"{"queries":["x"],"limit":1,"filters":{"unknown":1}}"#,
+            r#"{"queries":["x"],"limit":1,"filters":{"source_revisions":["bad"]}}"#,
+            r#"{"queries":["x"],"limit":1} {}"#,
             "null",
             "[]",
             r#"["x",1]"#,
@@ -668,12 +698,10 @@ mod search_tests {
 
     #[test]
     fn malformed_source_revisions_are_rejected() {
-        // Given
+        // Given: invalid tree identifiers of different lengths and alphabets.
         for oid in ["A".repeat(40), "a".repeat(39), "g".repeat(64)] {
-            // Given
-            let body =
-                json!({"query":"x","limit":1,"filters":{"sources":["x"],"source_revisions":[oid]}});
-            // When / Then
+            let body = json!({"queries":["x"],"limit":1,"filters":{"sources":["x"],"source_revisions":[oid]}});
+            // When / Then: a malformed revision rejects an otherwise valid search.
             assert_eq!(
                 parse(&body.to_string()).unwrap_err().get_kind(),
                 CommandErrorKind::InvalidRequest
@@ -683,30 +711,29 @@ mod search_tests {
 
     #[test]
     fn empty_filters_equal_absence() {
-        // Given
+        // Given: absent or empty filter lists.
         for filters in [
             None,
             Some(json!({})),
             Some(json!({"sources":[],"source_revisions":[]})),
         ] {
-            // Given
-            let mut body = json!({"query":"private query","limit":3});
+            let mut body = json!({"queries":["private query"],"limit":3});
             if let Some(filters) = filters {
                 body["filters"] = filters;
             }
-            // When
+            // When: the search request is parsed.
             let Request::Search(request) = parse(&body.to_string()).unwrap() else {
                 panic!("search")
             };
-            // Then
-            assert_eq!(request.query, "private query");
+            // Then: the original text and requested limit survive.
+            assert_eq!(request.queries, ["private query"]);
             assert_eq!(request.limit.get(), 3);
         }
     }
 
     #[test]
     fn effective_filters_are_typed_and_deduplicated() {
-        // Given
+        // Given: repeated and normalized filter values.
         for (filters, recheck, sources, revisions) in [
             (json!({"needs_recheck":true}), RecheckFilter::Required, 0, 0),
             (
@@ -734,13 +761,13 @@ mod search_tests {
                 1,
             ),
         ] {
-            // When
+            // When: the search request is parsed.
             let Request::Search(request) =
-                parse(&json!({"query":"x","limit":1,"filters":filters}).to_string()).unwrap()
+                parse(&json!({"queries":["x"],"limit":1,"filters":filters}).to_string()).unwrap()
             else {
                 panic!("search")
             };
-            // Then
+            // Then: the filters contain only distinct typed restrictions.
             assert_eq!(request.filters.needs_recheck, recheck);
             assert_eq!(request.filters.sources.len(), sources);
             assert_eq!(request.filters.source_revisions.len(), revisions);
@@ -775,12 +802,15 @@ mod search_tests {
     fn search_defaults_and_caps_positive_limits() {
         // Given: omitted, small, boundary and oversized valid limits.
         for (input, expected) in [
-            (r#"{"query":"sqlite"}"#, 100),
-            (r#"{"query":"sqlite","limit":1}"#, 1),
-            (r#"{"query":"sqlite","limit":5}"#, 5),
-            (r#"{"query":"sqlite","limit":100}"#, 100),
-            (r#"{"query":"sqlite","limit":101}"#, 100),
-            (r#"{"query":"sqlite","limit":18446744073709551615}"#, 100),
+            (r#"{"queries":["sqlite"]}"#, 100),
+            (r#"{"queries":["sqlite"],"limit":1}"#, 1),
+            (r#"{"queries":["sqlite"],"limit":5}"#, 5),
+            (r#"{"queries":["sqlite"],"limit":100}"#, 100),
+            (r#"{"queries":["sqlite"],"limit":101}"#, 100),
+            (
+                r#"{"queries":["sqlite"],"limit":18446744073709551615}"#,
+                100,
+            ),
         ] {
             // When: the search request is decoded.
             let Ok(Request::Search(request)) = parse(input) else {
@@ -795,7 +825,7 @@ mod search_tests {
     fn search_rejects_invalid_limits_without_defaulting_them() {
         // Given: supplied limits that are not positive unsigned integers.
         for limit in ["0", "null", "-1", "1.0", "1e0", "18446744073709551616"] {
-            let input = format!(r#"{{"query":"sqlite","limit":{limit}}}"#);
+            let input = format!(r#"{{"queries":["sqlite"],"limit":{limit}}}"#);
             // When: the search request is decoded.
             let error = parse(&input).unwrap_err();
             // Then: an explicit invalid value is rejected rather than replaced by a default.
@@ -814,9 +844,8 @@ mod search_tests {
 
 mod traversal_tests {
     //! Strict traversal transport; graph semantics are exercised through the real binary.
-    use crate::cli::{
-        Request, ResponseResult, build_command_response, request_parse, response_write,
-    };
+    use crate::cli::response::build_command_response;
+    use crate::cli::{Request, ResponseResult, request_parse, response_write};
     use crate::domain::{Edge, EdgeTarget, EdgeType, KnowledgeId, SourceUri};
     use crate::service::{
         CommandErrorKind, CommandProblem, CommandResult, ElementAddress, ElementLocation,
@@ -1089,10 +1118,10 @@ mod traversal_tests {
 
     #[test]
     fn traversal_response_preserves_nonfatal_warning() {
-        // Given: an empty traversal and a warning from a failed background launch.
+        // Given: an empty traversal and a separate nonfatal diagnostic.
         let warning = CommandProblem {
             code: CommandErrorKind::InternalError,
-            message: "cannot start background embedding drain",
+            message: "optional operation unavailable",
             details: Default::default(),
         };
         let result = ResponseResult::Traverse(Traversal {
@@ -1107,7 +1136,7 @@ mod traversal_tests {
             (
                 0,
                 json!({"ok":true,"result":{"elements":[]},
-            "warnings":[{"code":"internal_error","message":"cannot start background embedding drain","details":{}}]})
+            "warnings":[{"code":"internal_error","message":"optional operation unavailable","details":{}}]})
             )
         );
     }
@@ -1150,8 +1179,9 @@ mod help_tests {
         os::unix::ffi::OsStringExt,
     };
 
-    const COMMAND_NAMES: [&str; 9] = [
-        "init", "check", "diff", "inspect", "search", "traverse", "index", "status", "config",
+    const COMMAND_NAMES: [&str; 10] = [
+        "init", "check", "diff", "inspect", "search", "traverse", "index", "embed", "status",
+        "config",
     ];
 
     #[test]
@@ -1205,7 +1235,7 @@ mod help_tests {
             &["--help", "search"],
             &["search", "--help", "x"],
             &["--version", "x"],
-            &["embed", "--help"],
+            &["embed", "--unknown"],
             &["embed", "--drain"],
             &["--bogus"],
             &["status"],
@@ -1332,9 +1362,11 @@ mod help_tests {
 
     #[test]
     fn general_help_covers_contract() {
-        // Given / When: the exact --help form requests general help.
-        let text = help_get_by_args(&to_args(&["--help"])).unwrap();
-        // Then: the text describes public commands and transport without exposing drain.
+        // Given: the exact top-level help request.
+        let args = to_args(&["--help"]);
+        // When: the command catalogue is rendered.
+        let text = help_get_by_args(&args).unwrap();
+        // Then: the text describes public commands, explicit document embedding and transport.
         for needle in COMMAND_NAMES.into_iter().chain([
             "invalid_request",
             "not_found",
@@ -1348,7 +1380,7 @@ mod help_tests {
         ]) {
             assert!(text.contains(needle), "{needle}");
         }
-        assert!(!text.contains("--drain"));
+        assert!(text.contains("Only letopis embed"));
     }
 
     #[test]

@@ -12,6 +12,7 @@ use crate::{
     filesystem::LocalFileSystem,
     git::GitRepository,
     markdown::MarkdownParser,
+    process::SystemClock,
     storage::TestDatabases,
 };
 use std::{cell::RefCell, error::Error, fs, io, path::Path, process::Command, rc::Rc};
@@ -29,14 +30,14 @@ fn publish_remote_without_file_capture_and_group_local_ranges() {
         Box::new(GitRepository::open(repo.path(), &[crate::utils::SERVICE_DIRECTORY]).unwrap()),
         RecordedFiles::new(repo.path(), recorded_reads.clone()),
     );
-    let mut refresher = DocumentRefreshService {
-        clock: Box::new(crate::process::SystemClock::new()),
-        git: GitRepository::open(repo.path(), &[crate::utils::SERVICE_DIRECTORY]).unwrap(),
+    let mut refresher = DocumentRefreshService::new(
+        GitRepository::open(repo.path(), &[crate::utils::SERVICE_DIRECTORY]).unwrap(),
         filesystem,
-        markdown: MarkdownParser::new(),
-        cache: std::rc::Rc::new(storage.cache_storage),
+        Box::new(SystemClock::new()),
+        MarkdownParser::new(),
+        Rc::new(storage.cache_storage),
         provenance,
-    };
+    );
 
     // When: document refresh publishes the source projection through boxed Git provenance.
     refresher.refresh(&[]).unwrap();

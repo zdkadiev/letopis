@@ -160,8 +160,8 @@ use crate::{
         EmbeddingErrorKind, EmbeddingFailure, EmbeddingProvider, EmbeddingResult, EmbeddingWork,
         FileRow, GraphDiagnostics, KnowledgeMetadata, NodeMetadata, ProvenanceIssue,
         ProvenanceObservation, ProvenanceRequest, QueryError, SnapshotError, SourceProvenance,
-        SourceRevisionComparison, SourceRevisionRequest, StatusReader, StorageRead, StorageResult,
-        StoredNode, TextMatch, VectorDatabase, VectorMatch, VectorOutcome,
+        SourceRevisionComparison, SourceRevisionRequest, StatusReader, StorageReader,
+        StorageResult, StoredNode, TextMatch, VectorDatabase, VectorMatch, VectorOutcome,
     },
     storage::TestDatabases,
 };
@@ -814,15 +814,15 @@ fn build_service<'a>(
 
 use crate::service::test_utils::{delegate_cache_writes, delegate_graph_reads};
 
-impl StorageRead for Reads {
+impl StorageReader for Reads {
     fn nodes_get_by_kind(&self) -> StorageResult<u64> {
         self.observations.borrow_mut().push("total");
-        StorageRead::nodes_get_by_kind(&self.inner)
+        StorageReader::nodes_get_by_kind(&self.inner)
     }
 
     fn nodes_get_coverage_by_kind(&self) -> StorageResult<u64> {
         self.observations.borrow_mut().push("coverage");
-        StorageRead::nodes_get_coverage_by_kind(&self.inner)
+        StorageReader::nodes_get_coverage_by_kind(&self.inner)
     }
 
     fn embed_failures_get_by_kind_and_search_hash_and_attempts(
@@ -830,7 +830,7 @@ impl StorageRead for Reads {
         max_attempts: u64,
     ) -> StorageResult<Vec<EmbeddingFailure>> {
         self.observations.borrow_mut().push("failures");
-        StorageRead::embed_failures_get_by_kind_and_search_hash_and_attempts(
+        StorageReader::embed_failures_get_by_kind_and_search_hash_and_attempts(
             &self.inner,
             max_attempts,
         )
@@ -842,7 +842,7 @@ impl StorageRead for Reads {
         max_attempts: u64,
         uri: Option<&KnowledgeId>,
     ) -> StorageResult<VectorOutcome<Option<EmbeddingWork>>> {
-        StorageRead::nodes_get_by_kind_and_search_hash_and_attempts_and_uri(
+        StorageReader::nodes_get_by_kind_and_search_hash_and_attempts_and_uri(
             &self.inner,
             expected,
             max_attempts,
@@ -854,19 +854,19 @@ impl StorageRead for Reads {
         &self,
         expected: &Sha256,
     ) -> StorageResult<VectorOutcome<Option<NonZeroUsize>>> {
-        StorageRead::vector_index_config_get_by_id(&self.inner, expected)
+        StorageReader::vector_index_config_get_by_id(&self.inner, expected)
     }
 
     fn nodes_get_by_uri(&self, uri: &EdgeTarget) -> StorageResult<Option<StoredNode>> {
-        StorageRead::nodes_get_by_uri(&self.inner, uri)
+        StorageReader::nodes_get_by_uri(&self.inner, uri)
     }
 
     fn nodes_get_by_source_snapshot(&self) -> StorageResult<BTreeSet<TreeOid>> {
-        StorageRead::nodes_get_by_source_snapshot(&self.inner)
+        StorageReader::nodes_get_by_source_snapshot(&self.inner)
     }
 
     fn nodes_get(&self) -> StorageResult<Vec<StoredNode>> {
-        StorageRead::nodes_get(&self.inner)
+        StorageReader::nodes_get(&self.inner)
     }
 
     fn nodes_get_provenance_by_kind(
@@ -876,7 +876,7 @@ impl StorageRead for Reads {
     }
 
     fn edges_get_by_source_id(&self, source_id: Option<&KnowledgeId>) -> StorageResult<Vec<Edge>> {
-        StorageRead::edges_get_by_source_id(&self.inner, source_id)
+        StorageReader::edges_get_by_source_id(&self.inner, source_id)
     }
 
     fn edges_get(&self, operation: &mut dyn FnMut(&Edge)) -> StorageResult<()> {
@@ -890,19 +890,15 @@ impl StorageRead for Reads {
     }
 
     fn files_get_by_path(&self, path: &RepoPath) -> StorageResult<Option<FileRow>> {
-        StorageRead::files_get_by_path(&self.inner, path)
+        StorageReader::files_get_by_path(&self.inner, path)
     }
 
     fn files_get(&self) -> StorageResult<Vec<FileRow>> {
-        StorageRead::files_get(&self.inner)
+        StorageReader::files_get(&self.inner)
     }
 
-    fn text_index_get_by_any_token(
-        &self,
-        tokens: &[&str],
-        limit: NonZeroUsize,
-    ) -> StorageResult<Vec<TextMatch>> {
-        StorageRead::text_index_get_by_any_token(&self.inner, tokens, limit)
+    fn text_index_get_by_any_token(&self, tokens: &[&str]) -> StorageResult<Vec<TextMatch>> {
+        StorageReader::text_index_get_by_any_token(&self.inner, tokens)
     }
 
     fn vector_keys_get_by_search_hash(
@@ -910,7 +906,7 @@ impl StorageRead for Reads {
         expected: &Sha256,
         search_hash: &Sha256,
     ) -> StorageResult<VectorOutcome<Option<Vec<f32>>>> {
-        StorageRead::vector_keys_get_by_search_hash(&self.inner, expected, search_hash)
+        StorageReader::vector_keys_get_by_search_hash(&self.inner, expected, search_hash)
     }
 
     fn vector_index_get_by_vector(
@@ -918,9 +914,8 @@ impl StorageRead for Reads {
         expected: &Sha256,
         query: &[f32],
         dimensions: usize,
-        limit: NonZeroUsize,
     ) -> StorageResult<VectorOutcome<Vec<VectorMatch>>> {
-        StorageRead::vector_index_get_by_vector(&self.inner, expected, query, dimensions, limit)
+        StorageReader::vector_index_get_by_vector(&self.inner, expected, query, dimensions)
     }
 
     fn embed_failures_get_by_search_hash(
@@ -928,24 +923,24 @@ impl StorageRead for Reads {
         expected: &Sha256,
         search_hash: &Sha256,
     ) -> StorageResult<VectorOutcome<Option<EmbeddingFailure>>> {
-        StorageRead::embed_failures_get_by_search_hash(&self.inner, expected, search_hash)
+        StorageReader::embed_failures_get_by_search_hash(&self.inner, expected, search_hash)
     }
 
     fn query_error_get_by_id(&self) -> StorageResult<Option<QueryError>> {
         self.observations.borrow_mut().push("query_error");
-        StorageRead::query_error_get_by_id(&self.inner)
+        StorageReader::query_error_get_by_id(&self.inner)
     }
 
     fn project_get_by_id(&self) -> StorageResult<u64> {
-        StorageRead::project_get_by_id(&self.inner)
+        StorageReader::project_get_by_id(&self.inner)
     }
 
     fn meta_get_by_id(&self) -> StorageResult<Option<Sha256>> {
-        StorageRead::meta_get_by_id(&self.inner)
+        StorageReader::meta_get_by_id(&self.inner)
     }
 }
 
-impl crate::service::GraphRead for Reads {
+impl crate::service::GraphReader for Reads {
     delegate_graph_reads!();
 }
 
@@ -1133,7 +1128,7 @@ mod storage_status {
         domain::Sha256,
         open_status_storage,
         service::{
-            CacheDatabase, StorageError, StorageErrorKind, StorageRead, TransactionError,
+            CacheDatabase, StorageError, StorageErrorKind, StorageReader, TransactionError,
             VectorDatabase, VectorOutcome,
         },
         storage::get_current,

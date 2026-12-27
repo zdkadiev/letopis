@@ -4,7 +4,7 @@ use super::{
     DiffReport, DiffRequest, DiffSource, DiffSourceState, DocumentError, FileErrorKind, FileReader,
     GitRevisionError, GitRevisions, KnowledgeMetadata, NodeMetadata, Refresher, ResolvedRevision,
     SnapshotError, SnapshotErrorKind, SnapshotFileContent, SnapshotState, SourceDiffer,
-    StorageError, StorageRead, TransactionError, VerifiedGitSnapshots,
+    StorageError, StorageReader, TransactionError, VerifiedGitSnapshots,
 };
 use crate::domain::{
     CommitOid, Edge, EdgeTarget, KnowledgeId, LocalSource, RepoPath, Sha256, SourceChange,
@@ -24,15 +24,15 @@ const KNOWLEDGE_NOT_FOUND_MESSAGE: &str = "knowledge element not found";
 /// Compares current knowledge bindings against pinned Git trees and captured files.
 pub(crate) struct DiffService<C> {
     /// Publishes the current corpus before its bindings are read.
-    pub(crate) refresher: Box<dyn Refresher>,
+    refresher: Box<dyn Refresher>,
     /// Shares the corpus cache with the refresher.
-    pub(crate) cache: Rc<C>,
+    cache: Rc<C>,
     /// Resolves commit names and checks ancestry in the local repository.
-    pub(crate) revisions: Box<dyn GitRevisions>,
+    revisions: Box<dyn GitRevisions>,
     /// Verifies and reads the Git trees used as comparison inputs.
-    pub(crate) snapshots: Box<dyn VerifiedGitSnapshots>,
+    snapshots: Box<dyn VerifiedGitSnapshots>,
     /// Captures source files within the current worktree.
-    pub(crate) file_reader: Box<dyn FileReader>,
+    file_reader: Box<dyn FileReader>,
 }
 
 struct Comparison {
@@ -57,6 +57,24 @@ enum SourceFile {
 struct Findings {
     elements_by_id: BTreeMap<KnowledgeId, DiffElement>,
     problems_by_id_and_target: BTreeMap<(KnowledgeId, SourceUri), CommandProblem>,
+}
+
+impl<C> DiffService<C> {
+    pub(crate) fn new(
+        refresher: Box<dyn Refresher>,
+        cache: Rc<C>,
+        revisions: Box<dyn GitRevisions>,
+        snapshots: Box<dyn VerifiedGitSnapshots>,
+        file_reader: Box<dyn FileReader>,
+    ) -> Self {
+        Self {
+            refresher,
+            cache,
+            revisions,
+            snapshots,
+            file_reader,
+        }
+    }
 }
 
 impl<C> fmt::Debug for DiffService<C> {
@@ -178,15 +196,15 @@ impl<C: CacheDatabase> DiffService<C> {
         &self,
         ids: &BTreeSet<KnowledgeId>,
     ) -> CommandResult<BTreeMap<KnowledgeId, KnowledgeMetadata>> {
-        let storage: &dyn StorageRead = self.cache.as_ref();
+        let storage_reader: &dyn StorageReader = self.cache.as_ref();
         let nodes = if ids.is_empty() {
-            storage
+            storage_reader
                 .nodes_get()
                 .map_err(map_storage_error_to_command_error)?
         } else {
             let mut selected = Vec::with_capacity(ids.len());
             for id in ids {
-                let node = storage
+                let node = storage_reader
                     .nodes_get_by_uri(&EdgeTarget::Knowledge(id.clone()))
                     .map_err(map_storage_error_to_command_error)?
                     .ok_or_else(|| {

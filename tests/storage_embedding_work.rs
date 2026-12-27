@@ -1,7 +1,7 @@
 use crate::support::get_current;
 use letopis::service::StorageError;
 use letopis::service::TransactionError;
-use letopis::service::{CacheDatabase, StorageRead, VectorDatabase};
+use letopis::service::{CacheDatabase, StorageReader, VectorDatabase};
 use support::{Databases, open_storage};
 #[path = "support/storage.rs"]
 mod support;

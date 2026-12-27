@@ -4,7 +4,7 @@ use crate::{
     support::documents::{DocumentRepo, State, build_whole},
 };
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead, VectorDatabase};
+use letopis::service::{CacheDatabase, StorageReader, VectorDatabase};
 use letopis::{
     domain::{RepoPath, Sha256},
     markdown::file_parse,

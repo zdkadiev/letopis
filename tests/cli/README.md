@@ -41,7 +41,9 @@ union. Handler responses are labelled separately from actual product outputs.
 `runtime.log` and `observers.json` retain the real socket observations for Task 3
 schedules; `locks.log` runs the Task 2 filesystem tests, including native flock
 exclusion and hardlink rejection. `product-drain.log` and `product-observations.json`
-retain actual product output, detached completion and foreground EOF observations.
+retain actual product output and process observations. The detached launch cases
+exercise the Rust library's explicit background runner through a fixture. The CLI
+never launches document embedding automatically.
 Both platforms first run `make verify` (debug checks, strict Rustdoc and release
 tests), including the merged document,
 filesystem, storage and provider regressions. Three ignored child entry helpers
@@ -118,7 +120,7 @@ for stem in ('cache', 'flow'):
     text = (fixture / (stem + '.md.in')).read_text().replace('__SOURCE_TREE__', tree)
     (repo / 'knowledge' / (stem + '.md')).write_text(text)
 response = subprocess.check_output([str(binary.resolve()), 'search'], cwd=repo, env=env,
-    input=b'{"query":"CacheScope","limit":10}')
+    input=b'{"queries":["CacheScope"],"limit":10}')
 print(json.dumps({'repository': str(repo), 'source_tree': tree,
                   'search': json.loads(response)}))
 PY
@@ -129,7 +131,7 @@ From the printed repository, pass `{"element_ids":["knowledge/cache.md",
 returned snapshot with `git show <snapshot>:knowledge/cache.md`; the source
 basis is read separately with `git show <source_tree>:src/cache.rs`.
 No model configuration is required for this FTS route. With a supported config,
-the existing `embed --drain` computes missing vectors through the real provider.
+run `letopis embed` to compute missing document vectors through the real provider.
 TK-14 automatic tests use a controlled loopback Ollama HTTP fixture.
 
 TK-15 should replace the fixed input set with its seeded target-scale corpus and
@@ -137,7 +139,7 @@ use this same foreground CLI loading route. This example does not establish
 100k-item loading speed, RAM use or a real model's quality.
 
 The runner records `thin-slice.log` and `thin-slice-responses.json`: seven required
-actual-product cases cover loading, inspection, detached completion, provider
+actual-product cases cover loading, inspection, explicit embedding, provider
 failure, invalid-file isolation/current rejection, and a text edit during HTTP.
 The collector rejects missing cases, invalid command schemas, wrong exits and
 wrong error classifications. The tests additionally observe source metadata and
@@ -145,10 +147,9 @@ persisted vectors through read-only APIs, never by seeding the projection.
 Crash/rollback coverage comes separately from the current private document-service
 process driver; this is not an actual-CLI crash checkpoint or a power-loss test.
 
-TK-14's initial portable agent reference is [skills/letopis/SKILL.md](../../skills/letopis/SKILL.md).
-It is supplied explicitly for the fresh-session smoke; installation/automatic
-discovery in every agent runtime is not claimed. Baseline without the skill and
-separate writer/reader sessions are retained alongside the acceptance evidence.
+The TK-14 smoke test explicitly supplied the [original agent guide](https://github.com/zdkadiev/letopis/blob/cd35b835b243177d8439a876f7ff36021f993521/skills/letopis/SKILL.md).
+Its acceptance evidence includes a baseline without the guide and separate
+writer and reader sessions.
 
 ```sh
 .artifacts/tk14/python-env/bin/python -B -m unittest discover -s tests/cli -p test_runner.py
@@ -168,9 +169,8 @@ real binary response. They check exact addressed hashes, duplicate normalization
 one retained Git tree, absent secret payloads, and whole-batch failure for a
 source whose last current declaration was removed. The collector requires the
 `inspect_mixed` and `inspect_removed` product receipts and validates each response
-against the selected InspectOutput success/error schema. The accepted guide is
-[skills/letopis/SKILL.md](../../skills/letopis/SKILL.md); TK-14's prior smoke
-and receipts remain historical evidence of its older guide.
+against the selected InspectOutput success/error schema. The
+[TK-24 guide](https://github.com/zdkadiev/letopis/blob/2b64ce9ab828b96314417728d11993cc75fd659c/skills/letopis/SKILL.md) documents the workflow used for that acceptance run.
 
 Run the deterministic no-provider workflow against a built binary. Use a new
 evidence directory, outside the source tree if it cannot be written there:
@@ -191,14 +191,16 @@ model quality, resource targets, handled cancellation or other platforms.
 ## TK-20 source-service handoff
 
 The 2026-10-25 [approved source contract](../../docs/superpowers/specs/2026-10-25-tk-20-source-identity-design.md)
-is implemented through `SourceReader` with the caller's pinned `StorageRead`.
+is implemented by `SourceService` through `SourceReader::get_source_by_uri`.
+The service uses its injected cache to join a compatible transaction or open
+a pinned read. `StorageReader` supplies the stored metadata within that scope.
 HTTP/HTTPS identities preserve original spelling/query/fragment and return unknown,
 unfetched bytes without network or local-file reads. Missing local bytes return
 `hash=None` and `SourceNotFound`; storage/unsafe-read failures remain typed errors.
 At the TK-20 checkpoint, source CLI inspect remained TK-24 work; the current
 mixed-inspect acceptance is above. Historical comparisons remained TK-21. No new CLI
 fields or source flags are exposed here. Existing `check` refresh can reconstruct
-the cache; CLI `reindex` is still pending.
+the cache. Run `index --full` for a full reparse.
 
 Existing caches require the explicit, quiescent cache-only rebuild described in
 [development guidance](../../docs/development.md#tk-20-явная-пересборка-кэша-при-обновлении).
@@ -210,12 +212,12 @@ Their service acceptance does not establish later CLI consumer behavior or G-1/G
 ## TK-25: full reindex
 
 The host/Linux runner includes `reindex_command`: full reparse of unchanged files,
-strict empty input and safe errors, invalid-owner preservation, actual Git checkout/reset
+strict input validation and safe errors, invalid-owner preservation, actual Git checkout/reset
 with changed contents/membership, observational status after cache deletion, vector reuse
 while embed.lock remains held, and author basis/index/HEAD preservation. Actual
-`PRODUCT_REINDEX` records are checked against the reindex command schema and retained
+`PRODUCT_REINDEX` records are checked against the `index` command schema and retained
 in `product-reindex-responses.json`; injected handler receipts cannot replace them.
-The transport collector also checks real reindex success and selective-input rejection.
+The transport collector checks that `index --full` accepts omitted or empty `paths` and rejects `paths: null` before initialization.
 
 Reindex process/SIGINT/WAL and late-error schedules run in the root library tests.
 These prove rollback under native signal death; the handled `cancelled` JSON protocol

@@ -1,6 +1,6 @@
 use crate::support::storage::get_current;
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead, VectorDatabase};
+use letopis::service::{CacheDatabase, StorageReader, VectorDatabase};
 mod support;
 #[path = "support/target_corpus.rs"]
 mod target_corpus;
@@ -85,16 +85,16 @@ fn partial_coverage_counts_current_and_missing_nodes_separately() {
 
 #[test]
 fn invalid_files_prevent_populated_even_when_current_nodes_are_covered() {
-    // Given
+    // Given: a valid document and an invalid file.
     let repo = ReadingRepo::new();
     repo.write_knowledge("a.md", "alpha");
     repo.write(
         "broken.md",
         b"<!-- letopis: {\"created_at\":-1} -->\nInvalid metadata",
     );
-    // When
-    let output = repo.invoke(&["search"], br#"{"query":"alpha","limit":1}"#);
-    // Then
+    // When: search refreshes the projection.
+    let output = repo.invoke(&["search"], br#"{"queries":["alpha"],"limit":1}"#);
+    // Then: the invalid file prevents a populated verdict despite full vector coverage.
     assert!(output.status.success(), "{output:?}");
     let config = configure_repo(&repo, 0);
     repo.seed_vectors(&config, &[("a.md", &[1., 0.])]);
@@ -497,7 +497,7 @@ fn build_pair(first: &str, second: &str) -> ReadingRepo {
     let repo = ReadingRepo::new();
     repo.write_knowledge("a.md", first);
     repo.write_knowledge("b.md", second);
-    let output = repo.invoke(&["search"], br#"{"query":"alpha","limit":1}"#);
+    let output = repo.invoke(&["search"], br#"{"queries":["alpha"],"limit":1}"#);
     assert!(output.status.success(), "{output:?}");
     configure_repo(&repo, 0);
     repo

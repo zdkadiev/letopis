@@ -19,8 +19,25 @@ from pathlib import Path
 
 METADATA = re.compile(r'^\s*<!--\s*letopis:')
 HEADING = re.compile(r'^(#{1,6})\s+(.*?)(?:\s*\{#([A-Za-z][A-Za-z0-9_-]*)\})?\s*$')
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 MAX_CONCEPT_FILES = 40
 MARKDOWN_EXTENSIONS = {'.md', '.markdown'}
+
+
+def get_markdown_lines(path):
+    """Mask fenced examples while retaining line offsets for the size audit."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    fence = None
+    for index, line in enumerate(lines):
+        match = FENCE.match(line)
+        if fence is None:
+            if not match or (match[1].startswith("`") and "`" in match[2]):
+                continue
+            fence = match[1]
+        elif match and match[1].startswith(fence) and not match[2].strip():
+            fence = None
+        lines[index] = ""
+    return lines
 
 
 def get_elements(path, lines):
@@ -64,10 +81,10 @@ def audit(root, element_lines, file_lines):
     concept_files_by_folder = Counter()
 
     for path in sorted(root.rglob('*')):
-        if path.suffix not in MARKDOWN_EXTENSIONS or not path.is_file():
+        if path.suffix not in MARKDOWN_EXTENSIONS or path.is_symlink() or not path.is_file():
             continue
         file_count += 1
-        lines = path.read_text(encoding='utf-8').splitlines()
+        lines = get_markdown_lines(path)
         elements, is_whole_file = get_elements(path, lines)
         if elements:
             concept_files_by_folder[str(path.parent)] += 1

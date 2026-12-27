@@ -1,5 +1,5 @@
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead};
+use letopis::service::{CacheDatabase, StorageReader};
 mod support;
 
 use letopis::{
@@ -215,9 +215,7 @@ fn assert_projection(repo: &ReadingRepo, revision: u64) {
                 .collect();
             assert_eq!(ids, ["a.md", "b.md"]);
             for (token, id) in [("AlphaToken", "a.md"), ("BravoToken", "b.md")] {
-                let matches = read
-                    .text_index_get_by_any_token(&[token], NonZeroUsize::new(100).unwrap())
-                    .unwrap();
+                let matches = read.text_index_get_by_any_token(&[token]).unwrap();
                 assert_eq!(matches.len(), 1);
                 assert_eq!(matches[0].id.as_str(), id);
             }
@@ -266,7 +264,7 @@ fn assert_retained_vectors(repo: &ReadingRepo, config: &EmbeddingConfig, hashes:
                 .zip(hashes)
                 .zip([FIRST_VECTOR, SECOND_VECTOR])
             {
-                let node = StorageRead::nodes_get_by_uri(
+                let node = StorageReader::nodes_get_by_uri(
                     read,
                     &EdgeTarget::Knowledge(KnowledgeId::parse(id).unwrap()),
                 )
@@ -298,7 +296,7 @@ fn get_search_hashes(repo: &ReadingRepo) -> Vec<Sha256> {
                 ["a.md", "b.md"]
                     .into_iter()
                     .map(|id| {
-                        let node = StorageRead::nodes_get_by_uri(
+                        let node = StorageReader::nodes_get_by_uri(
                             read,
                             &EdgeTarget::Knowledge(KnowledgeId::parse(id).unwrap()),
                         )

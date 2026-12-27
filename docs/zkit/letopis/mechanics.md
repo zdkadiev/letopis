@@ -134,7 +134,7 @@ reindex, затем check; fallback и автоматической миграц
 | stored (final) | — | — | — | одинаковые тексты делят вектор |
 | failed (final) | — | — | — | сбрасывается только сменой config или удалением vectors.db |
 
-Drain (`letopis embed --drain`, MC-5) обрабатывает один текст за раз и повторяет запрос работы после каждого шага, поэтому видит работу, опубликованную во время своего запуска; каждый устаревший текст пропускается не более одного раза за запуск, иначе drain зациклился бы (guard skip_once). Вычисление идёт вне write tx. Сбой после резервирования может потратить попытку без запроса; рестарт не обнуляет attempts. Ошибка подготовки входа, отказ авторизации и неверный вектор используют тот же конечный бюджет. Внешняя модель может получить повторный запрос после потери ответа, exactly-once не обещается. Когда работы нет, drain удаляет векторы и строки embed_failures, на search_hash которых не ссылается ни один узел, и завершается.
+Drain (`letopis embed`, MC-5) обрабатывает один текст за раз и повторяет запрос работы после каждого шага, поэтому видит работу, опубликованную во время своего запуска; каждый устаревший текст пропускается не более одного раза за запуск, иначе drain зациклился бы (guard skip_once). Вычисление идёт вне write tx. Сбой после резервирования может потратить попытку без запроса; рестарт не обнуляет attempts. Ошибка подготовки входа, отказ авторизации и неверный вектор используют тот же конечный бюджет. Внешняя модель может получить повторный запрос после потери ответа, exactly-once не обещается. Когда работы нет, drain удаляет векторы и строки embed_failures, на search_hash которых не ссылается ни один узел, и завершается.
 
 Векторы хранятся в `.letopis/vectors.db` ([D-92](decisions.md#D-92)), подключаемом через ATTACH: vector_keys(row_id, search_hash UNIQUE), vec1 vector_index с тем же rowid, meta(config_identity), embed_failures(search_hash PK, attempts, error). Удаление кэша не затрагивает vectors.db: после пересборки работа — только новые тексты. Удаление или повреждение vectors.db — полный пересчёт векторов и попыток без потери знаний. В выдачу попадают только векторы, соединённые с nodes.search_hash текущего read view.
 
@@ -161,9 +161,10 @@ HTTP/HTTPS — непрозрачные адреса: сохраняются н�
 и локального чтения; `hash=NULL`, lines отсутствуют, состояние `Unfetched`.
 Минимум `created_at` вычисляется по авторским timestamp знаний с эффективными
 external-ссылками. Невалидный referrer сохраняет последнюю валидную проекцию.
-Текущий SourceReader использует переданный pinned StorageRead, проверяет членство
-до I/O и наблюдает live bytes локального файла; не обновляет кэш и не возвращает
-source text. Недоступный файл/полный диапазон — SourceNotFound, инфраструктурная
+`SourceReader::get_source_by_uri` работает через переданный сервису `CacheDatabase`.
+В области `with_read_tx` сервис проверяет наличие источника через `StorageReader`
+до обращения к файловой системе. Он наблюдает текущие локальные байты,
+возвращает только метаданные и доступность, не обновляя индекс. Недоступный файл/полный диапазон — SourceNotFound, инфраструктурная
 ошибка — typed Result error. Исторические алгоритмы ниже уточнены реализованной границей TK-21.
 При upgrade старых URL нужна [явная пересборка производного кэша](../../development.md#tk-20-явная-пересборка-кэша-при-обновлении),
 с сохранением Markdown/Git/vectors/config/lock files; CLI reindex пока не реализован.
@@ -199,17 +200,13 @@ source_snapshot знания пишет агент в метаданные ([D-9
 
 Постоянного процесса нет ([D-94](decisions.md#D-94)). Каждый вызов CLI — отдельный процесс: открывает кэш и подключает `.letopis/vectors.db`, выполняет команду, пишет один JSON и завершается. Координация — две advisory-блокировки ядра (flock) на устойчивых файлах в `.letopis/` (права 0700/0600): index.lock — публикация и reindex (MC-2), embed.lock — drain embeddings. Файлы блокировок не удаляются; владение определяет только ядро и исчезает при завершении процесса, в том числе аварийном. Держатель записывает в файл блокировки свой PID после получения блокировки.
 
-| State | Event | Guard | Next state | Effects |
-|---|---|---|---|---|
-| command (initial) | finished | есть тексты без вектора (MC-3) | probing | попробовать try-lock embed.lock |
-| command | finished | работы нет | exited | — |
-| probing | try-lock busy | drain уже работает | exited | ничего не запускать |
-| probing | try-lock free | — | spawning | отпустить пробную блокировку; запустить `letopis embed --drain` отсоединённо (`libc::setsid`, fd 0/1/2 → /dev/null) |
-| spawning | drain started | — | exited | ответ команды не ждёт drain |
-| spawning | spawn failure / crash | — | exited | предупреждение в ответе; работу найдёт следующий вызов |
-| exited (final) | — | — | — | процесс завершён |
+По [D-110](decisions.md#D-110) ни одна команда CLI не запускает другой
+процесс для векторизации. `letopis embed` и совместимая форма `letopis embed --drain`
+выполняют MC-3 синхронно над опубликованным индексом. Вызов не обновляет
+состав документов. Граница `paths` предыдущего `index` на него не распространяется.
+Отдельный клиент библиотеки по-прежнему может явно вызвать `BackgroundRunner`.
 
-#### MC-5 — процесс drain
+#### MC-5 — выполнение embed
 
 | State | Event | Guard | Next state | Effects |
 |---|---|---|---|---|
@@ -221,7 +218,7 @@ source_snapshot знания пишет агент в метаданные ([D-9
 
 Гонка двух вызывающих процессов при запуске drain безопасна: лишний drain не получит embed.lock и сразу завершится. Блокировку определяет только ядро: наличие lock-файла или PID в нём ничего не значит (model_runtime.py, guard owner).
 
-**Отмена.** SIGINT отменяет собственный процесс (search, traverse, inspect, check, reindex); незафиксированная транзакция откатывается, частичного результата нет. Отмена обрабатывается (D-96): поток `signal-hook` принимает SIGINT, печатает единственный ответ ok:false/cancelled (once-guard на stdout: если результат уже напечатан, второй JSON не печатается) и завершает процесс с exit 1 в любой точке — SQL-шаг, ожидание flock, локальное чтение Git-объекта, HTTP. Незафиксированная транзакция SQLite откатывается как после сбоя (WAL, доказано TK-2), flock снимает ядро, оставленные git-объекты безвредны и чистятся как после сбоя; зафиксированная публикация остаётся (late SIGINT). InterruptHandle не используется. У отсоединённого drain обработчика нет: сигнал завершает его по умолчанию, ответа нет, attempts в embed_failures сохранены. Обработанный ответ во всех пяти командах, в том числе во время ожидания flock, git и HTTP, и ровно один JSON проверяет TK-29. Отмены чужого процесса по PID нет ([D-95](decisions.md#D-95)); status показывает PID держателя index.lock, и пользователь при необходимости завершает его средствами ОС.
+**Отмена.** SIGINT отменяет собственный процесс (search, traverse, inspect, check, reindex); незафиксированная транзакция откатывается, частичного результата нет. Отмена обрабатывается (D-96): поток `signal-hook` принимает SIGINT, печатает единственный ответ ok:false/cancelled (once-guard на stdout: если результат уже напечатан, второй JSON не печатается) и завершает процесс с exit 1 в любой точке — SQL-шаг, ожидание flock, локальное чтение Git-объекта, HTTP. Незафиксированная транзакция SQLite откатывается как после сбоя (WAL, доказано TK-2), flock снимает ядро, оставленные git-объекты безвредны и чистятся как после сбоя; зафиксированная публикация остаётся (late SIGINT). InterruptHandle не используется. У отдельной команды `embed` обработчика нет: сигнал завершает его по умолчанию, ответа нет, attempts в embed_failures сохранены. Обработанный ответ во всех пяти командах, в том числе во время ожидания flock, git и HTTP, и ровно один JSON проверяет TK-29. Отмены чужого процесса по PID нет ([D-95](decisions.md#D-95)); status показывает PID держателя index.lock, и пользователь при необходимости завершает его средствами ОС.
 
 Нет общего execution timeout в 1 секунду, TTL, lifecycle-команд, TCP API, IPC и process registry. Команды letopis не меняют корпус, поэтому потеря ответа безопасна: повтор вызова идемпотентен.
 
@@ -251,40 +248,72 @@ Filtered query failure и следующий фактический success по
 writer. Late provenance errors освобождают owned reader до drop сервиса.
 TK-28 UI, пилоты и gates этой проверкой не сертифицируются.
 
-Search/traverse после обнаружения изменений (MC-2) синхронизируют готовую конфигурацию через MC-3 до закрепления read view, затем открывают read-транзакцию ([D-102](decisions.md#D-102), порядок уточнён для TK-12 2026-10-23); BEGIN и первое чтение project.revision закрепляют один read snapshot кэша; vectors.db читается в той же транзакции. Конфигурация берётся из `.letopis/config.json` и принимается, только если её identity совпадает с meta.config_identity, иначе FTS-only. Query embedding вызывается напрямую с этой конфигурацией, без write lock; при ошибке выполняется один FTS-поиск с обычным успешным ответом без предупреждения, а ошибка записывается в единственную строку vec.query_error и видна только в status.problems; успешный query embedding её удаляет ([D-62](decisions.md#D-62)). Read view освобождается при результате/отмене/error.
+По [дизайну #123](../../superpowers/specs/2026-12-27-issue-123-multi-query-search-design.md)
+`search` принимает непустой массив `queries`. После проверки входа сервис один раз
+обновляет индекс и проверяет все запрошенные ревизии. Как и `traverse`, он
+синхронизирует конфигурацию по MC-3. По [I-8](contracts/I-8-read-view.md)
+основной поток фиксирует ревизию знаний и читает метаданные. Задачи получают
+отдельные чтения той же ревизии и могут видеть новые векторы параллельного вызова `embed`.
+Несовместимая конфигурация оставляет только текстовый поиск.
 
-Фильтры разных полей объединяются И, внутри списков — хотя бы одно совпадение; пустой/отсутствующий список одинаковы. Source и source_revision проверяются на одной привязке. По D-108 (2026-11-07) search использует L=min(limit или 100,100). SQL каждого канала возвращает до L знаний после joins, сортировки BM25/distance и ID tie-break; Rust получает не более 2L уникальных кандидатов. Свежие наблюдения и фильтры применяются внутри пула, затем eligible ranks/fusion и до L ссылок. Дозаполнения нет; вне SQL-пула candidate metadata/provenance не проверяются. Source не самостоятельный search text, но доступен inspect/traverse. Это заменяет прежний baseline полного перебора, а не сохраняет его full-corpus ranking. Внутреннее сканирование vec1 остаётся точным и может охватывать все векторы.
+Точные дубли после декодирования JSON участвуют один раз. Сервис обходит строки
+в порядке Rust `str::Ord`, сохраняя регистр и пробелы. Токены — непрерывные
+последовательности букв и цифр Unicode. Строку без токенов пропускаем без MATCH
+и обращения к провайдеру. Если таких строк весь массив, результат пуст.
+Задача строки получает узкий интерфейс `SearchIndexReader`. В одной транзакции
+она проверяет ревизию, читает текстовые совпадения и при наличии вектора
+запрашивает семантические. Метод `text_index_get_by_any_token` принимает
+литеральные токены.
+`CacheStorage` экранирует двойные кавычки, заключает каждый токен в кавычки,
+соединяет их через OR и передаёт выражение параметром MATCH. AND, OR и NEAR
+остаются словами. Источник доступен в inspect/traverse, отдельного поискового
+текста у него нет.
 
-FTS сортируется по bm25, vector — по cosine distance по `.letopis/vectors.db` с соединением vector_keys.search_hash = nodes.search_hash текущего read view (D-92); read view двух файлов не обязан быть одним снимком: векторы аддитивны и адресованы текстом, поэтому виден либо нет только готовый корректный вектор; ties по ID (лексикографически).
+Сервис запускает до двух задач одновременно через `futures::ThreadPool`.
+Каждая получает своё соединение с новой транзакцией чтения, проверяет ревизию
+и передаёт исходную строку доступной модели [X-2](contracts/X-2-embeddings.md).
+Затем она читает полный список FTS5 по BM25 и при наличии вектора полный список
+vec1 по косинусному расстоянию. Сбой провайдера исключает только соответствующий
+семантический список. Оба порядка возрастают, равенства разрешаются по ID.
+Соединение по `vector_keys.search_hash = nodes.search_hash` сохраняет разные
+знания с общим текстом. Основной поток принимает ответы через `join_all`
+в порядке запуска и обрабатывает их до следующей группы.
 
-По [D-109](decisions.md#D-109) `SearchService` выделяет из запроса непрерывные
-последовательности букв и цифр Unicode. Если токенов нет, сервис возвращает
-пустой список без MATCH и обращения к провайдеру. Провайдер получает исходную
-строку. Для поиска по любому слову сервис передаёт литеральные токены через
-`StorageRead::text_index_get_by_any_token`. Выражение FTS5 строит `CacheStorage`.
-Он экранирует двойные кавычки, заключает каждый токен в кавычки, соединяет их
-через OR и передаёт результат параметром MATCH. AND, OR и NEAR остаются словами.
+Ограничение [D-108](decisions.md#D-108) на кандидатов снято. Метрики проверяются
+до фильтрации, идентификаторы строк и хеши должны согласоваться при повторениях
+и загрузке метаданных. Разные фильтры объединяются по И, внутри списка достаточно
+одного совпадения. Пустой список равносилен отсутствию фильтра. Адрес и ревизия
+должны совпасть на одной привязке.
 
-После проверки метрик и метаданных и применения фильтров каждый канал сортируется
-по своей метрике и ID. Для каждого ID сохраняется первое вхождение, позиции
-нумеруются заново с единицы. Взвешенная сумма обратных рангов (Weighted RRF)
-добавляет `weight / (5 + rank)` за каждый канал, где есть ID. Вес FTS равен 0,425,
-вес векторов равен 1 − 0,425. Отсутствующий канал даёт ноль. Сортировка идёт
-по убыванию вычисленной оценки `f64` через `total_cmp`, только при точном
-равенстве — по возрастанию ID. Различия округления сохраняются. Применяется
-итоговый limit. Метрики и оценка остаются внутренними. Без векторов сохраняется
-порядок BM25. Конкретное качество токенизации и ранжирования проверяется P-1,
-языковых квот нет.
+С `needs_recheck` сервис проверяет ещё не встреченные ID каждого списка в порядке
+ID, сохраняя решение на всю команду. Так соседние разделы могут повторно
+использовать последний ограниченный по размеру разбор Markdown. Для каждого
+знания заново читаются байты и проверяются путь и хеш файла. При `true` нужен
+хотя бы один флаг, при `false` их не должно быть. Ссылка получает те же флаги,
+что прошли фильтр. Без `needs_recheck` свежесть проверяется только у победителей.
+Без фильтров полные метаданные и привязки тоже читаются только у победителей.
+Ошибка необходимого чтения или проверки прерывает команду независимо от позиции.
+
+В исходном порядке SQL первое допустимое вхождение каждого ID получает ранг
+от единицы в своём канале. По [D-109](decisions.md#D-109) сервис суммирует
+`weight / (5 + rank)` по всем строкам, сначала FTS с весом `0.425`, затем
+семантику с весом `1.0 - 0.425`. Отсутствующий вклад равен нулю. Итоговый
+порядок — убывание оценки `f64` через `total_cmp`, при точном равенстве
+возрастание ID. Предел `min(limit или 100, 100)` применяется один раз.
+Для U различных ID, максимальной длины списка M и ширины группы P требуется
+O(U + P × M) записей. Одновременно могут существовать два списка на задачу
+и рабочая память SQLite двух соединений. После закрытия чтений сервис публикует результат
+вычислений модели по [I-11](contracts/I-11-diagnostics.md).
 
 Traverse — BFS от уникальных ID; все старты проверяются до обхода, неизвестный ID отклоняет вызов. Рёбра к отсутствующей цели пропускаются; посещённые узлы повторно не расширяются, поэтому includes-цикл, о котором сообщает check, не зацикливает обход ([D-95](decisions.md#D-95)). Соседи упорядочены по (тип, ID цели); relations исключает includes, containment оставляет includes, both объединяет. Direction применяется отдельно: outgoing/incoming/both; includes также один шаг глубины. Посещённые ID возвращаются один раз, старты исключены, но расширяются. Depth=0 возвращает пустые элементы/рёбра. Limit ограничивает суммарные vertex/metavertex/source по X-1; edge_limit независимо ограничивает возвращённые фактически пройденные edges, не прекращает поиск элементов. При отсутствии edge_limit edges не включается. Рёбра добавляются только при фактическом рассмотрении перехода в допустимой глубине; альтернативный путь к уже посещённой вершине тоже пройден, но не дублирует элемент. Когда достигнут node limit, новые переходы не выполняются; никакого induced graph всех связей между результатами не строится.
 
-Уточнение TK-23: чистый domain Graph содержит выбранные identities/edges; GraphService выполняет инкрементальный BFS через object-safe GraphRead. FIFO использует компактные discovery IDs; visited/результат/optional edges ограничены starts и лимитами, плюс не более двух страниц по 32 neighbor records. Для incoming ID порядка — достигнутый сосед, тройка сохраняет исходную ориентацию. Strict per-direction keysets используют directional indexes, endpoint joins и filters до LIMIT. Прогретый refresh читает отдельный distinct набор source roots вместо metadata всех nodes. Bindings выбранного знания наблюдаются page→provenance→next page, не собираются целиком. Traversal не вызывает query embedding; readiness остаётся до единственного pin. Первоначальная/изменённая публикация, file/root sets, parsing и JSON не входят в обещание BFS bound. [Evidence, host/Linux native receipts и завершённые reviews](checks/TK-23/report.md).
+Уточнение TK-23: чистый domain Graph содержит выбранные identities/edges; GraphService выполняет инкрементальный BFS через объектно-безопасный интерфейс `GraphReader`. FIFO использует компактные discovery IDs; visited/результат/optional edges ограничены starts и лимитами, плюс не более двух страниц по 32 neighbor records. Для incoming ID порядка — достигнутый сосед, тройка сохраняет исходную ориентацию. Strict per-direction keysets используют directional indexes, endpoint joins и filters до LIMIT. Прогретый refresh читает отдельный distinct набор source roots вместо metadata всех nodes. Bindings выбранного знания наблюдаются page→provenance→next page, не собираются целиком. Traversal не вызывает query embedding; readiness остаётся до единственного pin. Первоначальная/изменённая публикация, file/root sets, parsing и JSON не входят в обещание BFS bound. [Evidence, host/Linux native receipts и завершённые reviews](checks/TK-23/report.md).
 
 Inspect пакетно получает у B-2 один Git snapshot текущих файлов для element_ids знаний и source ([D-93](decisions.md#D-93)); рёбра inspect не адресует. I-12 возвращает Map<ElementId, InspectedElement> с path/lines/hash; для знания кодек находит элемент в этом tree, для source берутся адресованные байты. Отсутствующий в текущем tree ID отклоняет всю группу, дубли выдаются один раз. Индексные stale координаты не подставляются. JSON содержит только метаданные/ссылки. Агент, которому нужен согласованный набор содержимого, читает все пути из этого же tree по [D-77](decisions.md#D-77).
 
 ### MC-7 — текущие проблемы и status
 
-Диагностика не хранится отдельно ([D-95](decisions.md#D-95)): status и check вычисляют текущие проблемы из данных одного read snapshot. Невалидный файл — files.valid=0 и files.error (path, причина; пишется в той же unit, что и строка files). Висячая ссылка — ребро, цель которого отсутствует в nodes (path источника, цель, тип). Includes-цикл — поиск в глубину по подграфу includes. Исчерпанные попытки embeddings — embed_failures с attempts ≥ 1+max_retries. Невалидный или нечитаемый config.json — проверка при вызове. Валидный disabled config даёт backlog=0/failed=0 и скрывает embed_failures/query_error, не удаляя их; после включения те же настройки снова показывают execution-проблемы. Проблема исчезает вместе с причиной; истории, active/owner, errors --clear и TTL нет, команда errors входит в status. Последняя ошибка query embedding — строка vec.query_error ([D-62](decisions.md#D-62)), пока следующий query embedding не пройдёт успешно. Ошибка запуска drain возвращается в ответе команды как предупреждение и не сохраняется. Текст файла не копируется; ключи окружения и HTTP Authorization никогда не сериализуются.
+Диагностика не хранится отдельно ([D-95](decisions.md#D-95)): status и check вычисляют текущие проблемы из данных одного read snapshot. Невалидный файл — files.valid=0 и files.error (path, причина; пишется в той же unit, что и строка files). Висячая ссылка — ребро, цель которого отсутствует в nodes (path источника, цель, тип). Includes-цикл — поиск в глубину по подграфу includes. Исчерпанные попытки embeddings — embed_failures с attempts ≥ 1+max_retries. Невалидный или нечитаемый config.json — проверка при вызове. Валидный disabled config даёт backlog=0/failed=0 и скрывает embed_failures/query_error, не удаляя их; после включения те же настройки снова показывают execution-проблемы. Проблема исчезает вместе с причиной; истории, active/owner, errors --clear и TTL нет, команда errors входит в status. Последняя ошибка query embedding — строка vec.query_error ([D-62](decisions.md#D-62)), до полного успеха вычислений следующей команды с попытками при той же identity ([I-11](contracts/I-11-diagnostics.md)). Ошибки запуска `embed` возвращаются в ответе на явный вызов. Текст файла не копируется; ключи окружения и HTTP Authorization никогда не сериализуются.
 
 Status наблюдает последнюю опубликованную ревизию одним read snapshot кэша и vectors.db: project.revision, текущие проблемы, различные текущие knowledge search_hash без usable vector (backlog, исключая failed) и с attempts ≥ 1+max_retries (failed). Shared hashes учитываются один раз; source, осиротевшие vector/failure строки и failures уже покрытых вектором хешей не считаются. При отсутствующей/невалидной конфигурации или несовпадающей закреплённой identity все текущие различные хеши — backlog, failed=0; vec.query_error остаётся видимым независимо от конфигурации. Переполнение и malformed persisted значения дают ошибку.
 
@@ -478,7 +507,7 @@ stage rename-ом перед удалением, освобождает свои
 Повторная очистка идемпотентна; ошибка одного stage сохраняет residual owner и не
 пропускает остальные ресурсы. Произвольный отказ filesystem может оставить residue;
 это не обещание recovery после power loss, не модель всех kernel interleavings и
-не гарантия для NFS. Detached drain сохраняет собственный жизненный цикл.
+не гарантия для NFS. Параллельный вызов `embed` сохраняет собственный жизненный цикл.
 
 Preflight/check/status наблюдают группы до 256 bindings; historical hashes
 кэшируются до 4096 записей только внутри observation operation, затем пересчитываются.
@@ -489,7 +518,7 @@ Current-object/delta buffers масштабируются с объектом; c
 
 ## Index CLI — issue #94 (2026-11-05)
 
-The explicit `index` command uses the existing synchronous Refresher publication pipeline. Default incremental publication retains roots, `--verify` audits effective snapshot closures, and `--full` reparses the selected owners and forces a revision bump while auditing closures. Optional JSON `paths` scope candidate observations and cached-owner removals at path-component boundaries; unselected owners remain untouched. Full graph/source-reference accounting and snapshot closure verification remain global. `check.paths` filters findings only. The former `reindex` CLI command is removed; use `index --full`. The index lock and background drain behavior are unchanged.
+The explicit `index` command uses the existing synchronous Refresher publication pipeline. Default incremental publication retains roots, `--verify` audits effective snapshot closures, and `--full` reparses the selected owners and forces a revision bump while auditing closures. Optional JSON `paths` scope candidate observations and cached-owner removals at path-component boundaries; unselected owners remain untouched. Full graph/source-reference accounting and snapshot closure verification remain global. `check.paths` filters findings only. The former `reindex` CLI command is removed; use `index --full`. The index lock is unchanged. Document vectors require an explicit `embed` call.
 
 ## Discovery observations — issue #97, 2026-11-06
 
@@ -510,7 +539,7 @@ edits after the last observation remain visible to the next invocation.
 
 A filtered owner is removed as in D-97; incoming references may become findings.
 External-source access and retained historical snapshot membership are separate.
-Config/status/init/drain do not refresh discovery; all refreshing commands and
+Config/status/init/embed do not refresh discovery; all refreshing commands and
 index modes share it, with existing index scope semantics. Discovery changes do
 not reset retained embedding state. See [acceptance](checks/issue-97/report.md).
 ## Tree validation reuse — issue #65 (2026-11-06)
@@ -534,7 +563,7 @@ of combined path/element-ID content. Edges and search text are released before
 retention. These are logical payload/entry budgets, not a total allocator/RSS cap.
 Missing, invalid and unmarked observations leave no reusable parse. Source reads,
 provenance and filter/error demand order remain unchanged within the SQL-selected
-pool. D-108 subsequently replaces complete-corpus ranking with bounded retrieval. The parser computes line coordinates with a monotonic byte/line cursor
+pool. D-108 introduced bounded retrieval, superseded by #123 in MC-6 above. The parser computes line coordinates with a monotonic byte/line cursor
 after disjoint element bounds are validated, preserving CRLF, Unicode and EOF
 coordinates without repeated prefix scans. See the
 [search experiment spec](../../superpowers/specs/2026-11-06-search-optimization-design.md).

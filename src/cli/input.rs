@@ -1,5 +1,5 @@
 use super::help::help_get_by_args;
-use super::{INDEX_FULL_FLAG, INDEX_VERIFY_FLAG};
+use super::{EMBED_DRAIN_FLAG, INDEX_FULL_FLAG, INDEX_VERIFY_FLAG};
 use crate::domain::{EdgeType, KnowledgeId, RepoPath, SourceUri, TreeOid, ValueError};
 use crate::service::{
     CommandError, CommandErrorKind, CommandResult, DiffRequest, ElementAddress, MAX_SEARCH_LIMIT,
@@ -29,7 +29,7 @@ pub(crate) enum Request {
     Inspect(Vec<ElementAddress>),
     Search(SearchRequest),
     Traverse(TraversalRequest),
-    Drain,
+    Embed,
     /// Plain-text help or version output, produced before any input is read.
     Help(String),
 }
@@ -78,7 +78,7 @@ struct InspectInput {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SearchInput {
-    query: String,
+    queries: Vec<String>,
     #[serde(default, deserialize_with = "non_null_option_deserialize")]
     limit: Option<u64>,
     #[serde(default, deserialize_with = "non_null_option_deserialize")]
@@ -218,7 +218,10 @@ pub(crate) fn request_parse(args: &[OsString], input: impl Read) -> CommandResul
         ["inspect"] => inspection_request_parse(input),
         ["search"] => search_request_parse(input).map(Request::Search),
         ["traverse"] => traversal_request_parse(input).map(Request::Traverse),
-        ["embed", "--drain"] => drain_request_parse(input),
+        ["embed"] | ["embed", EMBED_DRAIN_FLAG] => {
+            let _: EmptyInput = object_parse(input)?;
+            Ok(Request::Embed)
+        }
         _ => Err(CommandError::new(
             CommandErrorKind::InvalidRequest,
             INVALID_COMMAND_INPUT_MESSAGE,
@@ -380,11 +383,13 @@ fn search_request_parse(input: impl Read) -> CommandResult<SearchRequest> {
         .map(search_filters_parse)
         .transpose()?
         .unwrap_or_default();
-    Ok(SearchRequest {
+    let request = SearchRequest {
         filters,
-        query: dto.query,
+        queries: dto.queries,
         limit,
-    })
+    };
+    request.validate_queries()?;
+    Ok(request)
 }
 
 fn positive_limit_parse(value: u64) -> CommandResult<NonZeroUsize> {
@@ -451,24 +456,6 @@ where
     T::deserialize(&mut parser)
         .map(Some)
         .map_err(D::Error::custom)
-}
-
-fn drain_request_parse(mut input: impl Read) -> CommandResult<Request> {
-    let mut bytes = Vec::new();
-    input.read_to_end(&mut bytes).map_err(|cause| {
-        CommandError::new_with_cause(
-            CommandErrorKind::InvalidRequest,
-            "cannot read command input",
-            cause,
-        )
-    })?;
-    if !bytes
-        .iter()
-        .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
-    {
-        let _: EmptyInput = object_parse(&mut bytes.as_slice())?;
-    }
-    Ok(Request::Drain)
 }
 
 fn object_parse<T: DeserializeOwned>(mut input: impl Read) -> CommandResult<T> {

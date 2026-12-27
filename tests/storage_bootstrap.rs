@@ -1,7 +1,7 @@
 use letopis::service::StorageError;
 use letopis::service::StorageErrorKind;
 use letopis::service::TransactionError;
-use letopis::service::{CacheDatabase, StorageRead};
+use letopis::service::{CacheDatabase, StorageReader};
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 use std::{

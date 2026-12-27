@@ -1,7 +1,7 @@
 # Performance measurements and bottlenecks
 
 ## Check and status before historical range reuse {#check-status}
-<!-- letopis: {"created_at":1794000000,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
+<!-- letopis: {"created_at":1794000000,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 On 2026-11-06, check and status on the synthetic 100k corpus were sampled
 after tree-validation reuse. Historical snapshot hashing accounted for 66.11%
@@ -31,13 +31,15 @@ and failure-order constraints.
 [Issue 108 measurements](#historical-range-reuse-2026-11-10 "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#historical-range-reuse-2026-11-10")
 
 ## Search bottlenecks {#search}
-<!-- letopis: {"created_at":1794000000,"source_snapshot":"55e01a3c79ab0430582c7dd5603de7f9d70a5521"} -->
+<!-- letopis: {"created_at":1794000000,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 For the 2026-11-07 bounded hybrid search on 100k elements, Samply observed
 3,323 usable stacks and 1.537790 s CPU. Document refresh accounted for 44.846%,
 vector retrieval 37.263%, and eligibility 7.626% of sampled CPU. Inclusive scopes
-overlap. The measured code refreshed in `service/search.rs` and retrieved vec1
-results in `storage/vector.rs`. SQLite could scan the full vector collection.
+overlap. The measured build included uncommitted changes on `52ed491`.
+Its input hashes are in the product pin. SQLite could scan the full vector
+collection. The current service and storage links below identify where
+refresh and vec1 retrieval live today.
 
 An earlier flat/cos experiment found a native query speedup and near-parity on
 the complete CLI search. A different pre-bounding campaign measured
@@ -47,8 +49,9 @@ reuse. Each comparison applies to its own campaign.
 [Bounded search report](../../docs/zkit/letopis/checks/issue-65/bounded-search/report.md "letopis:type=external;path=docs/zkit/letopis/checks/issue-65/bounded-search/report.md")
 [Vector index experiment](../../docs/zkit/letopis/checks/issue-65/vector-index/report.md "letopis:type=external;path=docs/zkit/letopis/checks/issue-65/vector-index/report.md")
 [Markdown search experiment](../../docs/zkit/letopis/checks/issue-65/search-optimization/report.md "letopis:type=external;path=docs/zkit/letopis/checks/issue-65/search-optimization/report.md")
-[Search service](../../src/service/search.rs "letopis:type=external;path=src/service/search.rs")
-[Vector storage](../../src/storage/vector.rs "letopis:type=external;path=src/storage/vector.rs")
+[November product pin](../../docs/zkit/letopis/checks/issue-65/bounded-search/product/pin.json "letopis:type=external;path=docs/zkit/letopis/checks/issue-65/bounded-search/product/pin.json")
+[Current search service](../../src/service/search.rs "letopis:type=external;path=src/service/search.rs")
+[Current vector storage](../../src/storage/vector.rs "letopis:type=external;path=src/storage/vector.rs")
 
 [Native and whole-CLI vec1 measurements](../architecture/storage.md#vec1-measurements "letopis:type=related_to;path=letopis/architecture/storage.md#vec1-measurements")
 
@@ -70,7 +73,7 @@ Earlier 10k embeddings-disabled pre-optimization medians: traverse 0.106s, check
 [10k bounded hybrid](../../docs/zkit/letopis/checks/issue-65/2026-11-07-10k-hybrid/report.md "letopis:type=external;path=docs/zkit/letopis/checks/issue-65/2026-11-07-10k-hybrid/report.md")
 
 ## Optimization mechanisms {#optimizations}
-<!-- letopis: {"created_at":1794155240,"source_snapshot":"55e01a3c79ab0430582c7dd5603de7f9d70a5521"} -->
+<!-- letopis: {"created_at":1794155240,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 Five changes produced the measurements above; their campaigns are separate and
 must not be pooled.
@@ -94,10 +97,10 @@ count line breaks only over the new byte range. Search independently reuses one
 bounded successful `ParsedFile` when a binding's fresh capture has the same path
 and SHA-256; missing, invalid, unmarked or oversized observations clear it.
 [layout](../../src/markdown/parser.rs#L200-L237 "letopis:type=external;path=src/markdown/parser.rs#L200-L237")
-[parse reuse](../../src/service/search.rs#L295-L325 "letopis:type=external;path=src/service/search.rs#L295-L325")
+[parse reuse](../../src/service/search.rs#L589-L657 "letopis:type=external;path=src/service/search.rs#L589-L657")
 
 ## Retrieval optimizations {#retrieval-optimizations}
-<!-- letopis: {"created_at":1794155240,"source_snapshot":"55e01a3c79ab0430582c7dd5603de7f9d70a5521"} -->
+<!-- letopis: {"created_at":1794155240,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 **Vector index.** New databases build a packed exact flat/cos index. Preparation
 rebuilds any non-flat model in one immediate transaction, rechecks after taking
@@ -105,16 +108,34 @@ the writer and leaves read-only or query-only handles unchanged.
 [schema](../../src/storage/vectors.sql#L24-L25 "letopis:type=external;path=src/storage/vectors.sql#L24-L25")
 [preparation](../../src/storage/schema.rs "letopis:type=external;path=src/storage/schema.rs")
 
-**Bounded search.** The per-channel and final limit defaults to 100 and is capped
-at 100. Both FTS and vector SQL apply the bound after joins and deterministic
-ordering, before Rust decoding; filtering and fusion use only that union, with
-no refill.
+**Exact multi-query search.** The November D-108 SQL limit was retired on
+2026-12-27. A group of up to two queries can hold two full ordered lists
+per query. The coordinator consumes them in canonical order and retains
+one ranking entry per distinct ID. It sorts references and takes only the
+winners for link construction. The final limit defaults to 100 and is
+capped at 100. Native vec1 requests every vector key. Orphan keys yield no
+knowledge rows and shared vectors can yield several. Once joined rows exceed
+half the key count, storage reserves space for the full key count. Additional
+matches can still grow the list.
 [limit](../../src/service/types.rs#L21-L25 "letopis:type=external;path=src/service/types.rs#L21-L25")
-[service cap](../../src/service/search.rs#L109-L109 "letopis:type=external;path=src/service/search.rs#L109-L109")
-[text SQL](../../src/storage/cache.rs#L604-L643 "letopis:type=external;path=src/storage/cache.rs#L604-L643")
-[vector SQL](../../src/storage/vector.rs#L673-L712 "letopis:type=external;path=src/storage/vector.rs#L673-L712")
+[service cap](../../src/service/search.rs#L228-L228 "letopis:type=external;path=src/service/search.rs#L228-L228")
+[worker transaction](../../src/service/search.rs#L871-L926 "letopis:type=external;path=src/service/search.rs#L871-L926")
+[channel processing](../../src/service/search.rs#L257-L271 "letopis:type=external;path=src/service/search.rs#L257-L271")
+[final ordering and limit](../../src/service/search.rs#L320-L349 "letopis:type=external;path=src/service/search.rs#L320-L349")
+[text SQL](../../src/storage/cache.rs#L604-L628 "letopis:type=external;path=src/storage/cache.rs#L604-L628")
+[vector SQL](../../src/storage/vector.rs#L677-L733 "letopis:type=external;path=src/storage/vector.rs#L677-L733")
 
-[measurements](#measurements "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#measurements")
+**December 27 measurements.** On the 100k Ollama corpus with ten distinct
+strings and five final links, maximum CLI RSS fell from 158.7 MiB on
+`33bb4a7d` to 104.9 MiB on `eef28bdf` after the allocation change. Median
+time rose from 3.799 to 3.814 seconds across the two runs. All 15,746 CLI
+responses compared across builds retained the same ID order. These figures
+describe one Mac and exclude the model server's memory. Both runs predate
+the cancellation check at each query group boundary.
+[First run](../../docs/zkit/letopis/checks/issue-123/report.md "letopis:type=external;path=docs/zkit/letopis/checks/issue-123/report.md")
+[Final run](../../docs/zkit/letopis/checks/issue-123/final-report.md "letopis:type=external;path=docs/zkit/letopis/checks/issue-123/final-report.md")
+
+[November measurements](#measurements "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#measurements")
 
 ## Ignore-directory pruning {#ignore-pruning}
 <!-- letopis: {"created_at":1794251269,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
@@ -135,7 +156,7 @@ samples, not the controlled campaigns above, and are not pooled with them.
 [Discovery measurements and search](performance-bottlenecks.md#search "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#search")
 
 ## November 10 command profiles and refresh candidate {#command-profiles-2026-11-10}
-<!-- letopis: {"created_at":1794260240,"source_snapshot":"49d62108051d70f2c7a2ef1e33d1d368887ea9b8"} -->
+<!-- letopis: {"created_at":1794260240,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 On 2026-11-10, an optimized build of commit `cc9a021` was measured on macOS
 with a synthetic 10,000-element corpus and embeddings disabled. Unprofiled
@@ -170,11 +191,11 @@ Raw captures and receipts are local ignored artifacts under
 [Source reference reconciliation](../../src/service/document_refresher.rs "letopis:type=external;path=src/service/document_refresher.rs")
 [Source provenance](../../src/service/provenance.rs "letopis:type=external;path=src/service/provenance.rs")
 [Git operations](../../src/git/repository.rs "letopis:type=external;path=src/git/repository.rs")
-[Scenario definitions](../../tests/performance/scenarios.py "letopis:type=external;path=tests/performance/scenarios.py")
+[Current scenario definitions](../../tests/performance/scenarios.py "letopis:type=external;path=tests/performance/scenarios.py")
 [Earlier check and status findings](performance-bottlenecks.md#check-status "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#check-status")
 
 ## Historical range reuse after issue 108 {#historical-range-reuse-2026-11-10}
-<!-- letopis: {"created_at":1794274714,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
+<!-- letopis: {"created_at":1794274714,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
 
 The issue 108 candidate `557d8ef` was measured on synthetic embeddings-disabled
 shared-source corpora. Three alternating pairs measured check/status medians
@@ -207,8 +228,8 @@ and different paths/tree shape, so its success does not erase that limitation.
 
 [Measured results](../../docs/zkit/letopis/checks/issue-108/report.md#L1-L77 "letopis:type=external;path=docs/zkit/letopis/checks/issue-108/report.md#L1-L77")
 [Batch provenance](../../src/service/provenance.rs "letopis:type=external;path=src/service/provenance.rs")
-[Diagnostic batch size](../../src/service/mod.rs#L24-L24 "letopis:type=external;path=src/service/mod.rs#L24-L24")
-[Batch ownership](../../src/service/utils.rs#L310-L335 "letopis:type=external;path=src/service/utils.rs#L310-L335")
+[Diagnostic batch size](../../src/service/mod.rs#L26-L26 "letopis:type=external;path=src/service/mod.rs#L26-L26")
+[Batch ownership](../../src/service/utils.rs#L377-L402 "letopis:type=external;path=src/service/utils.rs#L377-L402")
 [Earlier findings](performance-bottlenecks.md#check-status "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#check-status")
 
 ## November 17 profiling method and build identity {#profiling-method-2026-11-17}
@@ -359,7 +380,7 @@ cold/warm equivalence, tail-percentile estimates or production capacity limits.
 [Publication hypothesis](#graph-publication-2026-11-17 "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#graph-publication-2026-11-17")
 
 ## Remaining status and check bottleneck at 100k {#check-status-2026-11-17}
-<!-- letopis: {"created_at":1794952486,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
+<!-- letopis: {"created_at":1794952486,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 At the measured 0.3.1 revision, status/check consumed approximately ten
 CPU-seconds and 370 MiB RSS at 100k, not merely ten seconds waiting on disk.
@@ -399,14 +420,14 @@ later addressed this path; current results are in
 remain the pre-optimization baseline.
 
 [CPU findings](../../docs/research/Letopis%20comprehensive%20performance%20profiling.md#sampled-bottlenecks-and-code-locations "letopis:type=external;path=docs/research/Letopis comprehensive performance profiling.md")
-[Shared diagnostics](../../src/service/utils.rs#L290-L358 "letopis:type=external;path=src/service/utils.rs#L290-L358")
-[Provenance contract](../../src/service/mod.rs#L721-L784 "letopis:type=external;path=src/service/mod.rs#L721-L784")
+[Shared diagnostics](../../src/service/utils.rs#L357-L425 "letopis:type=external;path=src/service/utils.rs#L357-L425")
+[Provenance contract](../../src/service/mod.rs#L727-L790 "letopis:type=external;path=src/service/mod.rs#L727-L790")
 [Confined capture](../../src/filesystem/local.rs#L560-L704 "letopis:type=external;path=src/filesystem/local.rs#L560-L704")
 [Root identity check](../../src/filesystem/local.rs#L1223-L1232 "letopis:type=external;path=src/filesystem/local.rs#L1223-L1232")
 [Prior historical reuse](#historical-range-reuse-2026-11-10 "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#historical-range-reuse-2026-11-10")
 
 ## Full-index graph publication bottleneck {#graph-publication-2026-11-17}
-<!-- letopis: {"created_at":1794952486,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
+<!-- letopis: {"created_at":1794952486,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 The complete 100k symbolized full-index capture contained 183,971 usable stacks
 and 177.888334 s observed CPU; sampler-wrapper elapsed was 185.133 s.
@@ -448,9 +469,9 @@ in [the November CLI campaign](#cli-optimization-2026-11). The measurements
 above remain the pre-optimization baseline.
 
 [Publication profile results](../../docs/research/Letopis%20comprehensive%20performance%20profiling.md#sampled-bottlenecks-and-code-locations "letopis:type=external;path=docs/research/Letopis comprehensive performance profiling.md")
-[Publication loop](../../src/service/document_refresher.rs#L370-L432 "letopis:type=external;path=src/service/document_refresher.rs#L370-L432")
-[Graph scans](../../src/service/document_refresher.rs#L982-L1014 "letopis:type=external;path=src/service/document_refresher.rs#L982-L1014")
-[Source publication](../../src/service/document_refresher.rs#L751-L845 "letopis:type=external;path=src/service/document_refresher.rs#L751-L845")
+[Publication loop](../../src/service/document_refresher.rs#L391-L453 "letopis:type=external;path=src/service/document_refresher.rs#L391-L453")
+[Graph scans](../../src/service/document_refresher.rs#L1003-L1035 "letopis:type=external;path=src/service/document_refresher.rs#L1003-L1035")
+[Source publication](../../src/service/document_refresher.rs#L772-L866 "letopis:type=external;path=src/service/document_refresher.rs#L772-L866")
 
 ## Inspect writes and unchanged-query overhead {#inspect-change-detection-2026-11-17}
 <!-- letopis: {"created_at":1794952486,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
@@ -602,7 +623,7 @@ They were independent invocations, not exact paired-accounting equivalence.
 [Graph materialization](../../src/service/graph_diagnostics.rs "letopis:type=external;path=src/service/graph_diagnostics.rs")
 
 ## Profiling reproduction and retained evidence {#profiling-reproduction-2026-11-17}
-<!-- letopis: {"created_at":1794952486,"source_snapshot":"49d62108051d70f2c7a2ef1e33d1d368887ea9b8"} -->
+<!-- letopis: {"created_at":1794952486,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
 
 The final report is `docs/research/Letopis comprehensive performance profiling.md`;
 intermediate notes and raw receipts remain local under
@@ -642,7 +663,7 @@ Validate source/binary/config/fixture identity and command results before timing
 
 [Reproduction and retained evidence](../../docs/research/Letopis%20comprehensive%20performance%20profiling.md#reproduction-and-retained-evidence "letopis:type=external;path=docs/research/Letopis comprehensive performance profiling.md")
 [Tracked runner](../../tests/performance/run.py "letopis:type=external;path=tests/performance/run.py")
-[Fixture and build contracts](../../tests/performance/scenarios.py "letopis:type=external;path=tests/performance/scenarios.py")
+[Current fixture and search request definitions](../../tests/performance/scenarios.py "letopis:type=external;path=tests/performance/scenarios.py")
 
 ## Profiling verification, limitations and optimization follow-ups {#profiling-followups-2026-11-18}
 <!-- letopis: {"created_at":1794952486,"source_snapshot":"74cb6deb2991a61e70cd572f72fb95db3b92643c"} -->
@@ -686,9 +707,10 @@ mutation-checked correctness tests and run `make verify` for Rust changes.
 [Validation results and limits](../../docs/research/Letopis%20comprehensive%20performance%20profiling.md#limitations-and-validation "letopis:type=external;path=docs/research/Letopis comprehensive performance profiling.md")
 
 ## November 2026 CLI optimization campaign {#cli-optimization-2026-11}
-<!-- letopis: {"created_at":1796076020,"source_snapshot":"55e01a3c79ab0430582c7dd5603de7f9d70a5521"} -->
+<!-- letopis: {"created_at":1796076020,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
-The November 2026 performance branch measured initialized synthetic corpora
+The November 2026 performance branch compared baseline `ba9425b` with
+confirmed build `6f90ad5`. It measured initialized synthetic corpora
 with embeddings disabled and fresh CLI processes. The 60, 10k and 100k
 compare runs use five alternating pairs and report paired medians; the 100k
 first-publication, full-index and one-file-edit observations are single runs.
@@ -752,6 +774,7 @@ and cut another roughly 60 MiB. The four diagnostics changes together changed
 100k status from 4.025 to 3.188 s (20.6%) and check from 4.154 to 3.305 s
 (20.4%).
 
+[November build identities](../../docs/research/cli-optimization/builds.json "letopis:type=external;path=docs/research/cli-optimization/builds.json")
 [CLI optimization results](../../docs/research/cli-optimization/README.md "letopis:type=external;path=docs/research/cli-optimization/README.md")
 [Diagnostics staged measurements](../../docs/research/cli-optimization/diagnostics/README.md "letopis:type=external;path=docs/research/cli-optimization/diagnostics/README.md")
 [Publication report](../../docs/research/cli-optimization/publication/report.md "letopis:type=external;path=docs/research/cli-optimization/publication/report.md")

@@ -28,7 +28,7 @@ class OwnershipTests(unittest.TestCase):
                 with start_provider(root / "provider") as provider, FixtureProcesses(binary, root / "owned") as owner:
                     configure_provider(repository, provider.url, True)
                     with embed_lease(repository):
-                        invoke_cli(binary, repository, {"args": ["search"], "request": {"query": "", "limit": 1}})
+                        invoke_cli(binary, repository, {"args": ["search"], "request": {"queries": ["!!!"], "limit": 1}})
                     provider.arm_barrier()
                     child = subprocess.Popen([str(owner.get_executable()), "embed", "--drain"], cwd=repository,
                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)

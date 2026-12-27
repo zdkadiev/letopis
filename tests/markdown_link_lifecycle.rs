@@ -1,7 +1,6 @@
 use crate::support::storage::get_current;
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead, VectorDatabase};
-use std::num::NonZeroUsize;
+use letopis::service::{CacheDatabase, StorageReader, VectorDatabase};
 mod support;
 
 use letopis::{
@@ -10,10 +9,8 @@ use letopis::{
         SourceUri, TreeOid,
     },
     markdown::file_parse,
-    open_filesystem,
     service::{
-        EmbeddingFailure, FileLocker, FileRow, KnowledgeMetadata, NodeMetadata, SourceMetadata,
-        VectorOutcome,
+        EmbeddingFailure, FileRow, KnowledgeMetadata, NodeMetadata, SourceMetadata, VectorOutcome,
     },
 };
 use serde_json::{Value, json};
@@ -130,9 +127,7 @@ fn legacy_titles_never_publish_into_a_fresh_cache() {
     assert!(
         storage
             .cache
-            .with_read_tx(|| storage
-                .cache
-                .text_index_get_by_any_token(&["new", "old"], NonZeroUsize::new(100).unwrap()))
+            .with_read_tx(|| storage.cache.text_index_get_by_any_token(&["new", "old"]))
             .unwrap()
             .is_empty()
     );
@@ -187,10 +182,6 @@ fn reindex_reparses_unchanged_pre_upgrade_rows() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keep the sequential transaction scenario and its assertions together"
-)]
 fn link_syntax_migration_reuses_vectors_and_preserves_source_basis() {
     // Given: literal old cache data and a real verified source tree, without an old parser.
     let repo = ReadingRepo::new();
@@ -206,11 +197,6 @@ fn link_syntax_migration_reuses_vectors_and_preserves_source_basis() {
     let identity = Sha256::parse(CONFIG_IDENTITY).unwrap();
     repo.seed_vectors(&config, &[("note.md", &[1.0, 0.0, 0.0])]);
     seed_failure(&repo, &identity);
-    let files = open_filesystem(repo.get_root()).unwrap();
-    let _lock = files
-        .lock_try_acquire_by_path(std::path::Path::new(".letopis/embed.lock"))
-        .unwrap()
-        .unwrap();
     let vectors = fs::read(repo.get_root().join(".letopis/vectors.db")).unwrap();
     // When: only destination/title syntax changes and the actual CLI rebuilds.
     repo.write("note.md", NEW_NOTE.as_bytes());
@@ -225,40 +211,26 @@ fn link_syntax_migration_reuses_vectors_and_preserves_source_basis() {
     assert_ne!(migrated.hash, original.hash);
     assert_eq!(get_git_source(&repo, &basis), SOURCE_BYTES);
     let storage = repo.open_storage();
+    let failure_hash = Sha256::parse(FAILURE_HASH).unwrap();
+    let expected_failure = EmbeddingFailure {
+        search_hash: failure_hash,
+        attempts: 1,
+        error: Some("preserved failure sentinel".into()),
+    };
     storage
         .cache
         .with_read_tx(|| {
-            let read = &storage.cache;
-            assert_eq!(read.meta_get_by_id().unwrap(), Some(identity));
-            assert_eq!(
-                read.vector_keys_get_by_search_hash(&identity, &migrated.search_hash)
-                    .unwrap(),
-                VectorOutcome::Current(Some(vec![1.0, 0.0, 0.0]))
-            );
-            assert_eq!(
-                read.embed_failures_get_by_search_hash(
-                    &identity,
-                    &Sha256::parse(FAILURE_HASH).unwrap()
-                )
-                .unwrap(),
-                VectorOutcome::Current(Some(EmbeddingFailure {
-                    search_hash: Sha256::parse(FAILURE_HASH).unwrap(),
-                    attempts: 1,
-                    error: Some("preserved failure sentinel".into())
-                }))
-            );
-            assert_eq!(
-                read.text_index_get_by_any_token(&["StableToken"], NonZeroUsize::new(100).unwrap())
-                    .unwrap()[0]
-                    .id
-                    .as_str(),
-                "note.md"
-            );
-
+            let cache = &storage.cache;
+            assert_eq!(cache.meta_get_by_id()?, Some(identity));
+            let vector = cache.vector_keys_get_by_search_hash(&identity, &migrated.search_hash)?;
+            assert_eq!(vector, VectorOutcome::Current(Some(vec![1.0, 0.0, 0.0])));
+            let failure = cache.embed_failures_get_by_search_hash(&identity, &failure_hash)?;
+            assert_eq!(failure, VectorOutcome::Current(Some(expected_failure)));
+            let hits = cache.text_index_get_by_any_token(&["StableToken"])?;
+            assert_eq!(hits[0].id.as_str(), "note.md");
             Ok::<_, StorageError>(())
         })
         .unwrap();
-
     assert_eq!(
         fs::read(repo.get_root().join(".letopis/vectors.db")).unwrap(),
         vectors

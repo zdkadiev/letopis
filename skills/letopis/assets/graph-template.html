@@ -1,0 +1,492 @@
+<title>Letopis Knowledge Graph</title>
+<style>
+  :root{
+    --bg:#f4f5ef; --panel:#ffffff; --panel-2:#eceee5; --line:#c9cdc2;
+    --fg:#171a15; --muted:#4f554c; --accent:#2f6b4f; --accent-dim:#9dbfa9;
+    --dots:rgba(20,30,20,.10); --legend-bg:rgba(255,255,255,.88);
+    --shadow:0 12px 40px rgba(20,30,20,.18); color-scheme:light;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --bg:#0e100d; --panel:#171a15; --panel-2:#1d211b; --line:#333a31;
+      --fg:#eef0e8; --muted:#aab3a4; --accent:#8ec9a0; --accent-dim:#3f5c49;
+      --dots:rgba(255,255,255,.06); --legend-bg:rgba(14,16,13,.88);
+      --shadow:0 12px 40px rgba(0,0,0,.5); color-scheme:dark;
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#0e100d; --panel:#171a15; --panel-2:#1d211b; --line:#333a31;
+    --fg:#eef0e8; --muted:#aab3a4; --accent:#8ec9a0; --accent-dim:#3f5c49;
+    --dots:rgba(255,255,255,.06); --legend-bg:rgba(14,16,13,.88);
+    --shadow:0 12px 40px rgba(0,0,0,.5); color-scheme:dark;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 ui-sans-serif,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+  #app{height:100%;display:grid;grid-template-rows:auto auto 1fr}
+  .top{padding:18px 20px 10px;border-bottom:1px solid var(--line)}
+  .brand{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
+  h1{margin:4px 0 0;font-size:22px;font-weight:600;letter-spacing:-.01em}
+  .stats{margin-top:4px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--muted)}
+  .toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--panel)}
+  #q{flex:1 1 260px;min-width:200px;background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--fg);padding:8px 11px;font:inherit;outline:none}
+  #q:focus{border-color:var(--accent-dim);box-shadow:0 0 0 2px rgba(142,201,160,.12)}
+  .btns{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  button{background:var(--panel-2);border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:7px 11px;font:inherit;font-size:12px;cursor:pointer}
+  button:hover{border-color:var(--accent-dim)}
+  button:active{transform:translateY(1px)}
+  .chk{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer;user-select:none}
+  .chk input{accent-color:var(--accent)}
+  .stage{position:relative;min-height:0;overflow:hidden;background:
+    radial-gradient(circle at 1px 1px, var(--dots) 1px, transparent 1.6px) 0 0/26px 26px}
+  #net{position:absolute;inset:0}
+  .panel{position:absolute;top:14px;right:14px;bottom:14px;width:360px;max-width:calc(100% - 28px);
+    background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;overflow:auto;
+    box-shadow:var(--shadow);z-index:5}
+  .panel[hidden]{display:none}
+  .panel h2{margin:0 0 4px;font-size:16px;line-height:1.3}
+  .panel .kind{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:10px}
+  .panel dl{display:grid;grid-template-columns:88px 1fr;gap:6px 10px;margin:12px 0}
+  .panel dt{color:var(--muted);font-size:12px}
+  .panel dd{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;word-break:break-word}
+  .panel h3{margin:16px 0 6px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);font-weight:500}
+  .panel ul{margin:0;padding:0;list-style:none}
+  .panel li{padding:5px 0;border-bottom:1px solid var(--line);font-size:12px;display:flex;gap:8px;align-items:baseline}
+  .panel li:last-child{border-bottom:0}
+  .panel li .t{flex:0 0 auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;color:var(--muted)}
+  .panel li .l{min-width:0}
+  .legend{position:absolute;left:14px;bottom:14px;display:flex;flex-wrap:wrap;gap:6px 14px;max-width:calc(100% - 28px);
+    background:var(--legend-bg);border:1px solid var(--line);border-radius:10px;padding:9px 12px;z-index:4;backdrop-filter:blur(6px)}
+  .legend .it{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
+  .legend .dot{width:9px;height:9px;border-radius:50%}
+  .legend .sep{width:1px;height:16px;background:var(--line);margin:0 2px;align-self:center}
+  .legend .it svg{display:block;flex:0 0 auto}
+  .hint{position:absolute;right:14px;bottom:64px;font-size:11px;color:var(--muted);z-index:3;max-width:420px;text-align:right}
+  @media (max-width:1200px){ .hint{display:none} }
+  .hint.busy{color:var(--accent)}
+  .close{position:absolute;top:10px;right:10px;background:transparent;border:0;color:var(--muted);font-size:18px;cursor:pointer;padding:4px 6px}
+  .close:hover{color:var(--fg)}
+  @media (max-width:760px){
+    .panel{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-height:46%;}
+    .legend{display:none}
+    .hint{display:none}
+    h1{font-size:18px}
+  }
+</style>
+
+<div id="app">
+  <header class="top">
+    <div class="brand">letopis · граф знаний</div>
+    <h1>Элементы знаний</h1>
+    <div class="stats" id="stats"></div>
+  </header>
+
+  <div class="toolbar">
+    <input id="q" type="search" placeholder="Поиск по названию, файлу, ID…" autocomplete="off" spellcheck="false">
+    <div class="btns">
+      <button id="collapse">Свернуть коллекции</button>
+      <button id="expand">Развернуть</button>
+      <button id="fit">Вписать</button>
+      <button id="relayout" title="Пересчитать раскладку и заморозить">Разложить заново</button>
+      <label class="chk" title="Включить физику: узлы снова начнут двигаться"><input type="checkbox" id="phys"> физика</label>
+      <button id="theme" title="Переключить тему">Светлая тема</button>
+      <label class="chk"><input type="checkbox" id="onlyLinked" checked> только связанные</label>
+      <label class="chk"><input type="checkbox" id="chkIncludes" checked> includes</label>
+      <label class="chk"><input type="checkbox" id="chkRelated" checked> related_to</label>
+    </div>
+  </div>
+
+  <main class="stage">
+    <div id="net"></div>
+    <aside class="panel" id="panel" hidden>
+      <button class="close" id="closePanel" aria-label="Закрыть">×</button>
+      <div id="panelBody"></div>
+    </aside>
+    <div class="legend" id="legend"></div>
+    <div class="hint" id="hint">Клик — детали узла · двойной клик по кластеру — развернуть · колесо — зум</div>
+  </main>
+</div>
+
+<script src="vis-network.min.js"></script>
+<script id="graph-data" type="application/json">__DATA__</script>
+<script>
+(function(){
+  "use strict";
+  const DATA = JSON.parse(document.getElementById('graph-data').textContent);
+  const COLLECTIONS = [...new Set(DATA.nodes.map(n => n.collection))].sort();
+  const paletteByIndex = ['#5b8fd6', '#5fb98a', '#c9a26b', '#a98bdc',
+                          '#e0805f', '#5bc0cf', '#e0a458', '#9bbf5f'];
+  const COLORS = new Map(COLLECTIONS.map((name, i) => [name, paletteByIndex[i % paletteByIndex.length]]));
+
+  const PALETTES = {
+    dark:  {includes:'#6aa57c', related:'#f2ad63', contains:'#5b6854', border:'#0b0d0a', fileFont:'#0b0d0a'},
+    light: {includes:'#3f7a55', related:'#b06a24', contains:'#8a9384', border:'#ffffff', fileFont:'#10120f'}
+  };
+  let theme;
+  try {
+    const saved = localStorage.getItem('letopis-theme');
+    theme = (saved === 'dark' || saved === 'light')
+      ? saved
+      : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  } catch (e) {
+    theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  function palette(){ return PALETTES[theme]; }
+
+  const byId = new Map(DATA.nodes.map(n => [n.id, n]));
+  const fileCounts = new Map();
+  for (const n of DATA.nodes) if (n.kind === 'el') fileCounts.set(n.file, (fileCounts.get(n.file)||0)+1);
+
+  // Детерминированная стартовая раскладка: коллекции по кольцу, элементы внутри — по спирали.
+  // Координаты зависят только от id и коллекции, поэтому одинаковый корпус даёт одинаковый граф,
+  // а физика стартует не из случайных точек и не разъезжается между сборками.
+  function hashString(s){
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+    return h;
+  }
+  const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+  function layoutPositions(){
+    const ring = 900;
+    const pos = new Map();
+    COLLECTIONS.forEach((c, ci) => {
+      const a = (2 * Math.PI * ci) / Math.max(COLLECTIONS.length, 1);
+      const cx = Math.cos(a) * ring, cy = Math.sin(a) * ring;
+      const members = DATA.nodes.filter(n => n.collection === c)
+        .sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
+      members.forEach((n, i) => {
+        const ang = i * GOLDEN_ANGLE + (hashString(c) % 360) * Math.PI / 180;
+        const rad = 70 + 26 * Math.sqrt(i);
+        pos.set(n.id, { x: cx + Math.cos(ang) * rad, y: cy + Math.sin(ang) * rad });
+      });
+    });
+    return pos;
+  }
+  const POS = layoutPositions();
+  const knowledge = DATA.edges.filter(e => e.type !== 'contains');
+  const outAdj = new Map(), inAdj = new Map();
+  for (const e of knowledge){
+    if (!outAdj.has(e.from)) outAdj.set(e.from, []);
+    if (!inAdj.has(e.to)) inAdj.set(e.to, []);
+    outAdj.get(e.from).push(e); inAdj.get(e.to).push(e);
+  }
+
+  function fmt(n){ return n.toLocaleString('ru-RU'); }
+
+  document.getElementById('stats').textContent =
+    fmt(DATA.nodes.filter(n=>n.kind==='el').length) + ' элементов · ' +
+    fmt(DATA.nodes.filter(n=>n.kind==='file').length) + ' файлов · ' +
+    fmt(knowledge.length) + ' связей (' +
+    fmt(knowledge.filter(e=>e.type==='includes').length) + ' includes · ' +
+    fmt(knowledge.filter(e=>e.type==='related_to').length) + ' related_to)';
+
+  const hasVisibleElement = new Map();
+  function computeFileVisibility(){
+    hasVisibleElement.clear();
+    for (const n of DATA.nodes) if (n.kind==='el' && n.deg>0) hasVisibleElement.set(n.file, true);
+  }
+  computeFileVisibility();
+
+  const onlyLinked = document.getElementById('onlyLinked');
+  const chkIncludes = document.getElementById('chkIncludes');
+  const chkRelated = document.getElementById('chkRelated');
+
+  function nodeHidden(n){
+    if (n.kind === 'el') return onlyLinked.checked && n.deg === 0;
+    return onlyLinked.checked && !hasVisibleElement.get(n.file);
+  }
+  function edgeHidden(e){
+    if (e.type === 'includes') return !chkIncludes.checked;
+    if (e.type === 'related_to') return !chkRelated.checked;
+    return false;
+  }
+
+  function decorateNode(n){
+    const color = COLORS.get(n.collection);
+    const p = palette();
+    const at = POS.get(n.id) || {};
+    if (n.kind === 'file'){
+      const cnt = fileCounts.get(n.file) || 0;
+      return {
+        id:n.id, label:n.label, shape:'box', hidden:nodeHidden(n),
+        x:at.x, y:at.y,
+        size:16, borderWidth:2, margin:10,
+        color:{background:color, border:p.border, highlight:{background:color, border:'#ffffff'}},
+        font:{size:12, color:p.fileFont, face:'ui-monospace, SFMono-Regular, Menlo, monospace', bold:true},
+        title:n.file + '\nэлементов: ' + cnt
+      };
+    }
+    const size = 7 + Math.min(n.deg, 10) * 1.5;
+    return {
+      id:n.id, label:n.label, shape:'dot', hidden:nodeHidden(n),
+      x:at.x, y:at.y,
+      size:size, borderWidth:1.5,
+      color:{background:color, border:p.border, highlight:{background:'#ffffff', border:color}},
+      font:{size:0, color:p.border, face:'ui-monospace, SFMono-Regular, Menlo, monospace'},
+      title:n.label + '\n' + n.file
+    };
+  }
+  function decorateEdge(e){
+    const p = palette();
+    if (e.type === 'contains') return {
+      id:e.from+'|contains|'+e.to, from:e.from, to:e.to, hidden:false,
+      color:{color:p.contains, highlight:p.includes}, width:1.1,
+      dashes:{enabled:true, length:7, gap:6}, smooth:{type:'continuous'}, arrows:{to:{enabled:false}}
+    };
+    if (e.type === 'includes') return {
+      id:e.from+'|inc|'+e.to, from:e.from, to:e.to, hidden:edgeHidden(e),
+      color:{color:p.includes, highlight:'#8ec9a0'}, width:1.1,
+      smooth:{type:'continuous'}, arrows:{to:{enabled:false}}
+    };
+    return {
+      id:e.from+'|rel|'+e.to, from:e.from, to:e.to, hidden:edgeHidden(e),
+      color:{color:p.related, highlight:'#ffd7a8'}, width:1.8,
+      smooth:{type:'continuous'}, arrows:{to:{enabled:true, scaleFactor:0.45}}
+    };
+  }
+
+  const nodes = new vis.DataSet(DATA.nodes.map(decorateNode));
+  const edges = new vis.DataSet(DATA.edges.map(decorateEdge));
+
+  const network = new vis.Network(document.getElementById('net'), {nodes, edges}, {
+    autoResize:true,
+    nodes:{shape:'dot', chosen:true},
+    edges:{selectionWidth:1.5},
+    physics:{
+      enabled:true, solver:'barnesHut',
+      barnesHut:{gravitationalConstant:-9500, springLength:105, springConstant:0.028, damping:0.09, avoidOverlap:0.18},
+      stabilization:{enabled:true, iterations:220, updateInterval:25, fit:true}
+    },
+    interaction:{hover:true, tooltipDelay:180, hideEdgesOnDrag:true, multiselect:false, navigationButtons:false, keyboard:false},
+    layout:{improvedLayout:false, randomSeed:7}
+  });
+
+  const hint = document.getElementById('hint');
+  const legend = document.getElementById('legend');
+  const initialHint = hint.textContent;
+
+  // После стабилизации физика выключается целиком: узлы не дрейфуют и не тянут друг друга при
+  // перетаскивании. Повторный расчёт — только явной кнопкой «Разложить заново».
+  function freezeLayout(){
+    network.setOptions({physics:{enabled:false}});
+    const toggle = document.getElementById('phys');
+    if (toggle) toggle.checked = false;
+    hint.textContent = initialHint;
+    hint.classList.remove('busy');
+  }
+  function runPhysics(iterations){
+    hint.textContent = 'стабилизация графа…';
+    hint.classList.add('busy');
+    network.setOptions({physics:{enabled:true}});
+    network.stabilize(iterations);
+  }
+  network.on('stabilizationIterationsDone', freezeLayout);
+  document.getElementById('phys').addEventListener('change', function(){
+    if (this.checked){
+      // Постоянная физика: узлы снова взаимодействуют и двигаются, стабилизация не перезапускается.
+      hint.textContent = 'физика включена — выключите переключатель, чтобы заморозить';
+      hint.classList.remove('busy');
+      network.setOptions({physics:{enabled:true, stabilization:{enabled:false}}});
+    } else {
+      freezeLayout();
+    }
+  });
+  hint.textContent = 'стабилизация графа…';
+  hint.classList.add('busy');
+
+
+  // ---------- clustering ----------
+  let clusters = [];
+  function collapseCollections(){
+    expandAll();
+    clusters = [];
+    for (const c of COLLECTIONS){
+      const id = 'cluster:' + c;
+      network.cluster({
+        joinCondition: function(n){ const src = byId.get(n.id); return !!src && src.collection === c && !n.cluster; },
+        clusterNodeProperties: {
+          id:id, label:c, shape:'box', borderWidth:2, margin:20,
+          color:{background:COLORS.get(c), border:'#0b0d0a', highlight:{background:COLORS.get(c), border:'#ffffff'}},
+          font:{size:17, color:'#0b0d0a', face:'ui-monospace, SFMono-Regular, Menlo, monospace', bold:true},
+          allowSingleNodeCluster:false
+        },
+        clusterEdgeProperties:{color:{color:'#3a5744'}, width:0.9}
+      });
+      if (network.isCluster(id)) clusters.push(id);
+    }
+    runPhysics(120);
+    setTimeout(function(){ network.fit({animation:{duration:400}}); }, 320);
+  }
+  function expandAll(){
+    for (const id of clusters.slice()){
+      try { network.openCluster(id); } catch(e){}
+    }
+    clusters = [];
+    runPhysics(120);
+  }
+  document.getElementById('collapse').addEventListener('click', collapseCollections);
+  document.getElementById('expand').addEventListener('click', expandAll);
+  document.getElementById('relayout').addEventListener('click', function(){
+    nodes.update(DATA.nodes.map(function(n){ const at = POS.get(n.id) || {}; return {id:n.id, x:at.x, y:at.y}; }));
+    runPhysics(260);
+    setTimeout(function(){ network.fit({animation:{duration:400}}); }, 400);
+  });
+  document.getElementById('fit').addEventListener('click', function(){
+    const vis = DATA.nodes.filter(n => !nodeHidden(n)).map(n => n.id);
+    network.fit({nodes: vis, animation:{duration:450}});
+  });
+  network.on('doubleClick', function(p){
+    if (p.nodes.length === 1 && String(p.nodes[0]).startsWith('cluster:')) network.openCluster(p.nodes[0]);
+  });
+
+  // ---------- filters ----------
+  function applyFilters(){
+    nodes.update(DATA.nodes.map(n => ({id:n.id, hidden:nodeHidden(n)})));
+    edges.update(DATA.edges.map(e => ({id: decorateEdge(e).id, hidden:edgeHidden(e)})));
+  }
+  onlyLinked.addEventListener('change', applyFilters);
+  chkIncludes.addEventListener('change', applyFilters);
+  chkRelated.addEventListener('change', applyFilters);
+
+  // ---------- search ----------
+  const q = document.getElementById('q');
+  let matches = [];
+  function applySearch(){
+    const s = q.value.trim().toLowerCase();
+    const upd = [];
+    matches = [];
+    if (!s){
+      for (const n of DATA.nodes) upd.push({id:n.id, opacity:1, font:{size: n.kind==='file' ? 12 : 0}, borderWidth: n.kind==='file' ? 2 : 1});
+      matches = DATA.nodes.filter(n => !nodeHidden(n)).map(n => n.id);
+    } else {
+      for (const n of DATA.nodes){
+        const hay = (n.label + ' ' + n.file + ' ' + n.id + ' ' + n.collection).toLowerCase();
+        const hit = hay.indexOf(s) !== -1;
+        if (hit && !nodeHidden(n)) matches.push(n.id);
+        upd.push({id:n.id, opacity: hit ? 1 : 0.12, font:{size: n.kind==='file' || hit ? (n.kind==='file' ? 12 : 10) : 0}});
+      }
+    }
+    nodes.update(upd);
+    if (s && matches.length) network.fit({nodes:matches, animation:{duration:400}});
+  }
+  q.addEventListener('input', applySearch);
+  q.addEventListener('keydown', function(e){ if (e.key === 'Enter'){ applySearch(); } });
+
+  // ---------- panel ----------
+  const panel = document.getElementById('panel');
+  const panelBody = document.getElementById('panelBody');
+  document.getElementById('closePanel').addEventListener('click', function(){ panel.hidden = true; });
+  function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function linkList(container, title, items, dir){
+    container.appendChild(el('h3', null, title));
+    const ul = el('ul');
+    if (!items.length){ ul.appendChild(el('li', null, '—')); }
+    for (const it of items.slice(0, 20)){
+      const li = el('li');
+      li.appendChild(el('span','t', it.type === 'includes' ? 'inc' : 'rel'));
+      const otherId = dir === 'out' ? it.to : it.from;
+      const other = byId.get(otherId);
+      const a = el('span','l', other ? other.label : otherId);
+      if (other) a.title = otherId;
+      li.appendChild(a);
+      ul.appendChild(li);
+    }
+    container.appendChild(ul);
+  }
+  function showPanel(id){
+    const n = byId.get(id);
+    panelBody.innerHTML = '';
+    if (!n && String(id).startsWith('cluster:')){
+      const c = String(id).slice(8);
+      panelBody.appendChild(el('div','kind','коллекция'));
+      panelBody.appendChild(el('h2', null, c));
+      const cnt = DATA.nodes.filter(x => x.collection === c && x.kind === 'el').length;
+      panelBody.appendChild(el('p', null, 'Элементов: ' + fmt(cnt) + '. Двойной клик по узлу — развернуть кластер.'));
+      panel.hidden = false;
+      return;
+    }
+    if (!n) return;
+    panelBody.appendChild(el('div','kind', n.kind === 'file' ? 'концепт-файл' : 'элемент знания'));
+    panelBody.appendChild(el('h2', null, n.label));
+    const dl = el('dl');
+    const rows = [['ID', n.id], ['Файл', n.file], ['Коллекция', n.collection]];
+    if (n.kind === 'el') rows.push(['Связей', String(n.deg)]);
+    for (const [k,v] of rows){ dl.appendChild(el('dt', null, k)); dl.appendChild(el('dd', null, v)); }
+    panelBody.appendChild(dl);
+    if (n.kind === 'el'){
+      const out = outAdj.get(n.id) || [], inc = inAdj.get(n.id) || [];
+      if (out.length) linkList(panelBody, 'Исходящие (' + out.length + ')', out, 'out');
+      if (inc.length) linkList(panelBody, 'Входящие (' + inc.length + ')', inc, 'in');
+    }
+    panel.hidden = false;
+  }
+  network.on('click', function(p){
+    if (p.nodes.length === 1) showPanel(p.nodes[0]);
+    else if (p.nodes.length === 0) panel.hidden = true;
+  });
+
+  // ---------- legend ----------
+  function edgeSample(color, width, dashed, arrow){
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS,'svg');
+    svg.setAttribute('width','30'); svg.setAttribute('height','12'); svg.setAttribute('viewBox','0 0 30 12');
+    const line = document.createElementNS(NS,'line');
+    line.setAttribute('x1','1'); line.setAttribute('y1','6');
+    line.setAttribute('x2', arrow ? '22' : '29'); line.setAttribute('y2','6');
+    line.setAttribute('stroke', color); line.setAttribute('stroke-width', String(width));
+    if (dashed) line.setAttribute('stroke-dasharray','4 3');
+    svg.appendChild(line);
+    if (arrow){
+      const head = document.createElementNS(NS,'polygon');
+      head.setAttribute('points','21,2.5 28,6 21,9.5'); head.setAttribute('fill', color);
+      svg.appendChild(head);
+    }
+    return svg;
+  }
+  function buildLegend(){
+    legend.innerHTML = '';
+    for (const c of COLLECTIONS){
+      const cnt = DATA.nodes.filter(n => n.collection === c && n.kind === 'el').length;
+      if (!cnt) continue;
+      const it = el('span','it');
+      const d = el('span','dot'); d.style.background = COLORS.get(c);
+      it.appendChild(d); it.appendChild(document.createTextNode(c + ' · ' + cnt));
+      legend.appendChild(it);
+    }
+    legend.appendChild(el('span','sep'));
+    const p = palette();
+    const samples = [
+      {label:'includes',   color:p.includes, width:1.6, dashed:false, arrow:false},
+      {label:'related_to', color:p.related,  width:2.2, dashed:false, arrow:true},
+      {label:'contains',   color:p.contains, width:1.4, dashed:true,  arrow:false}
+    ];
+    for (const sample of samples){
+      const it = el('span','it');
+      it.appendChild(edgeSample(sample.color, sample.width, sample.dashed, sample.arrow));
+      it.appendChild(document.createTextNode(sample.label));
+      legend.appendChild(it);
+    }
+  }
+
+  // ---------- theme ----------
+  const themeBtn = document.getElementById('theme');
+  function applyTheme(next){
+    const wasCollapsed = clusters.length > 0;
+    if (wasCollapsed) expandAll();
+    theme = next;
+    try { localStorage.setItem('letopis-theme', theme); } catch (e) {}
+    document.documentElement.dataset.theme = theme;
+    nodes.update(DATA.nodes.map(decorateNode));
+    edges.update(DATA.edges.map(decorateEdge));
+    buildLegend();
+    themeBtn.textContent = theme === 'dark' ? 'Светлая тема' : 'Тёмная тема';
+    applyFilters();
+    applySearch();
+    if (wasCollapsed) collapseCollections();
+  }
+  themeBtn.addEventListener('click', function(){ applyTheme(theme === 'dark' ? 'light' : 'dark'); });
+
+  applyTheme(theme);
+  collapseCollections();
+})();
+</script>

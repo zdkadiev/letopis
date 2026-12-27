@@ -122,7 +122,7 @@ use crate::{
         CacheDatabase, CapturedFile, Diagnostic, DocumentError, DocumentErrorKind, DocumentResult,
         FileStat, MarkdownCodec, MockGitWorktreeListing, ParsedFile, ProvenanceObservation,
         ProvenanceRequest, Refresher, SnapshotError, SnapshotRefsUpdater, SourceProvenance,
-        SourceRevisionComparison, SourceRevisionRequest, StorageRead,
+        SourceRevisionComparison, SourceRevisionRequest, StorageReader,
     },
 };
 use rusqlite::Connection;
@@ -678,12 +678,9 @@ fn reject_candidate_reappearing_before_publication() {
             assert_eq!(read.project_get_by_id().unwrap(), 1);
             assert_eq!(read.files_get().unwrap().len(), 1);
             assert_eq!(
-                read.text_index_get_by_any_token(
-                    &["AlphaToken"],
-                    std::num::NonZeroUsize::new(100).unwrap(),
-                )
-                .unwrap()
-                .len(),
+                read.text_index_get_by_any_token(&["AlphaToken"])
+                    .unwrap()
+                    .len(),
                 1
             );
 
@@ -717,12 +714,9 @@ fn fatal_read_is_not_an_invalid_markdown_publication() {
             assert_eq!(read.project_get_by_id().unwrap(), 1);
             assert_eq!(read.files_get().unwrap(), before);
             assert_eq!(
-                read.text_index_get_by_any_token(
-                    &["AlphaToken"],
-                    std::num::NonZeroUsize::new(100).unwrap(),
-                )
-                .unwrap()
-                .len(),
+                read.text_index_get_by_any_token(&["AlphaToken"])
+                    .unwrap()
+                    .len(),
                 1
             );
 
@@ -813,11 +807,7 @@ fn build_service() -> (TempDir, TestService) {
 fn get_matches(service: &mut TestService, text: &str) -> Vec<String> {
     service
         .cache
-        .with_read_tx(|| {
-            service
-                .cache
-                .text_index_get_by_any_token(&[text], std::num::NonZeroUsize::new(100).unwrap())
-        })
+        .with_read_tx(|| service.cache.text_index_get_by_any_token(&[text]))
         .unwrap()
         .into_iter()
         .map(|row| row.id.as_str().to_owned())
@@ -829,7 +819,7 @@ mod basis {
 
     use super::{Candidates, CountingMarkdown, TestFiles, build_service};
     use crate::service::TransactionError;
-    use crate::service::{CacheDatabase, StorageRead};
+    use crate::service::{CacheDatabase, StorageReader};
     use crate::{
         domain::TreeOid,
         service::{
@@ -1309,11 +1299,11 @@ mod basis {
         delegate_cache_reads, delegate_cache_writes, delegate_graph_reads,
     };
 
-    impl crate::service::StorageRead for BoundaryStorage {
+    impl crate::service::StorageReader for BoundaryStorage {
         delegate_cache_reads!(self => self.inner.as_ref());
     }
 
-    impl crate::service::GraphRead for BoundaryStorage {
+    impl crate::service::GraphReader for BoundaryStorage {
         delegate_graph_reads!(self => self.inner.as_ref());
     }
 
@@ -1453,7 +1443,7 @@ pub(super) mod process {
 
     use super::super::DocumentRefreshService;
     use crate::service::TransactionError;
-    use crate::service::{CacheDatabase, StorageRead};
+    use crate::service::{CacheDatabase, StorageReader};
     use crate::storage::get_current;
     use crate::{
         domain::{Edge, RepoPath, Sha256},
@@ -2271,13 +2261,7 @@ pub(super) mod process {
         let provider = crate::build_embedding_provider().unwrap();
         let storage = std::rc::Rc::new(storage);
         let graph = GraphDiagnosticsService::new(std::rc::Rc::clone(&storage));
-        let mut status = StatusService {
-            cache: storage,
-            file_reader: &files,
-            graph: &graph,
-            provenance: &provenance,
-            provider: &provider,
-        };
+        let mut status = StatusService::new(storage, &files, &graph, &provenance, &provider);
         status.get_status().unwrap()
     }
 
@@ -2360,7 +2344,7 @@ pub(super) mod process {
 
     mod reindex {
         use super::{Fixture, LATEST, NEW, Worker, build_service, get_state, get_tokens};
-        use crate::service::{CacheDatabase, Refresher, StorageRead};
+        use crate::service::{CacheDatabase, Refresher, StorageReader};
         use rusqlite::Connection;
         use std::{fs, os::unix::process::ExitStatusExt};
 
@@ -2480,11 +2464,11 @@ mod reading {
         domain::{Edge, EdgeTarget, KnowledgeId, RepoPath, Sha256, TreeOid},
         service::{
             DocumentRefreshService, DocumentResult, ElementAddress, EmbeddingFailure,
-            EmbeddingWork, FileRow, GraphNeighbor, GraphNodeRef, GraphRead, NeighborPageRequest,
+            EmbeddingWork, FileRow, GraphNeighbor, GraphNodeRef, GraphReader, NeighborPageRequest,
             NodeMetadata, ProvenanceObservation, ProvenanceRequest, QueryError, Refresher,
             SnapshotError, SnapshotRefsUpdater, SourceProvenance, SourceRevisionComparison,
-            SourceRevisionRequest, StorageRead, StorageResult, StoredNode, TextMatch, VectorMatch,
-            VectorOutcome,
+            SourceRevisionRequest, StorageReader, StorageResult, StoredNode, TextMatch,
+            VectorMatch, VectorOutcome,
         },
     };
     use std::{cell::Cell, collections::BTreeSet, num::NonZeroUsize, rc::Rc};
@@ -2571,9 +2555,9 @@ mod reading {
         }
     }
 
-    impl GraphRead for ReadingStorage {
+    impl GraphReader for ReadingStorage {
         fn nodes_get_by_uri(&self, uri: &ElementAddress) -> StorageResult<Option<GraphNodeRef>> {
-            GraphRead::nodes_get_by_uri(self.inner.as_ref(), uri)
+            GraphReader::nodes_get_by_uri(self.inner.as_ref(), uri)
         }
 
         fn edges_get_by_row_id_and_type(
@@ -2584,7 +2568,7 @@ mod reading {
         }
     }
 
-    impl StorageRead for ReadingStorage {
+    impl StorageReader for ReadingStorage {
         fn nodes_get_by_kind(&self) -> StorageResult<u64> {
             self.inner.nodes_get_by_kind()
         }
@@ -2632,7 +2616,7 @@ mod reading {
         }
 
         fn nodes_get_by_uri(&self, uri: &EdgeTarget) -> StorageResult<Option<StoredNode>> {
-            StorageRead::nodes_get_by_uri(self.inner.as_ref(), uri)
+            StorageReader::nodes_get_by_uri(self.inner.as_ref(), uri)
         }
 
         fn nodes_get_provenance_by_kind(
@@ -2664,12 +2648,8 @@ mod reading {
             self.inner.files_get()
         }
 
-        fn text_index_get_by_any_token(
-            &self,
-            tokens: &[&str],
-            limit: NonZeroUsize,
-        ) -> StorageResult<Vec<TextMatch>> {
-            self.inner.text_index_get_by_any_token(tokens, limit)
+        fn text_index_get_by_any_token(&self, tokens: &[&str]) -> StorageResult<Vec<TextMatch>> {
+            self.inner.text_index_get_by_any_token(tokens)
         }
 
         fn vector_keys_get_by_search_hash(
@@ -2686,10 +2666,9 @@ mod reading {
             expected: &Sha256,
             query: &[f32],
             dimensions: usize,
-            limit: NonZeroUsize,
         ) -> StorageResult<VectorOutcome<Vec<VectorMatch>>> {
             self.inner
-                .vector_index_get_by_vector(expected, query, dimensions, limit)
+                .vector_index_get_by_vector(expected, query, dimensions)
         }
 
         fn embed_failures_get_by_search_hash(
@@ -2762,7 +2741,7 @@ mod reading {
 
 mod reindex {
     use super::{INITIAL, build_service, get_matches};
-    use crate::service::{CacheDatabase, Refresher, StorageRead};
+    use crate::service::{CacheDatabase, Refresher, StorageReader};
     use rusqlite::Connection;
 
     #[test]
@@ -2837,11 +2816,7 @@ mod reindex {
                 assert_eq!(read.project_get_by_id().unwrap(), 1);
                 assert_eq!(read.files_get().unwrap(), before);
                 assert_eq!(
-                    read.text_index_get_by_any_token(
-                        &["AlphaToken"],
-                        std::num::NonZeroUsize::new(100).unwrap(),
-                    )
-                    .unwrap()[0]
+                    read.text_index_get_by_any_token(&["AlphaToken"]).unwrap()[0]
                         .id
                         .as_str(),
                     "note.md"

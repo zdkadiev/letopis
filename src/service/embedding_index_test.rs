@@ -3,27 +3,35 @@ use crate::service::{
     FileResult, FileStat,
 };
 
-use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicUsize, Ordering},
+    mpsc::{Receiver, Sender, channel},
+};
 
 use crate::service::StorageError;
 use crate::service::TransactionError;
 use crate::storage::get_current;
 
-use super::EmbeddingService;
+use super::{EmbeddingIndexService, EmbeddingService};
 use crate::{
-    domain::{ElementKind, KnowledgeId, RepoPath, Sha256},
+    domain::{ElementKind, KnowledgeId, RepoPath, Sha256, TreeOid},
     markdown::{MarkdownParser, file_parse},
     service::{
-        CacheDatabase, ConfigState, Configuration, DrainOutcome, Embedder, EmbeddingConfig,
-        EmbeddingError, EmbeddingErrorKind, EmbeddingFailure, EmbeddingProvider, EmbeddingResult,
-        KnowledgeMetadata, NodeMetadata, QueryEmbedding, QueryEmbeddingRequest, StorageRead,
-        VectorDatabase, VectorOutcome,
+        CacheDatabase, CommandErrorKind, ConfigState, Configuration, DocumentResult, DrainOutcome,
+        Embedder, EmbeddingConfig, EmbeddingError, EmbeddingErrorKind, EmbeddingFailure,
+        EmbeddingProvider, EmbeddingResult, KnowledgeMetadata, MockRefresher, NodeMetadata,
+        ProvenanceObservation, ProvenanceRequest, QueryEmbedding, QueryEmbeddingGroup,
+        QueryEmbeddingRequest, QueryError, RefreshOutcome, SearchFilters, SearchRequest,
+        SearchService, Searcher, SnapshotError, SourceProvenance, SourceRevisionComparison,
+        SourceRevisionRequest, StorageReader, VectorDatabase, VectorOutcome,
     },
-    storage::TestDatabases,
+    storage::{CacheStorage, TestDatabases, VectorStorage},
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     num::NonZeroUsize,
     time::Duration,
 };
@@ -60,15 +68,324 @@ fn strict_capture_preserves_input_and_os_failure_classifications() {
 }
 
 #[test]
+fn two_requests_overlap_and_keep_input_order() {
+    // Given: the first text waits for the second text to finish its provider work.
+    let root = TempDir::new().unwrap();
+    let provider = Arc::new(OverlapProvider::new());
+    let mut service = build_embedding_index(
+        open_storage(&root),
+        Files::new(0),
+        MarkdownParser,
+        Arc::clone(&provider),
+    );
+    let ConfigState::Ready(config) = service.get_configuration().unwrap() else {
+        panic!("missing test model")
+    };
+
+    // When: the two texts request orthogonal vectors in a single group.
+    let group = service
+        .embed_query_group(&config, NonZeroUsize::new(2), &["a", "b"])
+        .unwrap();
+
+    // Then: both requests overlapped and their vectors retain input order.
+    let peak = provider.peak.load(Ordering::SeqCst);
+    assert_eq!(peak, 2);
+    let QueryEmbeddingGroup::Ready {
+        embeddings,
+        last_error,
+    } = group
+    else {
+        panic!("unexpected identity change")
+    };
+    assert_eq!(last_error, None);
+    let mut vectors = Vec::new();
+    for embedding in embeddings {
+        let QueryEmbedding::Available { identity, vector } = embedding else {
+            panic!("missing vector")
+        };
+        assert_eq!(identity, config.get_identity());
+        vectors.push(vector);
+    }
+    assert_eq!(vectors, [vec![1.0, 0.0], vec![0.0, 1.0]]);
+}
+
+#[test]
+fn nested_executor_keeps_group_order_and_partial_failures() {
+    // Given: the first text fails and the second has a valid vector.
+    let mut provider = Provider::new();
+    provider
+        .failures_by_text
+        .insert("a".into(), EmbeddingErrorKind::Connection);
+    let provider = Arc::new(provider);
+    let mut fixture = ReservedQueryFixture::new(Arc::clone(&provider));
+    let service = &mut fixture.service;
+
+    // When: a caller already running on a futures executor requests both texts.
+    let group = futures::executor::block_on(async {
+        service.embed_query_group(&fixture.captured, NonZeroUsize::new(3), &["a", "b"])
+    })
+    .unwrap();
+
+    // Then: each text ran once and the group retained both the failure and the vector.
+    let QueryEmbeddingGroup::Ready {
+        embeddings,
+        last_error,
+    } = group
+    else {
+        panic!("missing group")
+    };
+    assert_eq!(
+        embeddings,
+        [
+            QueryEmbedding::Unavailable,
+            QueryEmbedding::Available {
+                identity: fixture.captured.get_identity(),
+                vector: vec![1., 2., 3.],
+            },
+        ]
+    );
+    assert_eq!(last_error.unwrap().error, "embedding connection failed");
+    assert_eq!(provider.get_calls(), 2);
+}
+
+#[test]
+fn search_limits_five_queries_to_two_concurrent_requests() {
+    // Given: the ready model has a vector dimension but no candidate documents.
+    let root = TempDir::new().unwrap();
+    let provider = Arc::new(OverlapProvider::new());
+    let connections = std::rc::Rc::new(Cell::new(0));
+    let mut search = build_overlap_search(&root, Arc::clone(&provider), connections.clone());
+    let mut request = SearchRequest {
+        queries: ["e", "b", "c", "a", "d"].map(String::from).to_vec(),
+        limit: NonZeroUsize::MIN,
+        filters: SearchFilters::default(),
+    };
+
+    // When: search runs all groups, including the final single request.
+    search.search(&request).unwrap();
+
+    // Then: five attempts used two independent readers with at most two requests active.
+    assert_eq!(connections.get(), 2);
+    let calls = provider.calls.load(Ordering::SeqCst);
+    let peak = provider.peak.load(Ordering::SeqCst);
+    assert_eq!(calls, 5);
+    assert_eq!(peak, 2);
+    assert_eq!(provider.active.load(Ordering::SeqCst), 0);
+
+    // When: the same search service receives just one distinct tokenized text.
+    request.queries = ["c", "!!!", "c"].map(String::from).to_vec();
+    search.search(&request).unwrap();
+
+    // Then: the next call opens only one additional connection.
+    assert_eq!(connections.get(), 3);
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 6);
+}
+
+#[test]
+fn search_counts_the_whole_group_before_the_first_text_lookup() {
+    // Given: a broken text index and a previous diagnostic precede two successful embeddings.
+    for queries in [vec!["a", "b"], vec!["a", "b", "c"]] {
+        let root = TempDir::new().unwrap();
+        let provider = Arc::new(OverlapProvider::new());
+        let mut search = build_overlap_search(&root, Arc::clone(&provider), Default::default());
+        let observer = open_storage(&root);
+        let identity = Files::new(0).get_configured().get_identity();
+        observer
+            .vector_storage
+            .with_write_tx(&identity, || {
+                observer
+                    .vector_storage
+                    .query_error_upsert_by_id(7, "previous")
+            })
+            .unwrap();
+        rusqlite::Connection::open(root.path().join("cache"))
+            .unwrap()
+            .execute("drop table text_index", [])
+            .unwrap();
+        let request = SearchRequest {
+            queries: queries.into_iter().map(String::from).collect(),
+            limit: NonZeroUsize::MIN,
+            filters: SearchFilters::default(),
+        };
+
+        // When: lookup fails before another group can run.
+        let error = search.search(&request).unwrap_err();
+
+        // Then: completed inference clears the diagnostic only if no third text remains.
+        assert_eq!(error.get_kind(), CommandErrorKind::InternalError);
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(provider.active.load(Ordering::SeqCst), 0);
+        let stored = observer
+            .cache_storage
+            .with_read_tx(|| observer.cache_storage.query_error_get_by_id())
+            .unwrap();
+        assert_eq!(stored.is_some(), request.queries.len() == 3);
+    }
+}
+
+#[test]
+fn reverse_completion_records_the_failure_time_of_the_last_text() {
+    // Given: the second text times out at second 41 before the first text fails at 42.
+    let root = TempDir::new().unwrap();
+    let mut provider = OverlapProvider::new();
+    provider.is_failing = true;
+    let provider = Arc::new(provider);
+    let mut service = build_embedding_index(
+        open_storage(&root),
+        Files::new(0),
+        MarkdownParser,
+        Arc::clone(&provider),
+    );
+    service.clock = provider.clone();
+    let ConfigState::Ready(config) = service.get_configuration().unwrap() else {
+        panic!("missing test model")
+    };
+
+    // When: both failures are collected in input order.
+    let group = service
+        .embed_query_group(&config, NonZeroUsize::new(2), &["a", "b"])
+        .unwrap();
+
+    // Then: the timeout retains its actual timestamp and safe message.
+    assert_eq!(provider.timestamps.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        group,
+        QueryEmbeddingGroup::Ready {
+            embeddings: vec![QueryEmbedding::Unavailable, QueryEmbedding::Unavailable],
+            last_error: Some(QueryError {
+                at: 41,
+                error: "embedding attempt timed out".into(),
+            }),
+        }
+    );
+}
+
+#[test]
+fn group_preserves_failure_until_publication() {
+    // Given: the first text fails at second 42 and an older diagnostic is stored.
+    let mut provider = Provider::new();
+    provider
+        .failures_by_text
+        .insert("a".into(), EmbeddingErrorKind::Connection);
+    let provider = Arc::new(provider);
+    let mut fixture = ReservedQueryFixture::new(Arc::clone(&provider));
+    let previous = QueryError {
+        at: 1,
+        error: "previous".into(),
+    };
+    fixture.seed_query_error(&previous);
+    let service = &mut fixture.service;
+    service.clock = Arc::new(TestClock::new(42, None));
+    let config = &fixture.captured;
+    let identity = config.get_identity();
+
+    // When: a successful vector follows the failure in the same group.
+    let group = service
+        .embed_query_group(config, NonZeroUsize::new(3), &["a", "b"])
+        .unwrap();
+
+    // Then: both positions survive and the stored error has not changed.
+    let QueryEmbeddingGroup::Ready {
+        embeddings,
+        last_error,
+    } = group
+    else {
+        panic!("ready group")
+    };
+    assert_eq!(embeddings.len(), 2);
+    assert!(matches!(embeddings[0], QueryEmbedding::Unavailable));
+    assert_eq!(
+        embeddings[1],
+        QueryEmbedding::Available {
+            identity,
+            vector: vec![1., 2., 3.]
+        }
+    );
+    assert_eq!(provider.get_calls(), 2);
+    assert_eq!(fixture.get_query_error(), Some(previous));
+    let failure = last_error.unwrap();
+    assert_eq!(failure.at, 42);
+    assert_eq!(failure.error, "embedding connection failed");
+
+    // When: search publishes the failure once and tries to clear it under a different identity.
+    let published = fixture
+        .service
+        .publish_query_result(&identity, Some(&failure))
+        .unwrap();
+    let other = Sha256::digest(b"other");
+    let rejected = fixture.service.publish_query_result(&other, None).unwrap();
+
+    // Then: only the matching publication changed the stored diagnostic.
+    assert_eq!(published, VectorOutcome::Current(()));
+    assert_eq!(rejected, VectorOutcome::ConfigChanged);
+    assert_eq!(fixture.get_query_error(), Some(failure));
+}
+
+#[test]
+fn group_clock_failure_keeps_the_previous_diagnostic() {
+    // Given: a provider failure cannot be timestamped.
+    let mut provider = Provider::new();
+    provider.failure = Some(EmbeddingErrorKind::Connection);
+    let provider = Arc::new(provider);
+    let mut fixture = ReservedQueryFixture::new(Arc::clone(&provider));
+    let previous = QueryError {
+        at: 1,
+        error: "previous".into(),
+    };
+    fixture.seed_query_error(&previous);
+    fixture.service.clock = Arc::new(TestClock::new(0, Some(0)));
+
+    // When: inference attempts to record the failure time.
+    let error = fixture
+        .service
+        .embed_query_group(&fixture.captured, None, &["a"])
+        .unwrap_err();
+
+    // Then: the only attempt fails without publishing a diagnostic.
+    assert_eq!(provider.get_calls(), 1);
+    assert_eq!(error.cause.get_kind(), EmbeddingErrorKind::InternalError);
+    assert_eq!(error.last_error, None);
+    assert_eq!(fixture.get_query_error(), Some(previous));
+}
+
+#[test]
+fn group_clock_failure_retains_the_last_timestamped_failure() {
+    // Given: two provider failures and a clock that succeeds only on the first observation.
+    let mut provider = Provider::new();
+    provider.failure = Some(EmbeddingErrorKind::Connection);
+    let provider = Arc::new(provider);
+    let mut fixture = ReservedQueryFixture::new(Arc::clone(&provider));
+    fixture.service.clock = Arc::new(TestClock::new(17, Some(1)));
+
+    // When: the clock fails while recording the second provider error.
+    let error = fixture
+        .service
+        .embed_query_group(&fixture.captured, None, &["a", "b"])
+        .unwrap_err();
+
+    // Then: the first failure is available for guarded publication by search.
+    assert_eq!(error.cause.get_kind(), EmbeddingErrorKind::InternalError);
+    assert_eq!(
+        error.last_error,
+        Some(QueryError {
+            at: 17,
+            error: "embedding connection failed".into()
+        })
+    );
+    assert_eq!(fixture.get_query_error(), None);
+}
+
+#[test]
 fn query_rejects_inherited_writers_before_inference() {
     // Given: a ready service inside either cache or vector publication.
     for cache_writer in [true, false] {
         let root = TempDir::new().unwrap();
-        let mut service = build_embedding_service(
+        let provider = Arc::new(Provider::new());
+        let mut service = build_embedding_index(
             open_storage(&root),
             Files::new(0),
             MarkdownParser,
-            Provider::new(),
+            Arc::clone(&provider),
         );
         let ConfigState::Ready(config) = service.get_configuration().unwrap() else {
             panic!("ready configuration")
@@ -96,7 +413,7 @@ fn query_rejects_inherited_writers_before_inference() {
         };
         // Then: no provider call occurs and the parent cannot commit after catching the error.
         assert!(matches!(result, Err(TransactionError::Storage(_))));
-        assert_eq!(service.provider.calls.get(), 0);
+        assert_eq!(provider.get_calls(), 0);
         assert_eq!(
             cache
                 .with_read_tx(|| cache.query_error_get_by_id())
@@ -110,11 +427,12 @@ fn query_rejects_inherited_writers_before_inference() {
 fn query_rejects_an_inherited_vector_read_before_inference() {
     // Given: query publication cannot upgrade an inherited vector read.
     let root = TempDir::new().unwrap();
-    let mut service = build_embedding_service(
+    let provider = Arc::new(Provider::new());
+    let mut service = build_embedding_index(
         open_storage(&root),
         Files::new(0),
         MarkdownParser,
-        Provider::new(),
+        Arc::clone(&provider),
     );
     let ConfigState::Ready(config) = service.get_configuration().unwrap() else {
         panic!("ready configuration")
@@ -134,18 +452,19 @@ fn query_rejects_an_inherited_vector_read_before_inference() {
     });
     // Then: no provider call occurs and catching the rejection cannot rescue the read.
     assert!(matches!(result, Err(TransactionError::Storage(_))));
-    assert_eq!(service.provider.calls.get(), 0);
+    assert_eq!(provider.get_calls(), 0);
 }
 
 #[test]
 fn query_keeps_inference_available_inside_a_pinned_cache_read() {
     // Given: the supported search shape with an independent vector writer.
     let root = TempDir::new().unwrap();
-    let mut service = build_embedding_service(
+    let provider = Arc::new(Provider::new());
+    let mut service = build_embedding_index(
         open_storage(&root),
         Files::new(0),
         MarkdownParser,
-        Provider::new(),
+        Arc::clone(&provider),
     );
     let ConfigState::Ready(config) = service.get_configuration().unwrap() else {
         panic!("ready configuration")
@@ -165,7 +484,7 @@ fn query_keeps_inference_available_inside_a_pinned_cache_read() {
     assert!(
         matches!(result, QueryEmbedding::Available { vector, .. } if vector == vec![1.0, 2.0, 3.0])
     );
-    assert_eq!(service.provider.calls.get(), 1);
+    assert_eq!(provider.get_calls(), 1);
 }
 
 #[test]
@@ -178,7 +497,9 @@ fn drain_rejects_inherited_cache_scopes_before_selecting_work() {
         let hash = publish(&mut databases, &mut files, "a.md", "eligible text");
         let mut provider = Provider::new();
         provider.max_calls = Some(1);
-        let mut service = build_embedding_service(databases, files, MarkdownParser, provider);
+        let provider = Arc::new(provider);
+        let mut service =
+            build_embedding_index(databases, files, MarkdownParser, Arc::clone(&provider));
         let ConfigState::Ready(config) = service.get_configuration().unwrap() else {
             panic!("ready configuration")
         };
@@ -196,7 +517,7 @@ fn drain_rejects_inherited_cache_scopes_before_selecting_work() {
         };
         // Then: no work is reserved or inferred, and the rejected parent is rollback-only.
         assert!(matches!(result, Err(TransactionError::Storage(_))));
-        assert_eq!(service.provider.calls.get(), 0);
+        assert_eq!(provider.get_calls(), 0);
         assert_eq!(
             cache
                 .with_read_tx(
@@ -208,66 +529,8 @@ fn drain_rejects_inherited_cache_scopes_before_selecting_work() {
         // When: the same service drains outside any inherited scope.
         assert_eq!(service.drain().unwrap(), DrainOutcome::Complete);
         // Then: fresh work selection sees publication and terminates after exactly one call.
-        assert_eq!(service.provider.calls.get(), 1);
+        assert_eq!(provider.get_calls(), 1);
     }
-}
-
-#[test]
-fn reservation_joins_the_shared_vector_scope_and_rolls_back_with_its_parent() {
-    use crate::service::VectorDatabase;
-    use rusqlite::Connection;
-    // Given: a ready embedding service and an independent vector observer.
-    let root = TempDir::new().unwrap();
-    let mut service = crate::service::embedding::tests::build_embedding_service(
-        open_storage(&root),
-        Files::new(0),
-        MarkdownParser,
-        Provider::new(),
-    );
-    let ConfigState::Ready(config) = service.get_configuration().unwrap() else {
-        panic!("configuration must be ready")
-    };
-    let vectors = std::rc::Rc::clone(&service.vector_database);
-    let hash = Sha256::digest(b"joined attempt");
-    let observer = Connection::open(root.path().join("vectors")).unwrap();
-    // When: a nested reservation succeeds but its parent rejects the operation.
-    let result = vectors.with_write_tx(&config.get_identity(), || -> EmbeddingResult<()> {
-        assert!(matches!(
-            service.reserve(&config, &hash)?,
-            VectorOutcome::Current(true)
-        ));
-        assert_eq!(
-            observer
-                .query_row("select count(*) from embed_failures", [], |row| row
-                    .get::<_, i64>(0))
-                .unwrap(),
-            0
-        );
-        Err(EmbeddingError::new(EmbeddingErrorKind::Input))
-    });
-    // Then: the attempt is rolled back, and a later standalone reservation commits once.
-    assert!(matches!(
-        result,
-        Err(TransactionError::Operation(error)) if error.get_kind() == EmbeddingErrorKind::Input
-    ));
-    assert_eq!(
-        observer
-            .query_row("select count(*) from embed_failures", [], |row| row
-                .get::<_, i64>(0))
-            .unwrap(),
-        0
-    );
-    assert!(matches!(
-        service.reserve(&config, &hash).unwrap(),
-        VectorOutcome::Current(true)
-    ));
-    assert_eq!(
-        observer
-            .query_row("select attempts from embed_failures", [], |row| row
-                .get::<_, i64>(0))
-            .unwrap(),
-        1
-    );
 }
 
 mod tasks {
@@ -278,6 +541,7 @@ mod tasks {
         service::{CacheDatabase, CommandErrorKind, EmbeddingExecutor},
     };
     use rusqlite::Connection;
+    use std::sync::Arc;
     use tempfile::TempDir;
 
     #[test]
@@ -287,16 +551,17 @@ mod tasks {
         let mut storage = open_storage(&root);
         let mut files = Files::new(0);
         publish(&mut storage, &mut files, "a.md", "ready token");
-        let mut service = crate::service::embedding::tests::build_embedding_service(
+        let provider = Arc::new(Provider::new());
+        let mut service = crate::service::embedding_index::tests::build_embedding_index(
             storage,
             files,
             MarkdownParser,
-            Provider::new(),
+            Arc::clone(&provider),
         );
         // When: readiness queries the scoped storage view.
         assert!(service.is_work_available().unwrap());
         // Then: no document/provider work; the read is gone before another unit starts.
-        assert_eq!(service.provider.calls.get(), 0);
+        assert_eq!(provider.get_calls(), 0);
         assert!(service.file_reader.reads.borrow().is_empty());
         assert!(matches!(
             service.cache.with_write_tx(|| Err::<(), _>(())),
@@ -306,13 +571,14 @@ mod tasks {
 
     #[test]
     fn readiness_preserves_storage_failure_as_a_safe_typed_error() {
-        // Given
+        // Given: an empty index whose nodes table becomes unavailable.
         let root = TempDir::new().unwrap();
-        let mut service = crate::service::embedding::tests::build_embedding_service(
+        let provider = Arc::new(Provider::new());
+        let mut service = crate::service::embedding_index::tests::build_embedding_index(
             open_storage(&root),
             Files::new(0),
             MarkdownParser,
-            Provider::new(),
+            Arc::clone(&provider),
         );
         assert!(!service.is_work_available().unwrap());
         Connection::open(root.path().join("cache"))
@@ -321,7 +587,7 @@ mod tasks {
             .unwrap();
         // When: durable-read failure must not look like successful no-work.
         let error = service.is_work_available().unwrap_err();
-        // Then
+        // Then: only a safe internal error is exposed to the caller.
         assert_eq!(error.get_kind(), CommandErrorKind::InternalError);
         assert_eq!(error.get_message(), "embedding operation failed");
         assert!(!format!("{error:?}").contains("private_missing_nodes"));
@@ -332,7 +598,7 @@ struct Files {
     config: RefCell<Option<Vec<u8>>>,
     documents: BTreeMap<String, Vec<u8>>,
     reads: RefCell<BTreeMap<String, usize>>,
-    waits: Rc<RefCell<Vec<Duration>>>,
+    waits_mutex: Arc<Mutex<Vec<Duration>>>,
     time: u64,
     config_reads: Cell<usize>,
     is_rejecting_config_reads: bool,
@@ -348,7 +614,7 @@ impl Files {
             config: RefCell::new(Some(serde_json::to_vec(&config).unwrap())),
             documents: BTreeMap::new(),
             reads: RefCell::default(),
-            waits: Rc::default(),
+            waits_mutex: Arc::default(),
             time: 17,
             config_reads: Cell::new(0),
             is_rejecting_config_reads: false,
@@ -450,8 +716,19 @@ impl FileLocker for Files {
 
 #[derive(Debug)]
 struct TestClock {
-    waits: Rc<RefCell<Vec<Duration>>>,
+    waits_mutex: Arc<Mutex<Vec<Duration>>>,
     time: u64,
+    remaining_reads_mutex: Mutex<Option<usize>>,
+}
+
+impl TestClock {
+    fn new(time: u64, remaining_reads: Option<usize>) -> Self {
+        Self {
+            waits_mutex: Arc::default(),
+            time,
+            remaining_reads_mutex: Mutex::new(remaining_reads),
+        }
+    }
 }
 
 impl Clock for TestClock {
@@ -460,38 +737,235 @@ impl Clock for TestClock {
     }
 
     fn clock_get_time_secs(&self) -> std::io::Result<u64> {
+        let mut remaining_reads = self.remaining_reads_mutex.lock().unwrap();
+        if let Some(remaining) = *remaining_reads {
+            let reads = remaining
+                .checked_sub(1)
+                .ok_or_else(|| std::io::Error::other("clock unavailable"))?;
+            *remaining_reads = Some(reads);
+        }
         Ok(self.time)
     }
 
     fn clock_wait(&self, delay: Duration) -> std::io::Result<()> {
-        self.waits.borrow_mut().push(delay);
+        self.waits_mutex.lock().unwrap().push(delay);
         Ok(())
     }
 }
 
+type OverlapSearch = SearchService<
+    MockRefresher,
+    EmbeddingIndexService<CacheStorage, VectorStorage, Files, MarkdownParser, Arc<OverlapProvider>>,
+    Files,
+    MarkdownParser,
+    NoSources,
+    CacheStorage,
+>;
+
+fn build_overlap_search(
+    root: &TempDir,
+    provider: Arc<OverlapProvider>,
+    opened: std::rc::Rc<Cell<usize>>,
+) -> OverlapSearch {
+    let storage = open_storage(root);
+    let files = Files::new(0);
+    let identity = files.get_configured().get_identity();
+    storage
+        .vector_storage
+        .reset_vectors(None, &identity)
+        .unwrap();
+    storage
+        .vector_storage
+        .with_write_tx(&identity, || {
+            storage
+                .vector_storage
+                .store_vector(&Sha256::digest(b"seed"), &[1.0, 0.0], 2)
+        })
+        .unwrap();
+    let embeddings = build_embedding_index(storage, files, MarkdownParser, provider);
+    let mut refresher = MockRefresher::new();
+    refresher.expect_refresh().returning(|_| {
+        Ok(RefreshOutcome {
+            revision: 1,
+            is_published: false,
+            files_updated: 0,
+            files_removed: 0,
+            invalid_files_updated: 0,
+        })
+    });
+    let open =
+        crate::service::test_utils::build_search_index_opener(root.path(), "cache", "vectors");
+    let open_search_index_reader = Box::new(move || {
+        opened.set(opened.get() + 1);
+        open()
+    });
+    SearchService::new(
+        open_search_index_reader,
+        Default::default(),
+        refresher,
+        std::rc::Rc::clone(&embeddings.cache),
+        embeddings,
+        Files::new(0),
+        MarkdownParser,
+        NoSources,
+    )
+}
+
+struct NoSources;
+
+impl SourceProvenance for NoSources {
+    fn validate_revisions(&self, revisions: &BTreeSet<TreeOid>) -> Result<(), SnapshotError> {
+        assert!(revisions.is_empty());
+        Ok(())
+    }
+
+    fn observe_sources(&self, _: ProvenanceRequest<'_>) -> DocumentResult<ProvenanceObservation> {
+        panic!("no candidates")
+    }
+
+    fn compare_revision(
+        &self,
+        _: SourceRevisionRequest<'_>,
+    ) -> Result<SourceRevisionComparison, SnapshotError> {
+        panic!("no revisions")
+    }
+}
+
+#[derive(Debug)]
+struct OverlapProvider {
+    is_failing: bool,
+    timestamps: AtomicUsize,
+    calls: AtomicUsize,
+    active: AtomicUsize,
+    peak: AtomicUsize,
+    started: Sender<()>,
+    first_started_mutex: Mutex<Receiver<()>>,
+    finished: Sender<()>,
+    second_finished_mutex: Mutex<Receiver<()>>,
+}
+
+impl OverlapProvider {
+    fn new() -> Self {
+        let (started, first_started) = channel();
+        let (finished, second_finished) = channel();
+        Self {
+            is_failing: false,
+            timestamps: AtomicUsize::new(0),
+            calls: AtomicUsize::new(0),
+            active: AtomicUsize::new(0),
+            peak: AtomicUsize::new(0),
+            started,
+            first_started_mutex: Mutex::new(first_started),
+            finished,
+            second_finished_mutex: Mutex::new(second_finished),
+        }
+    }
+}
+
+impl EmbeddingProvider for Arc<OverlapProvider> {
+    fn config_validate(&self, _: &EmbeddingConfig) -> EmbeddingResult<()> {
+        Ok(())
+    }
+
+    fn vectors_compute_by_texts(
+        &self,
+        _: &EmbeddingConfig,
+        texts: &[&str],
+        dimensions: Option<NonZeroUsize>,
+    ) -> EmbeddingResult<Vec<Vec<f32>>> {
+        assert_eq!(texts.len(), 1);
+        assert_eq!(dimensions, NonZeroUsize::new(2));
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+        self.peak.fetch_max(active, Ordering::SeqCst);
+        let timeout = Duration::from_secs(2);
+        let vector = match texts[0] {
+            "a" => {
+                self.started.send(()).unwrap();
+                let _ = self
+                    .second_finished_mutex
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(timeout);
+                vec![1.0, 0.0]
+            }
+            "b" => {
+                self.first_started_mutex
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(timeout)
+                    .unwrap();
+                vec![0.0, 1.0]
+            }
+            _ => vec![1.0, 0.0],
+        };
+        self.active.fetch_sub(1, Ordering::SeqCst);
+        if self.is_failing {
+            let kind = match texts[0] {
+                "a" => EmbeddingErrorKind::Connection,
+                "b" => EmbeddingErrorKind::Timeout,
+                _ => panic!("unexpected failure"),
+            };
+            return Err(EmbeddingError::new(kind));
+        }
+        if texts[0] == "b" {
+            self.finished.send(()).unwrap();
+        }
+        Ok(vec![vector])
+    }
+}
+
+impl Clock for OverlapProvider {
+    fn clock_get_time_ns(&self) -> std::io::Result<i64> {
+        panic!("unused nanoseconds")
+    }
+
+    fn clock_get_time_secs(&self) -> std::io::Result<u64> {
+        // Release the first request only once the second failure has its timestamp.
+        match self.timestamps.fetch_add(1, Ordering::SeqCst) {
+            0 => {
+                self.finished.send(()).unwrap();
+                Ok(41)
+            }
+            1 => Ok(42),
+            _ => panic!("unexpected timestamp"),
+        }
+    }
+
+    fn clock_wait(&self, _: Duration) -> std::io::Result<()> {
+        panic!("queries must not retry")
+    }
+}
+
 struct Provider {
-    calls: Cell<usize>,
+    calls: AtomicUsize,
     max_calls: Option<usize>,
     is_config_invalid: bool,
     failure: Option<EmbeddingErrorKind>,
+    failures_by_text: BTreeMap<String, EmbeddingErrorKind>,
     vectors: Vec<Vec<f32>>,
-    requests: RefCell<Vec<(Sha256, String, Option<NonZeroUsize>)>>,
+    requests_mutex: Mutex<Vec<(Sha256, String, Option<NonZeroUsize>)>>,
 }
 
 impl Provider {
     fn new() -> Self {
         Self {
-            calls: Cell::new(0),
+            calls: AtomicUsize::new(0),
             max_calls: None,
             is_config_invalid: false,
             failure: None,
+            failures_by_text: BTreeMap::new(),
             vectors: vec![vec![1., 2., 3.]],
-            requests: RefCell::default(),
+            requests_mutex: Mutex::default(),
         }
+    }
+
+    fn get_calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
     }
 }
 
-impl EmbeddingProvider for Provider {
+impl EmbeddingProvider for Arc<Provider> {
     fn config_validate(&self, _: &EmbeddingConfig) -> EmbeddingResult<()> {
         if self.is_config_invalid {
             Err(EmbeddingError::new(EmbeddingErrorKind::InvalidConfig))
@@ -506,15 +980,22 @@ impl EmbeddingProvider for Provider {
         texts: &[&str],
         dimensions: Option<NonZeroUsize>,
     ) -> EmbeddingResult<Vec<Vec<f32>>> {
-        self.calls.set(self.calls.get() + 1);
+        let calls = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
         assert!(
-            self.max_calls.is_none_or(|limit| self.calls.get() <= limit),
+            self.max_calls.is_none_or(|limit| calls <= limit),
             "provider call bound exceeded"
         );
-        self.requests
-            .borrow_mut()
-            .push((config.get_identity(), texts[0].into(), dimensions));
-        match self.failure {
+        self.requests_mutex.lock().unwrap().push((
+            config.get_identity(),
+            texts[0].into(),
+            dimensions,
+        ));
+        match self
+            .failures_by_text
+            .get(texts[0])
+            .copied()
+            .or(self.failure)
+        {
             Some(kind) => Err(EmbeddingError::new(kind)),
             None => Ok(self.vectors.clone()),
         }
@@ -530,11 +1011,12 @@ fn configuration_is_reread_and_provider_validation_precedes_identity_reset() {
     storage.vector_storage.reset_vectors(None, &old).unwrap();
     let mut provider = Provider::new();
     provider.is_config_invalid = true;
-    let mut service = crate::service::embedding::tests::build_embedding_service(
+    let provider = Arc::new(provider);
+    let mut service = crate::service::embedding_index::tests::build_embedding_index(
         storage,
         Files::new(0),
         MarkdownParser,
-        provider,
+        Arc::clone(&provider),
     );
     // When / Then: configuration is retrieved again; provider validation precedes resetting the vector identity.
     assert!(matches!(
@@ -553,12 +1035,12 @@ fn configuration_is_reread_and_provider_validation_precedes_identity_reset() {
         service.get_configuration().unwrap(),
         ConfigState::Missing
     ));
-    assert_eq!(service.provider.calls.get(), 0);
+    assert_eq!(provider.get_calls(), 0);
 }
 
 #[test]
 fn skipped_ids_are_never_reread_when_processed_work_restarts_selection() {
-    // Given
+    // Given: the first published file loses its knowledge marker.
     let root = TempDir::new().unwrap();
     let mut storage = open_storage(&root);
     let mut files = Files::new(0);
@@ -566,16 +1048,17 @@ fn skipped_ids_are_never_reread_when_processed_work_restarts_selection() {
     publish(&mut storage, &mut files, "b.md", "shared");
     publish(&mut storage, &mut files, "c.md", "different");
     files.documents.insert("a.md".into(), b"unmarked".to_vec());
-    let mut service = crate::service::embedding::tests::build_embedding_service(
+    let provider = Arc::new(Provider::new());
+    let mut service = crate::service::embedding_index::tests::build_embedding_index(
         storage,
         files,
         MarkdownParser,
-        Provider::new(),
+        Arc::clone(&provider),
     );
-    // When
+    // When: draining restarts selection after each successful computation.
     assert_eq!(service.drain().unwrap(), DrainOutcome::Complete);
-    // Then
-    assert_eq!(service.provider.calls.get(), 2);
+    // Then: each file is read once and only two texts reach the provider.
+    assert_eq!(provider.get_calls(), 2);
     assert_eq!(
         *service.file_reader.reads.borrow(),
         BTreeMap::from([("a.md".into(), 1), ("b.md".into(), 1), ("c.md".into(), 1)])
@@ -591,18 +1074,19 @@ fn credential_failures_use_four_durable_attempts_and_three_one_second_waits() {
     let hash = publish(&mut storage, &mut files, "a.md", "knowledge");
     let mut provider = Provider::new();
     provider.failure = Some(EmbeddingErrorKind::Credentials);
-    let mut service = crate::service::embedding::tests::build_embedding_service(
+    let provider = Arc::new(provider);
+    let mut service = crate::service::embedding_index::tests::build_embedding_index(
         storage,
         files,
         MarkdownParser,
-        provider,
+        Arc::clone(&provider),
     );
     // When: the embedding drain runs to completion.
     assert_eq!(service.drain().unwrap(), DrainOutcome::Complete);
     // Then: four attempts and three retry waits are durable.
-    assert_eq!(service.provider.calls.get(), 4);
+    assert_eq!(provider.get_calls(), 4);
     assert_eq!(
-        *service.file_reader.waits.borrow(),
+        *service.file_reader.waits_mutex.lock().unwrap(),
         vec![Duration::from_secs(1); 3]
     );
     let ConfigState::Ready(config) = service.get_configuration().unwrap() else {
@@ -635,11 +1119,12 @@ fn service_defensively_rejects_provider_cardinality_and_nonfinite_vectors() {
         let root = TempDir::new().unwrap();
         let mut provider = Provider::new();
         provider.vectors = vectors;
-        let mut service = crate::service::embedding::tests::build_embedding_service(
+        let provider = Arc::new(provider);
+        let mut service = crate::service::embedding_index::tests::build_embedding_index(
             open_storage(&root),
             Files::new(0),
             MarkdownParser,
-            provider,
+            Arc::clone(&provider),
         );
         // When: a query embedding is requested.
         assert_eq!(
@@ -647,7 +1132,7 @@ fn service_defensively_rejects_provider_cardinality_and_nonfinite_vectors() {
             QueryEmbedding::Unavailable
         );
         // Then: the invalid provider result is rejected.
-        assert_eq!(service.provider.calls.get(), 1);
+        assert_eq!(provider.get_calls(), 1);
         assert_eq!(
             service
                 .cache
@@ -668,7 +1153,8 @@ fn unsupported_query_timestamp_is_an_internal_error_without_truncation() {
     files.time = u64::MAX;
     let mut provider = Provider::new();
     provider.failure = Some(EmbeddingErrorKind::Connection);
-    let mut service = crate::service::embedding::tests::build_embedding_service(
+    let provider = Arc::new(provider);
+    let mut service = crate::service::embedding_index::tests::build_embedding_index(
         open_storage(&root),
         files,
         MarkdownParser,
@@ -701,7 +1187,8 @@ fn rejected_vector_input_drops_poisoned_unit_before_recording_failure() {
         .unwrap();
     let mut provider = Provider::new();
     provider.vectors = vec![vec![1.]];
-    let mut service = crate::service::embedding::tests::build_embedding_service(
+    let provider = Arc::new(provider);
+    let mut service = crate::service::embedding_index::tests::build_embedding_index(
         storage,
         files,
         MarkdownParser,
@@ -733,7 +1220,7 @@ fn rejected_vector_input_drops_poisoned_unit_before_recording_failure() {
             assert_eq!(read.project_get_by_id().unwrap(), revision);
             assert_eq!(service.file_reader.documents, documents);
             assert_eq!(
-                read.text_index_get_by_any_token(&["knowledge"], NonZeroUsize::new(100).unwrap())
+                read.text_index_get_by_any_token(&["knowledge"])
                     .unwrap()
                     .len(),
                 1
@@ -755,7 +1242,7 @@ mod process {
         markdown::file_parse,
         service::{
             CacheDatabase, ConfigState, DrainOutcome, Embedder, EmbeddingConfig, EmbeddingExecutor,
-            QueryEmbedding, StorageRead, VectorDatabase, VectorOutcome,
+            QueryEmbedding, StorageReader, VectorDatabase, VectorOutcome,
         },
     };
     use rusqlite::{Connection, types::Value};
@@ -775,7 +1262,7 @@ mod process {
     use tempfile::TempDir;
 
     const LIMIT: Duration = Duration::from_secs(15);
-    const CHILD: &str = "service::embedding::tests::process::run_child";
+    const CHILD: &str = "service::embedding_index::tests::process::run_child";
     const SUCCESS: &str = r#"{"model":"fixture-alias","embeddings":[[1,2,3]]}"#;
 
     #[test]
@@ -787,7 +1274,7 @@ mod process {
         let storage =
             crate::storage::open_test_storage(&root.join("cache"), &root.join("vectors")).unwrap();
         let mut service =
-            crate::service::embedding::tests::wire_test_embedder(&root, storage).unwrap();
+            crate::service::embedding_index::tests::wire_test_embedder(&root, storage).unwrap();
         // When / Then: each action is checked in its assertion.
         if env::var("LETOPIS_PROCESS_ACTION").as_deref() == Ok("query") {
             assert_eq!(
@@ -1185,7 +1672,7 @@ mod process {
             .unwrap();
     }
 
-    pub(super) fn reach_checkpoint(stage: &str) {
+    pub(in crate::service) fn reach_checkpoint(stage: &str) {
         if env::var("LETOPIS_PROCESS_STAGE").as_deref() != Ok(stage) {
             return;
         }
@@ -1235,7 +1722,7 @@ mod process {
 
     fn reset_with_current_state(fixture: &Fixture) -> EmbeddingConfig {
         let next = Fixture::write_config(&fixture.root, &fixture.listener, 1);
-        let mut service = crate::service::embedding::tests::wire_test_embedder(
+        let mut service = crate::service::embedding_index::tests::wire_test_embedder(
             fixture.root.path(),
             open_storage(&fixture.root),
         )
@@ -1349,7 +1836,7 @@ mod process {
         fn assert_stale_observation(action: &str) {
             // Given: P validates A while its original storage observation is still current.
             let fixture = Fixture::new(0);
-            let mut service = crate::service::embedding::tests::wire_test_embedder(
+            let mut service = crate::service::embedding_index::tests::wire_test_embedder(
                 fixture.root.path(),
                 open_storage(&fixture.root),
             )
@@ -1423,11 +1910,12 @@ fn rejects_a_provider_vector_that_violates_the_first_requested_dimension() {
     files
         .config
         .replace(Some(serde_json::to_vec(&config).unwrap()));
-    let mut service = crate::service::embedding::tests::build_embedding_service(
+    let provider = Arc::new(Provider::new());
+    let mut service = crate::service::embedding_index::tests::build_embedding_index(
         open_storage(&root),
         files,
         MarkdownParser,
-        Provider::new(),
+        Arc::clone(&provider),
     );
     // When: this provider double returns three components despite the request.
     let result = service.embed_query("query").unwrap();
@@ -1439,7 +1927,7 @@ fn rejects_a_provider_vector_that_violates_the_first_requested_dimension() {
         .unwrap()
         .unwrap();
     assert_eq!(error.error, "invalid embedding response");
-    assert_eq!(service.provider.calls.get(), 1);
+    assert_eq!(provider.get_calls(), 1);
 }
 
 #[test]
@@ -1453,11 +1941,12 @@ fn captured_query_never_rereads_or_resets_configuration() {
         .vector_storage
         .reset_vectors(None, &captured.get_identity())
         .unwrap();
-    let mut service = crate::service::embedding::tests::build_embedding_service(
+    let provider = Arc::new(Provider::new());
+    let mut service = crate::service::embedding_index::tests::build_embedding_index(
         storage,
         files,
         MarkdownParser,
-        Provider::new(),
+        Arc::clone(&provider),
     );
     service.file_reader.config.replace(Some(br#"{"embedding_model":{"enabled":true,"provider":"ollama","model":"new-model","parameters":{"base_url":"http://localhost/api"},"max_retries":0}}"#.to_vec()));
     service.file_reader.is_rejecting_config_reads = true;
@@ -1479,7 +1968,7 @@ fn captured_query_never_rereads_or_resets_configuration() {
     );
     assert_eq!(service.file_reader.config_reads.get(), 0);
     assert_eq!(
-        *service.provider.requests.borrow(),
+        *provider.requests_mutex.lock().unwrap(),
         vec![(
             captured.get_identity(),
             "captured query".into(),
@@ -1498,47 +1987,47 @@ fn captured_query_never_rereads_or_resets_configuration() {
 #[test]
 fn captured_query_preserves_readiness_policy_and_document_attempts() {
     // Given: a reserved document attempt must survive every query outcome.
-    let mut fixture = ReservedQueryFixture::new();
+    let mut provider = Provider::new();
+    provider
+        .failures_by_text
+        .insert("fail".into(), EmbeddingErrorKind::Credentials);
+    let provider = Arc::new(provider);
+    let mut fixture = ReservedQueryFixture::new(Arc::clone(&provider));
     let service = &mut fixture.service;
     let hash = fixture.hash;
     let captured = &fixture.captured;
+    let identity = captured.get_identity();
     // When / Then: standalone readiness maps unreadable config to unavailable.
-    assert_eq!(
-        service.embed_query("query").unwrap(),
-        QueryEmbedding::Unavailable
-    );
-    assert_eq!(service.provider.calls.get(), 0);
-    for failure in [true, false] {
-        // Given: captured readiness policy and document attempts.
-        service.provider.failure = failure.then_some(EmbeddingErrorKind::Credentials);
-        // When: the captured query is embedded.
+    let standalone = service.embed_query("query").unwrap();
+    assert_eq!(standalone, QueryEmbedding::Unavailable);
+    assert_eq!(provider.get_calls(), 0);
+    for is_failure in [true, false] {
+        // When: the captured model handles a failing query and then a successful one.
         let result = service
             .embed_query_with_config(QueryEmbeddingRequest {
-                text: "query",
+                text: if is_failure { "fail" } else { "query" },
                 config: captured,
                 dimensions: None,
             })
             .unwrap();
         // Then: document attempts and readiness policy remain unchanged.
-        assert_eq!(matches!(result, QueryEmbedding::Unavailable), failure);
-        let cache = std::rc::Rc::clone(&service.cache);
-        cache
+        assert_eq!(matches!(result, QueryEmbedding::Unavailable), is_failure);
+        service
+            .cache
             .with_read_tx(|| -> crate::service::StorageResult<()> {
-                let read = cache.as_ref();
+                let storage_reader = service.cache.as_ref();
                 assert_eq!(
-                    read.query_error_get_by_id()
-                        .unwrap()
+                    storage_reader
+                        .query_error_get_by_id()?
                         .map(|error| error.error),
-                    failure.then(|| "embedding credentials unavailable".into())
+                    is_failure.then(|| "embedding credentials unavailable".into())
                 );
                 assert_eq!(
-                    read.vector_keys_get_by_search_hash(&captured.get_identity(), &hash)
-                        .unwrap(),
+                    storage_reader.vector_keys_get_by_search_hash(&identity, &hash)?,
                     VectorOutcome::Current(None)
                 );
                 assert_eq!(
-                    read.embed_failures_get_by_search_hash(&captured.get_identity(), &hash)
-                        .unwrap(),
+                    storage_reader.embed_failures_get_by_search_hash(&identity, &hash)?,
                     VectorOutcome::Current(Some(EmbeddingFailure {
                         search_hash: hash,
                         attempts: 1,
@@ -1551,8 +2040,8 @@ fn captured_query_preserves_readiness_policy_and_document_attempts() {
             .unwrap();
     }
     assert_eq!(service.file_reader.config_reads.get(), 1);
-    assert_eq!(service.provider.calls.get(), 2);
-    assert!(service.file_reader.waits.borrow().is_empty());
+    assert_eq!(provider.get_calls(), 2);
+    assert!(service.file_reader.waits_mutex.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -1568,11 +2057,12 @@ fn captured_query_rejects_invalid_provider_policy_without_reset_or_http() {
         .unwrap();
     let mut provider = Provider::new();
     provider.is_config_invalid = true;
-    let mut service = crate::service::embedding::tests::build_embedding_service(
+    let provider = Arc::new(provider);
+    let mut service = crate::service::embedding_index::tests::build_embedding_index(
         storage,
         files,
         MarkdownParser,
-        provider,
+        Arc::clone(&provider),
     );
     // When: a captured query is attempted.
     let result = service
@@ -1585,7 +2075,7 @@ fn captured_query_rejects_invalid_provider_policy_without_reset_or_http() {
     // Then: no provider request or identity reset occurs.
     assert_eq!(result, QueryEmbedding::Unavailable);
     assert_eq!(service.file_reader.config_reads.get(), 0);
-    assert_eq!(service.provider.calls.get(), 0);
+    assert_eq!(provider.get_calls(), 0);
     assert_eq!(
         service
             .cache
@@ -1631,28 +2121,33 @@ fn publish(storage: &mut TestDatabases, files: &mut Files, path: &str, body: &st
     element.search_hash
 }
 
-pub(super) fn reach_checkpoint(stage: &str) {
+pub(in crate::service) fn reach_checkpoint(stage: &str) {
     process::reach_checkpoint(stage);
 }
 
-fn build_embedding_service<M: crate::service::MarkdownCodec, P: EmbeddingProvider>(
+fn build_embedding_index<
+    M: crate::service::MarkdownCodec,
+    P: EmbeddingProvider + Send + Sync + 'static,
+>(
     storage: TestDatabases,
     files: Files,
     markdown: M,
     provider: P,
-) -> EmbeddingService<crate::storage::CacheStorage, crate::storage::VectorStorage, Files, M, P> {
+) -> EmbeddingIndexService<crate::storage::CacheStorage, crate::storage::VectorStorage, Files, M, P>
+{
     let (cache, vectors) = (storage.cache_storage, storage.vector_storage);
-    let clock = Box::new(TestClock {
-        waits: Rc::clone(&files.waits),
+    let clock = Arc::new(TestClock {
+        waits_mutex: Arc::clone(&files.waits_mutex),
         time: files.time,
+        remaining_reads_mutex: Mutex::new(None),
     });
-    EmbeddingService::new(
+    EmbeddingIndexService::new(
         std::rc::Rc::new(cache),
         std::rc::Rc::new(vectors),
         files,
-        clock,
         markdown,
-        provider,
+        Arc::new(EmbeddingService::new(provider)),
+        clock,
     )
 }
 
@@ -1665,12 +2160,12 @@ fn wire_test_embedder(
 }
 
 struct ReservedQueryFixture {
-    service: EmbeddingService<
+    service: EmbeddingIndexService<
         crate::storage::CacheStorage,
         crate::storage::VectorStorage,
         Files,
         MarkdownParser,
-        Provider,
+        Arc<Provider>,
     >,
     // Keep database files alive until the service has closed its connections.
     _root: TempDir,
@@ -1679,7 +2174,7 @@ struct ReservedQueryFixture {
 }
 
 impl ReservedQueryFixture {
-    fn new() -> Self {
+    fn new(provider: Arc<Provider>) -> Self {
         let root = TempDir::new().unwrap();
         let mut storage = open_storage(&root);
         let mut files = Files::new(0);
@@ -1701,11 +2196,11 @@ impl ReservedQueryFixture {
             .map(get_current)
             .unwrap();
         files.is_rejecting_config_reads = true;
-        let service = crate::service::embedding::tests::build_embedding_service(
+        let service = crate::service::embedding_index::tests::build_embedding_index(
             storage,
             files,
             MarkdownParser,
-            Provider::new(),
+            provider,
         );
         Self {
             service,
@@ -1713,5 +2208,22 @@ impl ReservedQueryFixture {
             hash,
             captured,
         }
+    }
+
+    fn seed_query_error(&self, failure: &QueryError) {
+        let vectors = &self.service.vector_database;
+        vectors
+            .with_write_tx(&self.captured.get_identity(), || {
+                vectors.query_error_upsert_by_id(failure.at, &failure.error)
+            })
+            .map(get_current)
+            .unwrap();
+    }
+
+    fn get_query_error(&self) -> Option<QueryError> {
+        let cache = &self.service.cache;
+        cache
+            .with_read_tx(|| cache.query_error_get_by_id())
+            .unwrap()
     }
 }

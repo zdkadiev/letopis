@@ -4,12 +4,6 @@
 )]
 #[path = "support/cli.rs"]
 mod cli;
-#[expect(
-    dead_code,
-    reason = "Shared drain guard exposes unrelated drain helpers"
-)]
-#[path = "support/drain.rs"]
-mod drain;
 mod support;
 use letopis::{
     service::{EmbeddingExecutor, Refresher},
@@ -21,7 +15,7 @@ use std::{
     time::Duration,
 };
 use support::{
-    embedding::{FixtureReply, HttpFixture, ResponseBarrier},
+    embedding::{FixtureReply, HttpFixture},
     git::isolate_command,
     reading::ReadingRepo,
 };
@@ -256,16 +250,16 @@ fn binary_uses_no_inference_with_fully_seeded_backlog() {
 }
 
 #[test]
-fn nested_binary_discovers_root_and_launches_existing_detached_drain() {
-    // Given
+fn nested_traversal_refreshes_the_root_index_without_document_inference() {
+    // Given: an unindexed document with no vector and a configured provider.
     let repo = ReadingRepo::new();
-    repo.write_knowledge("a.md", "private query is never embedded");
-    let barrier = ResponseBarrier::default();
-    let http = HttpFixture::start(FixtureReply::Barrier {
-        barrier: barrier.clone(),
+    repo.write_knowledge("a.md", "pending document");
+    let http = HttpFixture::start(FixtureReply::Status {
+        status: 200,
         body: r#"{"model":"fixture","embeddings":[[1,0]]}"#.into(),
     });
     repo.write_config("ollama", &http.get_base_url(), "fixture");
+    // When: traversal starts in a nested directory.
     let mut command = Command::new(env!("CARGO_BIN_EXE_letopis"));
     isolate_command(&mut command);
     command
@@ -275,24 +269,21 @@ fn nested_binary_discovers_root_and_launches_existing_detached_drain() {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cli::OwnedChild::spawn(&mut command);
-    let mut owner = drain::DetachedOwner::new(repo.get_root(), child.get_id());
     child.send_input(
         br#"{"element_ids":["a.md"],"mode":"both","direction":"both","depth":0,"limit":1}"#,
     );
-    // When
     let response = get_response(&child.collect_output(Duration::from_secs(10)), 0);
-    barrier.wait_until_entered();
-    // Then
-    assert!(owner.get_pid() > 0);
-    barrier.release();
-    owner.wait_for_exit();
+    // Then: only the root index was refreshed and the document still needs a vector.
     assert_eq!(response, json!({"ok":true,"result":{"elements":[]}}));
     assert!(repo.get_root().join(".letopis/cache.db").is_file());
     assert!(!repo.get_root().join("subdir/.letopis").exists());
-    assert_eq!(
-        http.take_requests(),
-        vec![json!({"model":"fixture",
-        "input":["private query is never embedded"],"truncate":false})]
+    assert!(!repo.get_root().join(".letopis/embed.lock").exists());
+    assert!(http.take_requests().is_empty());
+    assert!(
+        wire_embedding_executor(repo.get_root())
+            .unwrap()
+            .is_work_available()
+            .unwrap()
     );
 }
 

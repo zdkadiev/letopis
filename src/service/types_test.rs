@@ -388,10 +388,7 @@ mod configuration_value_tests {
             let files = Files {
                 config: case.raw.as_bytes().to_vec(),
             };
-            let service = ConfigurationService {
-                file_reader: &files,
-                provider: &Provider,
-            };
+            let service = ConfigurationService::new(&files, &Provider);
 
             // When: structural parsing inspects the document.
             let parsed = Configuration::parse(case.raw.as_bytes());

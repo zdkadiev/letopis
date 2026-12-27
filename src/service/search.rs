@@ -1,22 +1,29 @@
 use super::MAX_SEARCH_LIMIT;
+use super::utils::QueryPool;
 use super::utils::is_current_knowledge;
 use super::utils::map_document_error_to_command_error;
 use super::utils::map_file_result_to_document_result;
 use super::{
     CacheDatabase, CommandError, CommandErrorKind, CommandResult, ConfigState, DocumentError,
-    Embedder, EmbeddingConfig, FileReader, KnowledgeMetadata, MarkdownCodec, NodeMetadata,
-    ParsedFile, ProvenanceRequest, QueryEmbedding, QueryEmbeddingRequest, Refresher, SearchFilters,
-    SearchFlag, SearchLink, SearchRequest, Searcher, SnapshotError, SnapshotErrorKind,
-    SourceProvenance, SourceRevisionComparison, SourceRevisionRequest, StorageRead, TextMatch,
-    TransactionError, VectorMatch, VectorOutcome,
+    EmbeddingConfig, FileReader, KnowledgeMetadata, MarkdownCodec, NodeMetadata, ParsedFile,
+    ProvenanceRequest, QueryEmbedding, QueryEmbeddingGroup, QueryEmbeddingGroupError, QueryEncoder,
+    QueryError, QueryOutcome, RecheckFilter, Refresher, SearchEmbeddings, SearchFilters,
+    SearchFlag, SearchIndexReader, SearchLink, SearchRequest, Searcher, SnapshotError,
+    SnapshotErrorKind, SourceProvenance, SourceRevisionComparison, SourceRevisionRequest,
+    StorageReader, StorageResult, TextMatch, TransactionError, VectorMatch, VectorOutcome,
 };
-use crate::domain::{EdgeTarget, KnowledgeId, RepoPath, Sha256, SourceUri, TreeOid};
-use std::path::Path;
+use crate::domain::{EdgeTarget, KnowledgeId, LineRange, RepoPath, Sha256, SourceUri, TreeOid};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
+    fmt, mem,
     num::NonZeroUsize,
+    path::Path,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
-use std::{fmt, rc::Rc};
 
 const FTS_WEIGHT: f64 = 0.425;
 const SEMANTIC_WEIGHT: f64 = 1.0 - FTS_WEIGHT;
@@ -41,22 +48,99 @@ struct ParsedKnowledge {
     parsed: ParsedFile,
 }
 
-/// Infer and validate vector candidates while storage owns the pinned read view.
-struct QueryCandidates<'a, E> {
-    storage_read: &'a dyn StorageRead,
-    embeddings: &'a mut E,
+/// Tracks the model available to the next group and the diagnostics for the whole search.
+struct SearchInference<'a> {
+    storage_reader: &'a dyn StorageReader,
+    embeddings: &'a mut dyn SearchEmbeddings,
+    active: Option<VectorConfig<'a>>,
+    completed: usize,
+    last_error: Option<QueryError>,
 }
 
-/// Observe candidate eligibility through disjoint read-only boundaries.
-struct SearchEligibility<'a, F, M, P> {
-    storage_read: &'a dyn StorageRead,
-    filesystem: &'a F,
-    markdown: &'a M,
-    provenance: &'a P,
+#[derive(Clone, Copy)]
+struct VectorConfig<'a> {
+    config: &'a EmbeddingConfig,
+    dimensions: NonZeroUsize,
 }
 
-struct CandidateReads<'a> {
-    storage_read: &'a dyn StorageRead,
+/// One reader per concurrent task. Each group starts fresh transactions on the same connections.
+struct QueryExecutor<R> {
+    index_readers: Vec<R>,
+    pool: QueryPool,
+    revision: u64,
+}
+
+#[derive(Clone)]
+struct QueryModel {
+    identity: Sha256,
+    dimensions: NonZeroUsize,
+    encode: Arc<QueryEncoder>,
+}
+
+struct SearchQuery<R> {
+    index_reader: R,
+    text: String,
+    model: Option<QueryModel>,
+    revision: u64,
+}
+
+/// An error in one channel must not discard provider failures from other tasks.
+struct QueryGroup {
+    outcomes: Vec<QueryOutcome>,
+    channels: CommandResult<Vec<QueryChannels>>,
+}
+
+struct QueryResult<R> {
+    index_reader: R,
+    outcome: Option<QueryOutcome>,
+    channels: CommandResult<QueryChannels>,
+}
+
+struct QueryChannels {
+    text: Vec<TextMatch>,
+    semantic: Vec<VectorMatch>,
+}
+
+/// Accumulates one contribution per identity in each complete, ordered channel.
+struct SearchRanking<'a> {
+    eligibility: SearchEligibility<'a>,
+    candidates_by_id: BTreeMap<KnowledgeId, RankedCandidate>,
+    channel: usize,
+}
+
+#[derive(Default)]
+struct RankedCandidate {
+    // Full node metadata can wait until link construction. Keep both channel identifiers
+    // so a later match or metadata read must agree with the first observation.
+    row_id: Option<i64>,
+    search_hash: Option<Sha256>,
+    decision: SearchDecision,
+    last_channel: usize,
+    score: f64,
+}
+
+#[derive(Clone, Copy)]
+enum MatchIdentity {
+    Text(i64),
+    Vector(Sha256),
+}
+
+#[derive(Default)]
+enum SearchDecision {
+    Excluded,
+    #[default]
+    Eligible,
+    Observed {
+        lines: LineRange,
+        flags: BTreeSet<SearchFlag>,
+    },
+}
+
+struct SearchEligibility<'a> {
+    storage_reader: &'a dyn StorageReader,
+    filters: &'a SearchFilters,
+    current: CurrentKnowledge<'a>,
+    comparisons: RevisionComparisons<'a>,
 }
 
 struct CandidateMetadata {
@@ -64,22 +148,26 @@ struct CandidateMetadata {
     metadata: KnowledgeMetadata,
 }
 
-/// Refreshes and ranks SQL-selected bounded candidate channels from one scoped read.
+/// Refreshes once, then combines complete query channels on one knowledge revision.
 ///
-/// Boundaries are independently owned; inference cannot upgrade the search read into a write.
-pub(crate) struct SearchService<D, E, F, M, P, C> {
+/// Each task owns its read transaction. Eligibility and link construction share the main read.
+pub(crate) struct SearchService<D, E, F, M, P, C, R = C> {
+    /// Opens an independent read connection for one query.
+    open_search_index_reader: Box<dyn Fn() -> StorageResult<R>>,
+    /// Invocation flag checked once at each query group boundary.
+    is_cancelled: Arc<AtomicBool>,
     /// Canonical document publication before pinning.
-    pub(crate) refresher: D,
-    /// Exclusive scoped search read connection.
-    pub(crate) cache: Rc<C>,
-    /// Query executor owning independent configuration and diagnostic connections.
-    pub(crate) embeddings: E,
+    refresher: D,
+    /// Metadata and source bindings used for all filters and returned links.
+    cache: Rc<C>,
+    /// Prepares model calls and publishes one guarded diagnostic after the reads close.
+    embeddings: E,
     /// Confined live knowledge observations.
-    pub(crate) filesystem: F,
+    filesystem: F,
     /// Shared whole-file knowledge codec.
-    pub(crate) markdown: M,
+    markdown: M,
     /// Read-only observations and comparisons of candidate source bindings.
-    pub(crate) provenance: P,
+    provenance: P,
 }
 
 /// Results demanded by one eligibility computation, after requested-root validation.
@@ -88,7 +176,35 @@ struct RevisionComparisons<'a> {
     results: BTreeMap<(Option<TreeOid>, SourceUri, TreeOid), SourceRevisionComparison>,
 }
 
-impl<D, E, F, M, P, C> fmt::Debug for SearchService<D, E, F, M, P, C> {
+impl<D, E, F, M, P, C, R> SearchService<D, E, F, M, P, C, R> {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The composition root supplies independent dependencies without a parameter wrapper"
+    )]
+    pub(crate) fn new(
+        open_search_index_reader: Box<dyn Fn() -> StorageResult<R>>,
+        is_cancelled: Arc<AtomicBool>,
+        refresher: D,
+        cache: Rc<C>,
+        embeddings: E,
+        filesystem: F,
+        markdown: M,
+        provenance: P,
+    ) -> Self {
+        Self {
+            open_search_index_reader,
+            is_cancelled,
+            refresher,
+            cache,
+            embeddings,
+            filesystem,
+            markdown,
+            provenance,
+        }
+    }
+}
+
+impl<D, E, F, M, P, C, R> fmt::Debug for SearchService<D, E, F, M, P, C, R> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("SearchService")
@@ -98,14 +214,17 @@ impl<D, E, F, M, P, C> fmt::Debug for SearchService<D, E, F, M, P, C> {
 
 impl<
     D: Refresher,
-    E: Embedder,
+    E: SearchEmbeddings,
     F: FileReader,
     M: MarkdownCodec,
     P: SourceProvenance,
     C: CacheDatabase,
-> Searcher for SearchService<D, E, F, M, P, C>
+    R: SearchIndexReader + 'static,
+> Searcher for SearchService<D, E, F, M, P, C, R>
 {
     fn search(&mut self, request: &SearchRequest) -> CommandResult<Vec<SearchLink>> {
+        request.validate_queries()?;
+        let queries = get_unique_queries(&request.queries);
         let limit = request.limit.min(MAX_SEARCH_LIMIT);
         self.refresher
             .refresh(&[])
@@ -115,93 +234,287 @@ impl<
             .map_err(map_snapshot_error_to_command_error)?;
         let config = self
             .embeddings
-            .get_configuration()
+            .prepare_model()
             .map_err(map_error_to_search_command_error)?;
-        let cache = Rc::clone(&self.cache);
-        cache
+
+        let storage_reader: &dyn StorageReader = self.cache.as_ref();
+        let parallelism = self.embeddings.get_query_parallelism().get();
+        let mut inference = SearchInference::new(storage_reader, &mut self.embeddings);
+        let mut ranking = SearchRanking::new(SearchEligibility {
+            storage_reader,
+            filters: &request.filters,
+            current: CurrentKnowledge {
+                filesystem: &self.filesystem,
+                markdown: &self.markdown,
+                last_parsed: None,
+            },
+            comparisons: RevisionComparisons::new(&self.provenance),
+        });
+
+        let result = self
+            .cache
             .with_read_tx(|| {
-                let read: &dyn StorageRead = self.cache.as_ref();
-                let candidates = CandidateReads { storage_read: read };
-                let captured = candidates.capture_vector_config(&config)?;
-                let tokens = tokenize_query(&request.query);
-                if tokens.is_empty() {
-                    return Ok(Vec::new());
+                inference.capture_vector_config(&config)?;
+                let width = parallelism.min(queries.len());
+                let mut executor =
+                    QueryExecutor::new(&self.open_search_index_reader, storage_reader, width)?;
+                for texts in queries.chunks(parallelism) {
+                    if self.is_cancelled.load(Ordering::SeqCst) {
+                        return Err(CommandError::CANCELLED);
+                    }
+                    let model = inference.prepare_query_group()?;
+                    let group = executor.search_group(texts, model.as_ref())?;
+                    let channels = inference.accept_group(group)?;
+                    ranking.add_queries(channels)?;
                 }
-                let vector_matches = QueryCandidates {
-                    storage_read: read,
-                    embeddings: &mut self.embeddings,
-                }
-                .find_vector_candidates(captured, &request.query, limit)?;
-                let text_matches = read
-                    .text_index_get_by_any_token(&tokens, limit)
-                    .map_err(map_error_to_search_command_error)?;
-                validate_metrics(&text_matches, &vector_matches)?;
-                let metadata = candidates
-                    .get_candidate_metadata_by_text_matches_and_vector_matches(
-                        &text_matches,
-                        &vector_matches,
-                    )?;
-                let eligibility = SearchEligibility {
-                    storage_read: read,
-                    filesystem: &self.filesystem,
-                    markdown: &self.markdown,
-                    provenance: &self.provenance,
-                };
-                let links = eligibility
-                    .get_eligible_links_by_metadata_and_filters(&metadata, &request.filters)?;
-                let eligible = links.keys().cloned().collect();
-                let ranked = rank_candidates(&text_matches, &vector_matches, &eligible, limit)?;
-                get_ranked_links(links, ranked)
+                ranking.into_links(limit)
             })
-            .map_err(map_transaction_error_to_search_command_error)
+            .map_err(map_transaction_error_to_search_command_error);
+        match &config {
+            ConfigState::Ready(config) => inference.finish_search(config, queries.len(), result),
+            _ => result,
+        }
     }
 }
 
-impl<F: FileReader, M: MarkdownCodec, P: SourceProvenance> SearchEligibility<'_, F, M, P> {
-    fn get_eligible_links_by_metadata_and_filters(
-        &self,
-        metadata: &BTreeMap<KnowledgeId, KnowledgeMetadata>,
-        filters: &SearchFilters,
-    ) -> CommandResult<BTreeMap<KnowledgeId, SearchLink>> {
-        let mut comparisons = RevisionComparisons::new(self.provenance);
-        let mut links = BTreeMap::new();
-        let mut current = CurrentKnowledge {
-            filesystem: self.filesystem,
-            markdown: self.markdown,
-            last_parsed: None,
-        };
-        for (id, node) in metadata {
-            let sources = self.get_source_bindings_by_id(id)?;
-            if !Self::is_matched_by_sources(&mut comparisons, node, &sources, filters)? {
-                continue;
-            }
-            let mut link = current.build_link(
-                node,
-                self.storage_read
-                    .project_get_by_id()
-                    .map_err(map_error_to_search_command_error)?,
-            )?;
-            let observed = self
-                .provenance
-                .observe_sources(ProvenanceRequest {
-                    source_snapshot: node.source_snapshot.as_ref(),
-                    sources: &sources,
-                })
-                .map_err(map_error_to_search_command_error)?;
-            link.flags.extend(observed.flags);
-            if filters.is_matched_by_flags(&link.flags) {
-                links.insert(id.clone(), link);
-            }
+impl<'a> SearchRanking<'a> {
+    fn new(eligibility: SearchEligibility<'a>) -> Self {
+        Self {
+            eligibility,
+            candidates_by_id: BTreeMap::new(),
+            channel: 0,
+        }
+    }
+
+    // A group bounds concurrent reads only. All queries contribute to the same scores.
+    fn add_queries(&mut self, queries: Vec<QueryChannels>) -> CommandResult<()> {
+        for query in queries {
+            self.add_text_matches(query.text)?;
+            self.add_vector_matches(query.semantic)?;
+        }
+        Ok(())
+    }
+
+    fn add_text_matches(&mut self, matches: Vec<TextMatch>) -> CommandResult<()> {
+        if matches.iter().any(|hit| !hit.bm25.is_finite()) {
+            return Err(build_invalid_search_index_error());
+        }
+        self.observe_new_candidates(matches.iter().map(map_text_match_to_id))?;
+        self.add_channel(
+            matches.into_iter().map(map_text_match_to_identity),
+            FTS_WEIGHT,
+        )
+    }
+
+    fn add_vector_matches(&mut self, matches: Vec<VectorMatch>) -> CommandResult<()> {
+        if matches.iter().any(|hit| !hit.distance.is_finite()) {
+            return Err(build_invalid_search_index_error());
+        }
+        self.observe_new_candidates(matches.iter().map(map_vector_match_to_id))?;
+        self.add_channel(
+            matches.into_iter().map(map_vector_match_to_identity),
+            SEMANTIC_WEIGHT,
+        )
+    }
+
+    fn into_links(mut self, limit: NonZeroUsize) -> CommandResult<Vec<SearchLink>> {
+        // Keep the sort buffer small. Only winners need owned identifiers and flags.
+        let mut ranked: Vec<_> = self
+            .candidates_by_id
+            .iter_mut()
+            .filter(|(_, candidate)| !matches!(candidate.decision, SearchDecision::Excluded))
+            .collect();
+        ranked.sort_unstable_by(|(left_id, left), (right_id, right)| {
+            right
+                .score
+                .total_cmp(&left.score)
+                .then_with(|| left_id.cmp(right_id))
+        });
+        if ranked.is_empty() {
+            return Ok(Vec::new());
+        }
+        let revision = self
+            .eligibility
+            .storage_reader
+            .project_get_by_id()
+            .map_err(map_error_to_search_command_error)?;
+        let mut links = Vec::with_capacity(limit.get().min(ranked.len()));
+        for (id, candidate) in ranked.into_iter().take(limit.get()) {
+            let link = self
+                .eligibility
+                .build_link(id.clone(), mem::take(candidate), revision)?;
+            links.push(link);
         }
         Ok(links)
     }
 
-    fn is_matched_by_sources(
-        comparisons: &mut RevisionComparisons<'_>,
+    fn observe_new_candidates<'b, I>(&mut self, ids: I) -> CommandResult<()>
+    where
+        I: Iterator<Item = &'b KnowledgeId>,
+    {
+        if self.eligibility.filters.needs_recheck == RecheckFilter::Any {
+            return Ok(());
+        }
+        // Group sections by file for bounded parse reuse. Each still gets fresh bytes,
+        // and only the original channel order determines ranks.
+        let mut unseen: Vec<_> = ids
+            .filter(|id| !self.candidates_by_id.contains_key(*id))
+            .collect();
+        unseen.sort_unstable();
+        unseen.dedup();
+        for id in unseen {
+            let candidate = self.eligibility.get_candidate_by_id(id)?;
+            self.candidates_by_id.insert(id.clone(), candidate);
+        }
+        Ok(())
+    }
+
+    fn add_channel<I>(&mut self, matches: I, weight: f64) -> CommandResult<()>
+    where
+        I: Iterator<Item = (KnowledgeId, MatchIdentity)>,
+    {
+        self.channel = self
+            .channel
+            .checked_add(1)
+            .ok_or_else(build_invalid_search_index_error)?;
+        let mut rank = 0usize;
+        for (id, identity) in matches {
+            let candidate = match self.candidates_by_id.entry(id) {
+                Entry::Occupied(existing) => existing.into_mut(),
+                Entry::Vacant(vacant) => {
+                    let candidate = self.eligibility.get_candidate_by_id(vacant.key())?;
+                    vacant.insert(candidate)
+                }
+            };
+            candidate.record_match(identity)?;
+            // Storage orders each channel. Only the first eligible occurrence earns a rank.
+            if candidate.last_channel == self.channel
+                || matches!(candidate.decision, SearchDecision::Excluded)
+            {
+                continue;
+            }
+            candidate.last_channel = self.channel;
+            let position = rank
+                .checked_add(1)
+                .and_then(NonZeroUsize::new)
+                .ok_or_else(build_invalid_search_index_error)?;
+            rank = position.get();
+            candidate.score += calculate_rank_weight(position, weight)?;
+            if !candidate.score.is_finite() {
+                return Err(build_invalid_search_index_error());
+            }
+        }
+        Ok(())
+    }
+}
+
+impl RankedCandidate {
+    fn record_match(&mut self, identity: MatchIdentity) -> CommandResult<()> {
+        let is_consistent = match identity {
+            MatchIdentity::Text(row_id) => *self.row_id.get_or_insert(row_id) == row_id,
+            MatchIdentity::Vector(hash) => *self.search_hash.get_or_insert(hash) == hash,
+        };
+        if !is_consistent {
+            return Err(build_invalid_search_index_error());
+        }
+        Ok(())
+    }
+}
+
+impl SearchEligibility<'_> {
+    fn get_candidate_by_id(&mut self, id: &KnowledgeId) -> CommandResult<RankedCandidate> {
+        if self.filters.sources.is_empty()
+            && self.filters.source_revisions.is_empty()
+            && self.filters.needs_recheck == RecheckFilter::Any
+        {
+            return Ok(RankedCandidate::default());
+        }
+        let CandidateMetadata { row_id, metadata } = self.get_candidate_metadata_by_id(id)?;
+        let sources = self.get_source_bindings_by_id(id)?;
+        let decision = self.get_decision(&metadata, &sources)?;
+        Ok(RankedCandidate {
+            row_id: Some(row_id),
+            search_hash: Some(metadata.search_hash),
+            decision,
+            ..RankedCandidate::default()
+        })
+    }
+
+    fn build_link(
+        &mut self,
+        id: KnowledgeId,
+        mut candidate: RankedCandidate,
+        revision: u64,
+    ) -> CommandResult<SearchLink> {
+        let path = get_knowledge_path(&id)?;
+        let (lines, flags) = match candidate.decision {
+            SearchDecision::Excluded => return Err(build_invalid_search_index_error()),
+            SearchDecision::Observed { lines, flags } => (lines, flags),
+            SearchDecision::Eligible => {
+                let CandidateMetadata { row_id, metadata } =
+                    self.get_candidate_metadata_by_id(&id)?;
+                candidate.record_match(MatchIdentity::Text(row_id))?;
+                candidate.record_match(MatchIdentity::Vector(metadata.search_hash))?;
+                let sources = self.get_source_bindings_by_id(&id)?;
+                let flags = self.observe_flags(&metadata, &path, &sources)?;
+                (metadata.lines, flags)
+            }
+        };
+        Ok(SearchLink {
+            element_id: id,
+            path,
+            lines,
+            revision,
+            flags,
+        })
+    }
+
+    fn get_decision(
+        &mut self,
         node: &KnowledgeMetadata,
         sources: &BTreeSet<SourceUri>,
-        filters: &SearchFilters,
+    ) -> CommandResult<SearchDecision> {
+        if !self.is_matched_by_sources(node, sources)? {
+            return Ok(SearchDecision::Excluded);
+        }
+        if self.filters.needs_recheck == RecheckFilter::Any {
+            return Ok(SearchDecision::Eligible);
+        }
+        let flags = self.observe_flags(node, &get_knowledge_path(&node.id)?, sources)?;
+        if !self.filters.is_matched_by_flags(&flags) {
+            return Ok(SearchDecision::Excluded);
+        }
+        Ok(SearchDecision::Observed {
+            lines: node.lines,
+            flags,
+        })
+    }
+
+    fn observe_flags(
+        &mut self,
+        node: &KnowledgeMetadata,
+        path: &RepoPath,
+        sources: &BTreeSet<SourceUri>,
+    ) -> CommandResult<BTreeSet<SearchFlag>> {
+        let mut flags = self.current.get_flags(node, path)?;
+        let observed = self
+            .comparisons
+            .provenance
+            .observe_sources(ProvenanceRequest {
+                source_snapshot: node.source_snapshot.as_ref(),
+                sources,
+            })
+            .map_err(map_error_to_search_command_error)?;
+        flags.extend(observed.flags);
+        Ok(flags)
+    }
+
+    fn is_matched_by_sources(
+        &mut self,
+        node: &KnowledgeMetadata,
+        sources: &BTreeSet<SourceUri>,
     ) -> CommandResult<bool> {
+        let filters = self.filters;
         if filters.sources.is_empty() && filters.source_revisions.is_empty() {
             return Ok(true);
         }
@@ -212,7 +525,7 @@ impl<F: FileReader, M: MarkdownCodec, P: SourceProvenance> SearchEligibility<'_,
             if filters.source_revisions.is_empty() {
                 return Ok(true);
             }
-            if Self::is_matched_by_revision(comparisons, node, source, filters)? {
+            if self.is_matched_by_revision(node, source)? {
                 return Ok(true);
             }
         }
@@ -220,13 +533,14 @@ impl<F: FileReader, M: MarkdownCodec, P: SourceProvenance> SearchEligibility<'_,
     }
 
     fn is_matched_by_revision(
-        comparisons: &mut RevisionComparisons<'_>,
+        &mut self,
         node: &KnowledgeMetadata,
         source: &SourceUri,
-        filters: &SearchFilters,
     ) -> CommandResult<bool> {
+        let filters = self.filters;
         for revision in &filters.source_revisions {
-            let comparison = comparisons
+            let comparison = self
+                .comparisons
                 .compare_revision(SourceRevisionRequest {
                     source_snapshot: node.source_snapshot.as_ref(),
                     source,
@@ -240,9 +554,27 @@ impl<F: FileReader, M: MarkdownCodec, P: SourceProvenance> SearchEligibility<'_,
         Ok(false)
     }
 
+    fn get_candidate_metadata_by_id(&self, id: &KnowledgeId) -> CommandResult<CandidateMetadata> {
+        let stored = self
+            .storage_reader
+            .nodes_get_by_uri(&EdgeTarget::Knowledge(id.clone()))
+            .map_err(map_error_to_search_command_error)?
+            .ok_or_else(build_invalid_search_index_error)?;
+        let NodeMetadata::Knowledge(node) = stored.metadata else {
+            return Err(build_invalid_search_index_error());
+        };
+        if node.id != *id || node.uri != *id {
+            return Err(build_invalid_search_index_error());
+        }
+        Ok(CandidateMetadata {
+            row_id: stored.row_id,
+            metadata: node,
+        })
+    }
+
     fn get_source_bindings_by_id(&self, id: &KnowledgeId) -> CommandResult<BTreeSet<SourceUri>> {
         Ok(self
-            .storage_read
+            .storage_reader
             .edges_get_by_source_id(Some(id))
             .map_err(map_error_to_search_command_error)?
             .into_iter()
@@ -255,31 +587,26 @@ impl<F: FileReader, M: MarkdownCodec, P: SourceProvenance> SearchEligibility<'_,
 }
 
 impl CurrentKnowledge<'_> {
-    fn build_link(&mut self, node: &KnowledgeMetadata, revision: u64) -> CommandResult<SearchLink> {
-        let path = RepoPath::parse(node.id.as_str().split('#').next().unwrap_or_default())
-            .map_err(map_error_to_search_command_error)?;
+    fn get_flags(
+        &mut self,
+        node: &KnowledgeMetadata,
+        path: &RepoPath,
+    ) -> CommandResult<BTreeSet<SearchFlag>> {
         let file = map_file_result_to_document_result(
             self.filesystem.file_get_by_path(Path::new(path.as_str())),
         )
         .map_err(map_error_to_search_command_error)?;
-        let current = if let Some(file) = file {
-            self.is_current(node, &path, &file.bytes)
+        let is_current = if let Some(file) = file {
+            self.is_current(node, path, &file.bytes)
         } else {
             self.last_parsed = None;
             false
         };
-        let flags = if current {
-            BTreeSet::new()
+        if is_current {
+            Ok(BTreeSet::new())
         } else {
-            BTreeSet::from([SearchFlag::Stale])
-        };
-        Ok(SearchLink {
-            element_id: node.id.clone(),
-            path,
-            lines: node.lines,
-            revision,
-            flags,
-        })
+            Ok(BTreeSet::from([SearchFlag::Stale]))
+        }
     }
 
     /// Reuse only successful parsing after hashing bytes from this binding's fresh capture.
@@ -329,130 +656,273 @@ impl CurrentKnowledge<'_> {
     }
 }
 
-impl<E: Embedder> QueryCandidates<'_, E> {
-    fn find_vector_candidates(
-        &mut self,
-        captured: Option<(&EmbeddingConfig, NonZeroUsize)>,
-        query: &str,
-        limit: NonZeroUsize,
-    ) -> CommandResult<Vec<VectorMatch>> {
-        let Some((config, dimensions)) = captured else {
-            return Ok(Vec::new());
-        };
-        let result = self
-            .embeddings
-            .embed_query_with_config(QueryEmbeddingRequest {
-                text: query,
-                config,
-                dimensions: Some(dimensions),
-            })
-            .map_err(map_error_to_search_command_error)?;
-        let QueryEmbedding::Available { identity, vector } = result else {
-            return Ok(Vec::new());
-        };
-        if identity != config.get_identity()
-            || vector.len() != dimensions.get()
-            || vector.iter().any(|value| !value.is_finite())
-        {
-            return Err(CommandError::new(
-                CommandErrorKind::InternalError,
-                "invalid search index data",
-            ));
-        }
-        match self
-            .storage_read
-            .vector_index_get_by_vector(&identity, &vector, dimensions.get(), limit)
-            .map_err(map_error_to_search_command_error)?
-        {
-            VectorOutcome::Current(matches) => Ok(matches),
-            VectorOutcome::ConfigChanged => Ok(Vec::new()),
+impl<'a> SearchInference<'a> {
+    fn new(
+        storage_reader: &'a dyn StorageReader,
+        embeddings: &'a mut dyn SearchEmbeddings,
+    ) -> Self {
+        Self {
+            storage_reader,
+            embeddings,
+            active: None,
+            completed: 0,
+            last_error: None,
         }
     }
-}
 
-impl CandidateReads<'_> {
-    fn capture_vector_config<'a>(
-        &self,
-        state: &'a ConfigState,
-    ) -> CommandResult<Option<(&'a EmbeddingConfig, NonZeroUsize)>> {
+    fn capture_vector_config(&mut self, state: &'a ConfigState) -> CommandResult<()> {
+        self.active = None;
         let ConfigState::Ready(config) = state else {
-            return Ok(None);
+            return Ok(());
         };
-        if self
-            .storage_read
-            .meta_get_by_id()
-            .map_err(map_error_to_search_command_error)?
-            != Some(config.get_identity())
-        {
-            return Ok(None);
-        }
         let VectorOutcome::Current(Some(dimensions)) = self
-            .storage_read
+            .storage_reader
             .vector_index_config_get_by_id(&config.get_identity())
             .map_err(map_error_to_search_command_error)?
         else {
-            return Ok(None);
+            return Ok(());
         };
         if config
             .get_dimensions_by_parameters()
             .is_some_and(|size| size != dimensions)
         {
+            return Ok(());
+        }
+        self.active = Some(VectorConfig { config, dimensions });
+        Ok(())
+    }
+
+    fn prepare_query_group(&mut self) -> CommandResult<Option<QueryModel>> {
+        let Some(active) = self.active else {
             return Ok(None);
-        }
-        Ok(Some((config, dimensions)))
-    }
-
-    fn get_candidate_metadata_by_text_matches_and_vector_matches(
-        &self,
-        text_matches: &[TextMatch],
-        vector_matches: &[VectorMatch],
-    ) -> CommandResult<BTreeMap<KnowledgeId, KnowledgeMetadata>> {
-        let mut metadata = BTreeMap::new();
-        for hit in text_matches {
-            let candidate = self.get_candidate_metadata_by_id(&hit.id)?;
-            if candidate.row_id != hit.row_id {
-                return Err(CommandError::new(
-                    CommandErrorKind::InternalError,
-                    "invalid search index data",
-                ));
-            }
-            metadata.insert(hit.id.clone(), candidate.metadata);
-        }
-        for hit in vector_matches {
-            let candidate = self.get_candidate_metadata_by_id(&hit.id)?;
-            if candidate.metadata.search_hash != hit.search_hash {
-                return Err(CommandError::new(
-                    CommandErrorKind::InternalError,
-                    "invalid search index data",
-                ));
-            }
-            metadata.insert(hit.id.clone(), candidate.metadata);
-        }
-        Ok(metadata)
-    }
-
-    fn get_candidate_metadata_by_id(&self, id: &KnowledgeId) -> CommandResult<CandidateMetadata> {
-        let stored = self
-            .storage_read
-            .nodes_get_by_uri(&EdgeTarget::Knowledge(id.clone()))
-            .map_err(map_error_to_search_command_error)?
-            .ok_or_else(build_invalid_search_index_error)?;
-        let NodeMetadata::Knowledge(node) = stored.metadata else {
-            return Err(CommandError::new(
-                CommandErrorKind::InternalError,
-                "invalid search index data",
-            ));
         };
-        if node.id != *id || node.uri != *id {
+        let Some(encode) = self
+            .embeddings
+            .prepare_query_group(active.config, active.dimensions)
+            .map_err(map_error_to_search_command_error)?
+        else {
+            self.active = None;
+            return Ok(None);
+        };
+        Ok(Some(QueryModel {
+            identity: active.config.get_identity(),
+            dimensions: active.dimensions,
+            encode,
+        }))
+    }
+
+    fn accept_group(&mut self, group: QueryGroup) -> CommandResult<Vec<QueryChannels>> {
+        let Some(active) = self.active.filter(|_| !group.outcomes.is_empty()) else {
+            return group.channels;
+        };
+        // Account for every completed attempt before propagating a failed channel read.
+        let completed = group.outcomes.len();
+        let accepted = self
+            .embeddings
+            .build_query_group(active.config, group.outcomes);
+        let embeddings = self.accept_embeddings(active, completed, accepted)?;
+        let mut channels = group.channels?;
+        if channels.len() != embeddings.len() {
+            return Err(build_invalid_search_index_error());
+        }
+        for (channel, embedding) in channels.iter_mut().zip(embeddings) {
+            if matches!(embedding, QueryEmbedding::Unavailable) {
+                channel.semantic.clear();
+            }
+        }
+        Ok(channels)
+    }
+
+    fn accept_embeddings(
+        &mut self,
+        active: VectorConfig<'_>,
+        expected: usize,
+        group: Result<QueryEmbeddingGroup, QueryEmbeddingGroupError>,
+    ) -> CommandResult<Vec<QueryEmbedding>> {
+        let (embeddings, last_error) = match group {
+            Ok(QueryEmbeddingGroup::Ready {
+                embeddings,
+                last_error,
+            }) => (embeddings, last_error),
+            Ok(QueryEmbeddingGroup::Unavailable) => {
+                self.active = None;
+                return Ok(std::iter::repeat_with(|| QueryEmbedding::Unavailable)
+                    .take(expected)
+                    .collect());
+            }
+            Err(error) => {
+                if error.last_error.is_some() {
+                    self.last_error = error.last_error;
+                }
+                return Err(map_error_to_search_command_error(error.cause));
+            }
+        };
+        if embeddings.len() != expected
+            || embeddings.contains(&QueryEmbedding::Unavailable) != last_error.is_some()
+        {
+            return Err(build_invalid_search_index_error());
+        }
+        for embedding in &embeddings {
+            active.verify_embedding(embedding)?;
+        }
+        self.completed += embeddings.len();
+        if last_error.is_some() {
+            self.last_error = last_error;
+        }
+        Ok(embeddings)
+    }
+
+    /// Publishes completed inference independently of later search failures.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` — Configuration captured before opening the search read.
+    /// * `expected` — Number of texts requiring inference.
+    /// * `result` — Search result after the worker and metadata reads have closed.
+    fn finish_search(
+        self,
+        config: &EmbeddingConfig,
+        expected: usize,
+        result: CommandResult<Vec<SearchLink>>,
+    ) -> CommandResult<Vec<SearchLink>> {
+        if self.last_error.is_none() && (self.completed == 0 || self.completed != expected) {
+            return result;
+        }
+        let publication = self
+            .embeddings
+            .publish_query_result(&config.get_identity(), self.last_error.as_ref());
+        let links = result?;
+        publication.map_err(map_error_to_search_command_error)?;
+        Ok(links)
+    }
+}
+
+impl VectorConfig<'_> {
+    fn verify_embedding(&self, embedding: &QueryEmbedding) -> CommandResult<()> {
+        let QueryEmbedding::Available { identity, vector } = embedding else {
+            return Ok(());
+        };
+        if *identity != self.config.get_identity() {
+            return Err(build_invalid_search_index_error());
+        }
+        verify_query_vector(vector, self.dimensions)
+    }
+}
+
+impl<R: SearchIndexReader + 'static> QueryExecutor<R> {
+    fn new(
+        open_search_index_reader: &dyn Fn() -> StorageResult<R>,
+        storage_reader: &dyn StorageReader,
+        width: usize,
+    ) -> CommandResult<Self> {
+        let revision = storage_reader
+            .project_get_by_id()
+            .map_err(map_error_to_search_command_error)?;
+        let pool = QueryPool::new(width).map_err(map_error_to_search_command_error)?;
+        let mut index_readers = Vec::with_capacity(width);
+        for _ in 0..width {
+            index_readers
+                .push(open_search_index_reader().map_err(map_error_to_search_command_error)?);
+        }
+        Ok(Self {
+            index_readers,
+            pool,
+            revision,
+        })
+    }
+
+    fn search_group(
+        &mut self,
+        texts: &[&str],
+        model: Option<&QueryModel>,
+    ) -> CommandResult<QueryGroup> {
+        let mut tasks = Vec::with_capacity(texts.len());
+        for &text in texts {
+            let index_reader = self
+                .index_readers
+                .pop()
+                .ok_or_else(build_invalid_search_index_error)?;
+            let query = SearchQuery {
+                index_reader,
+                text: text.to_owned(),
+                model: model.cloned(),
+                revision: self.revision,
+            };
+            tasks.push(move || query.run());
+        }
+        let mut outcomes = Vec::with_capacity(tasks.len());
+        let mut channels = Vec::with_capacity(tasks.len());
+        for result in self.pool.run(tasks) {
+            self.index_readers.push(result.index_reader);
+            outcomes.extend(result.outcome);
+            channels.push(result.channels);
+        }
+        Ok(QueryGroup {
+            outcomes,
+            channels: channels.into_iter().collect(),
+        })
+    }
+}
+
+impl<R: SearchIndexReader> SearchQuery<R> {
+    /// Pins both channels before inference and returns the reader after closing its transaction.
+    ///
+    /// The caller can still publish a provider failure if the later text lookup failed.
+    fn run(self) -> QueryResult<R> {
+        let mut outcome = None;
+        let channels = self
+            .index_reader
+            .with_read_tx(|| {
+                self.verify_revision()?;
+                if let Some(model) = &self.model {
+                    outcome = Some((model.encode)(&self.text));
+                }
+                let tokens = tokenize_query(&self.text);
+                let text = self
+                    .index_reader
+                    .text_index_get_by_any_token(&tokens)
+                    .map_err(map_error_to_search_command_error)?;
+                let semantic = self.get_vector_matches(outcome.as_ref())?;
+                Ok(QueryChannels { text, semantic })
+            })
+            .map_err(map_transaction_error_to_search_command_error);
+        QueryResult {
+            index_reader: self.index_reader,
+            outcome,
+            channels,
+        }
+    }
+
+    fn verify_revision(&self) -> CommandResult<()> {
+        let revision = self
+            .index_reader
+            .project_get_by_id()
+            .map_err(map_error_to_search_command_error)?;
+        if revision != self.revision {
             return Err(CommandError::new(
                 CommandErrorKind::InternalError,
-                "invalid search index data",
+                "knowledge revision changed during search",
             ));
         }
-        Ok(CandidateMetadata {
-            row_id: stored.row_id,
-            metadata: node,
-        })
+        Ok(())
+    }
+
+    fn get_vector_matches(
+        &self,
+        outcome: Option<&QueryOutcome>,
+    ) -> CommandResult<Vec<VectorMatch>> {
+        let (Some(model), Some(QueryOutcome::Vector(vector))) = (&self.model, outcome) else {
+            return Ok(Vec::new());
+        };
+        verify_query_vector(vector, model.dimensions)?;
+        match self
+            .index_reader
+            .vector_index_get_by_vector(&model.identity, vector, model.dimensions.get())
+            .map_err(map_error_to_search_command_error)?
+        {
+            VectorOutcome::Current(matches) => Ok(matches),
+            VectorOutcome::ConfigChanged => Ok(Vec::new()),
+        }
     }
 }
 
@@ -508,6 +978,24 @@ impl fmt::Debug for RevisionComparisons<'_> {
     }
 }
 
+fn verify_query_vector(vector: &[f32], dimensions: NonZeroUsize) -> CommandResult<()> {
+    if vector.len() != dimensions.get() || vector.iter().any(|component| !component.is_finite()) {
+        return Err(build_invalid_search_index_error());
+    }
+    Ok(())
+}
+
+fn get_unique_queries(queries: &[String]) -> Vec<&str> {
+    let mut texts: Vec<_> = queries
+        .iter()
+        .map(String::as_str)
+        .filter(|text| text.chars().any(char::is_alphanumeric))
+        .collect();
+    texts.sort_unstable();
+    texts.dedup();
+    texts
+}
+
 fn tokenize_query(query: &str) -> Vec<&str> {
     query
         .split(|ch: char| !ch.is_alphanumeric())
@@ -524,128 +1012,25 @@ fn map_snapshot_error_to_command_error(cause: SnapshotError) -> CommandError {
     CommandError::new_with_cause(kind, "cannot search source revisions", cause)
 }
 
-/// Returns the ranked eligible text and vector matches up to `limit`.
-///
-/// # Arguments
-///
-/// * `text_matches` — Full-text matches contributing the text ranking channel.
-/// * `vector_matches` — Vector matches contributing the vector ranking channel.
-/// * `eligible` — Candidate identities allowed in the final ranking.
-/// * `limit` — Positive maximum number of identities returned.
-fn rank_candidates(
-    text_matches: &[TextMatch],
-    vector_matches: &[VectorMatch],
-    eligible: &BTreeSet<KnowledgeId>,
-    limit: NonZeroUsize,
-) -> CommandResult<Vec<KnowledgeId>> {
-    validate_metrics(text_matches, vector_matches)?;
-    let text_ranks = rank_channel(
-        text_matches.iter().map(|hit| (&hit.id, hit.bm25)).collect(),
-        eligible,
-        FTS_WEIGHT,
-    )?;
-    let vector_ranks = rank_channel(
-        vector_matches
-            .iter()
-            .map(|hit| (&hit.id, hit.distance))
-            .collect(),
-        eligible,
-        SEMANTIC_WEIGHT,
-    )?;
-    let mut scores = BTreeMap::new();
-    for (id, weight) in text_ranks.into_iter().chain(vector_ranks) {
-        let score = scores.entry(id.clone()).or_insert(0.0);
-        *score += weight;
-        if !score.is_finite() {
-            return Err(CommandError::new(
-                CommandErrorKind::InternalError,
-                "invalid search index data",
-            ));
-        }
-    }
-    let mut ranked: Vec<_> = scores.into_iter().collect();
-    ranked.sort_by(|(left_id, left), (right_id, right)| {
-        right.total_cmp(left).then_with(|| left_id.cmp(right_id))
-    });
-    Ok(ranked
-        .into_iter()
-        .take(limit.get())
-        .map(|(id, _)| id)
-        .collect())
+fn map_text_match_to_id(hit: &TextMatch) -> &KnowledgeId {
+    &hit.id
 }
 
-/// Returns the links for the ranked identities in ranking order.
-///
-/// # Arguments
-///
-/// * `links` — Eligible links keyed by knowledge identity.
-/// * `ranked` — Ranked identities that must all exist in `links`.
-///
-/// # Errors
-/// Reports an internal error for an identity missing from `links`.
-fn get_ranked_links(
-    mut links: BTreeMap<KnowledgeId, SearchLink>,
-    ranked: Vec<KnowledgeId>,
-) -> CommandResult<Vec<SearchLink>> {
-    ranked
-        .into_iter()
-        .map(|id| {
-            links
-                .remove(&id)
-                .ok_or_else(build_invalid_search_index_error)
-        })
-        .collect()
+fn map_vector_match_to_id(hit: &VectorMatch) -> &KnowledgeId {
+    &hit.id
 }
 
-/// Rejects non-finite metrics from text and vector matches.
-///
-/// The check runs before eligibility can discard their candidates.
-///
-/// # Arguments
-///
-/// * `text_matches` — Full-text matches whose metrics are validated.
-/// * `vector_matches` — Vector matches whose metrics are validated.
-fn validate_metrics(
-    text_matches: &[TextMatch],
-    vector_matches: &[VectorMatch],
-) -> CommandResult<()> {
-    let metrics = text_matches
-        .iter()
-        .map(|hit| hit.bm25)
-        .chain(vector_matches.iter().map(|hit| hit.distance));
-    if metrics.into_iter().any(|metric| !metric.is_finite()) {
-        return Err(CommandError::new(
-            CommandErrorKind::InternalError,
-            "invalid search index data",
-        ));
-    }
-    Ok(())
+fn map_text_match_to_identity(hit: TextMatch) -> (KnowledgeId, MatchIdentity) {
+    (hit.id, MatchIdentity::Text(hit.row_id))
 }
 
-fn rank_channel<'a>(
-    mut channel: Vec<(&'a KnowledgeId, f64)>,
-    eligible: &BTreeSet<KnowledgeId>,
-    channel_weight: f64,
-) -> CommandResult<Vec<(&'a KnowledgeId, f64)>> {
-    channel.retain(|(id, _)| eligible.contains(*id));
-    channel.sort_by(|(left_id, left), (right_id, right)| {
-        // Signed zeros are equal metrics and therefore use the same identity tie-break.
-        if left == right {
-            left_id.cmp(right_id)
-        } else {
-            left.total_cmp(right)
-        }
-    });
-    let mut seen = BTreeSet::new();
-    channel.retain(|(id, _)| seen.insert(*id));
-    for (index, (_, weight)) in channel.iter_mut().enumerate() {
-        let rank = index
-            .checked_add(1)
-            .and_then(NonZeroUsize::new)
-            .ok_or_else(build_invalid_search_index_error)?;
-        *weight = calculate_rank_weight(rank, channel_weight)?;
-    }
-    Ok(channel)
+fn map_vector_match_to_identity(hit: VectorMatch) -> (KnowledgeId, MatchIdentity) {
+    (hit.id, MatchIdentity::Vector(hit.search_hash))
+}
+
+fn get_knowledge_path(id: &KnowledgeId) -> CommandResult<RepoPath> {
+    RepoPath::parse(id.as_str().split('#').next().unwrap_or_default())
+        .map_err(map_error_to_search_command_error)
 }
 
 /// Calculates the contribution of one channel to weighted reciprocal rank fusion.

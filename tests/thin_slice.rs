@@ -1,17 +1,11 @@
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead};
+use letopis::service::{CacheDatabase, StorageReader};
 #[expect(
     dead_code,
     reason = "Shared child supervision also offers unrelated runtime fixture helpers"
 )]
 #[path = "support/cli.rs"]
 mod cli;
-#[expect(
-    dead_code,
-    reason = "Only detached ownership is used from the shared drain fixtures"
-)]
-#[path = "support/drain.rs"]
-mod drain;
 mod support;
 #[path = "support/thin_slice.rs"]
 mod thin_slice;
@@ -139,32 +133,33 @@ fn binary_inspect_retains_knowledge_bytes_separately_from_source_basis() {
 }
 
 #[test]
-fn binary_search_returns_before_background_embedding_and_reuses_vectors() {
-    // Given: no vectors, and a provider that cannot return until released.
+fn binary_search_leaves_document_work_for_explicit_embed_and_reuses_vectors() {
+    // Given: a published corpus with no vectors and a local provider.
     let fixture = SliceFixture::new();
     fixture.load();
     let before = fixture.capture_user_state();
     let revision = fixture.get_projection().revision;
-    let barrier = ResponseBarrier::default();
-    let http = HttpFixture::start(FixtureReply::Barrier {
-        barrier: barrier.clone(),
+    let http = HttpFixture::start(FixtureReply::Status {
+        status: 200,
         body: SUCCESS.into(),
     });
-    let config = fixture
-        .get_repo()
-        .write_config("ollama", &http.get_base_url(), "fixture");
-    let mut foreground = spawn_product(
-        &fixture,
-        &["search"],
-        Some(br#"{"query":"CacheScope","limit":10}"#),
+    let repo = fixture.get_repo();
+    let config = repo.write_config("ollama", &http.get_base_url(), "fixture");
+
+    // When: the user searches before computing document vectors.
+    let response = get_response(
+        &repo.invoke(&["search"], br#"{"queries":["CacheScope"],"limit":10}"#),
+        0,
     );
-    let mut owner = drain::DetachedOwner::new(fixture.get_repo().get_root(), foreground.get_id());
-    // When: foreground EOF arrives while document inference is still blocked.
-    let response = get_response(&foreground.collect_output(Duration::from_secs(10)), 0);
-    barrier.wait_until_entered();
-    barrier.release();
-    owner.wait_for_exit();
-    // Then: persisted literal hash/vector and exactly one inference per text.
+
+    // Then: lexical results do not require document inference.
+    assert!(!response["result"].as_array().unwrap().is_empty());
+    assert!(http.take_requests().is_empty());
+
+    // When: the user requests vectors for the published documents.
+    get_response(&repo.invoke(&["embed"], b"{}"), 0);
+
+    // Then: each text is embedded once and the result survives a second invocation.
     let requests = http.take_requests();
     assert_eq!(requests.len(), 3);
     assert_eq!(requests[0]["input"], json!([CACHE_TEXT]));
@@ -176,7 +171,7 @@ fn binary_search_returns_before_background_embedding_and_reuses_vectors() {
     assert!(http.take_requests().is_empty());
     assert_eq!(fixture.get_projection().revision, revision);
     assert_eq!(fixture.capture_user_state(), before);
-    emit_slice("background", "search", 0, &response);
+    emit_slice("explicit_embed", "search", 0, &response);
 }
 
 #[test]
@@ -243,7 +238,7 @@ fn binary_invalid_file_keeps_last_projection_and_publishes_valid_neighbor() {
     let response = get_response(
         &fixture
             .get_repo()
-            .invoke(&["search"], br#"{"query":"FreshNeighbor","limit":10}"#),
+            .invoke(&["search"], br#"{"queries":["FreshNeighbor"],"limit":10}"#),
         0,
     );
     // Then: valid membership advances, invalid current inspection rejects.

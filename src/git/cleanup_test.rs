@@ -283,14 +283,7 @@ fn register_namespace_checkpoint(
 
 fn run_signal_child(root: &std::path::Path) -> ! {
     let cleanup = Arc::new(GitWriteCleanup::new());
-    let writer = Arc::new(crate::cli::ResponseWriter::default());
-    let _listener = crate::commands::install_foreground_listener(
-        &["check".into()],
-        &writer,
-        Arc::clone(&cleanup),
-        crate::process::SigintListener::signal_listener_install,
-    )
-    .unwrap();
+    let _listener = crate::commands::install_cleanup_test_listener(Arc::clone(&cleanup));
     let (_stage, path) = cleanup.stage_create(root).unwrap();
     let _active = fs::File::create(path.join("active")).unwrap();
     let (_reference, _writer) = cleanup

@@ -12,7 +12,7 @@ TK-14 соединяет существующие Markdown/Git/SQLite/search/ins
 Новые проверки работают настоящим CLI и реальным provider transport, с controlled
 loopback Ollama HTTP, а не с реальной моделью. SQL/vector seed не используется.
 
-Начальный переносимый навык: [skills/letopis/SKILL.md](../../../../../skills/letopis/SKILL.md).
+Начальный переносимый навык: [skills/letopis/SKILL.md](https://github.com/zdkadiev/letopis/blob/a63cf90cdecda7da8d91313817797f1f6d478127/skills/letopis/SKILL.md).
 README содержит реально выполненный loader: source commit/tree → Markdown templates →
 product CLI refresh. Для TK-15 меняется набор входов, а не путь публикации. Генератор
 100k/100k/500k, RAM и usefulness pilot остаются TK-15…17.

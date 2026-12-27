@@ -1,5 +1,5 @@
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, GraphRead, VectorDatabase};
+use letopis::service::{CacheDatabase, GraphReader, VectorDatabase};
 use storage_support::{Databases, open_storage};
 #[path = "support/storage.rs"]
 mod storage_support;
@@ -25,7 +25,7 @@ fn pages_neighbors_in_type_and_identity_order() {
         .cache
         .with_read_tx(|| {
             let read = &storage.cache;
-            let key = GraphRead::nodes_get_by_uri(read, &parse_address("./root.md"))
+            let key = GraphReader::nodes_get_by_uri(read, &parse_address("./root.md"))
                 .unwrap()
                 .unwrap()
                 .key;
@@ -74,7 +74,7 @@ fn intersects_modes_and_type_filters_before_the_page_bound() {
         .cache
         .with_read_tx(|| {
             let read = &storage.cache;
-            let key = GraphRead::nodes_get_by_uri(read, &parse_address("root.md"))
+            let key = GraphReader::nodes_get_by_uri(read, &parse_address("root.md"))
                 .unwrap()
                 .unwrap()
                 .key;
@@ -113,7 +113,7 @@ fn keeps_incoming_edges_in_original_orientation() {
         .cache
         .with_read_tx(|| {
             let read = &storage.cache;
-            let key = GraphRead::nodes_get_by_uri(read, &parse_address("b.md"))
+            let key = GraphReader::nodes_get_by_uri(read, &parse_address("b.md"))
                 .unwrap()
                 .unwrap()
                 .key;
@@ -146,7 +146,7 @@ fn filters_incoming_modes_and_types_before_limiting() {
         .cache
         .with_read_tx(|| {
             let read = &storage.cache;
-            let key = GraphRead::nodes_get_by_uri(read, &parse_address("b.md"))
+            let key = GraphReader::nodes_get_by_uri(read, &parse_address("b.md"))
                 .unwrap()
                 .unwrap()
                 .key;
@@ -185,57 +185,44 @@ fn retains_one_snapshot_across_pages() {
         &root.path().join("vectors.db"),
     )
     .unwrap();
-    let key = storage
-        .cache
+    let types = BTreeSet::from([EdgeType::parse("supports").unwrap()]);
+    let graph_reader = &storage.cache;
+    let node_key = graph_reader
         .with_read_tx(|| {
-            let read = &storage.cache;
-            let key = GraphRead::nodes_get_by_uri(read, &parse_address("root.md"))
-                .unwrap()
+            let node_key = GraphReader::nodes_get_by_uri(graph_reader, &parse_address("root.md"))?
                 .unwrap()
                 .key;
-            let types = BTreeSet::from([EdgeType::parse("supports").unwrap()]);
-            let mut request = build_request(key, NeighborDirection::Outgoing, 1);
+            let mut request = build_request(node_key, NeighborDirection::Outgoing, 1);
             request.edge_types = &types;
             // When: the first supports page is retrieved.
-            let first = read.edges_get_by_row_id_and_type(&request).unwrap();
+            let first = graph_reader.edges_get_by_row_id_and_type(&request)?;
             // Then: the pinned reader retains old neighbors across a concurrent publication.
             assert_eq!(summarize(&first), ["supports:root.md>a.md"]);
             let cursor = build_cursor(first.last().unwrap());
+            let writer = &writer.cache;
             writer
-                .cache
                 .with_write_tx(|| {
-                    let write = &writer.cache;
-                    write
-                        .edges_delete_by_source_id(&KnowledgeId::parse("root.md").unwrap())
-                        .unwrap();
-                    write
-                        .edges_save_by_source_id_and_target_id_and_type(&build_edge(
-                            "root.md", "c.md", "supports",
-                        ))
-                        .unwrap();
-
-                    write.project_get_revision()
+                    writer.edges_delete_by_source_id(&KnowledgeId::parse("root.md").unwrap())?;
+                    let replacement = build_edge("root.md", "c.md", "supports");
+                    writer.edges_save_by_source_id_and_target_id_and_type(&replacement)
                 })
                 .unwrap();
             request.after = Some(&cursor);
             assert_eq!(
-                summarize(&read.edges_get_by_row_id_and_type(&request).unwrap()),
+                summarize(&graph_reader.edges_get_by_row_id_and_type(&request)?),
                 ["supports:root.md>b.md"]
             );
 
-            Ok::<_, StorageError>(key)
+            Ok::<_, StorageError>(node_key)
         })
         .unwrap();
 
-    storage
-        .cache
+    graph_reader
         .with_read_tx(|| {
-            let read = &storage.cache;
-            let types = BTreeSet::from([EdgeType::parse("supports").unwrap()]);
-            let mut request = build_request(key, NeighborDirection::Outgoing, 1);
+            let mut request = build_request(node_key, NeighborDirection::Outgoing, 1);
             request.edge_types = &types;
             assert_eq!(
-                summarize(&read.edges_get_by_row_id_and_type(&request).unwrap()),
+                summarize(&graph_reader.edges_get_by_row_id_and_type(&request)?),
                 ["supports:root.md>c.md"]
             );
 
@@ -272,7 +259,7 @@ fn bounds_large_degrees_and_rejects_excessive_page_limits() {
         .cache
         .with_read_tx(|| {
             let read = &storage.cache;
-            let key = GraphRead::nodes_get_by_uri(read, &parse_address("c.md"))
+            let key = GraphReader::nodes_get_by_uri(read, &parse_address("c.md"))
                 .unwrap()
                 .unwrap()
                 .key;
@@ -319,7 +306,7 @@ fn resolves_local_range_and_opaque_url_identities_from_actual_node_kinds() {
                 ("https://Host/A?q=1#L0-L9", "https://Host/A?q=1#L0-L9", true),
             ] {
                 // When: a local, ranged or opaque URL address is resolved.
-                let node = GraphRead::nodes_get_by_uri(read, &parse_address(raw))
+                let node = GraphReader::nodes_get_by_uri(read, &parse_address(raw))
                     .unwrap()
                     .unwrap();
                 // Then: resolved references preserve normalized addresses and stored node kinds.
@@ -327,7 +314,7 @@ fn resolves_local_range_and_opaque_url_identities_from_actual_node_kinds() {
                 assert_eq!(matches!(node.element, EdgeTarget::Source(_)), source);
             }
             assert!(
-                GraphRead::nodes_get_by_uri(read, &parse_address("absent.md"))
+                GraphReader::nodes_get_by_uri(read, &parse_address("absent.md"))
                     .unwrap()
                     .is_none()
             );
@@ -354,11 +341,11 @@ fn does_not_decode_unselected_node_metadata() {
             let read = &storage.cache;
             // When / Then: reference and neighbor retrieval succeed without decoding unselected columns.
             assert!(
-                GraphRead::nodes_get_by_uri(read, &parse_address("a.md"))
+                GraphReader::nodes_get_by_uri(read, &parse_address("a.md"))
                     .unwrap()
                     .is_some()
             );
-            let key = GraphRead::nodes_get_by_uri(read, &parse_address("root.md"))
+            let key = GraphReader::nodes_get_by_uri(read, &parse_address("root.md"))
                 .unwrap()
                 .unwrap()
                 .key;

@@ -2213,10 +2213,7 @@ fn configuration_reads_without_sampling_wall_clock() {
         .before_clock
         .replace(Some(Box::new(|| panic!("unexpected wall-clock sample"))));
     let provider = crate::embedding::HttpProviders::new(None);
-    let service = ConfigurationService {
-        file_reader: &files,
-        provider: &provider,
-    };
+    let service = ConfigurationService::new(&files, &provider);
     // When: configuration is read and parsed.
     let configuration = service.get_config().unwrap();
     // Then: bytes are available without consulting the clock.

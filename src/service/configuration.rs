@@ -13,8 +13,20 @@ const MIGRATION_REQUIRED: &str = "embedding configuration requires migration";
 
 /// Observes the current validated embedding configuration without changing state.
 pub(crate) struct ConfigurationService<'a> {
-    pub(crate) file_reader: &'a dyn FileReader,
-    pub(crate) provider: &'a dyn EmbeddingProvider,
+    file_reader: &'a dyn FileReader,
+    provider: &'a dyn EmbeddingProvider,
+}
+
+impl<'a> ConfigurationService<'a> {
+    pub(crate) fn new(
+        file_reader: &'a dyn FileReader,
+        provider: &'a dyn EmbeddingProvider,
+    ) -> Self {
+        Self {
+            file_reader,
+            provider,
+        }
+    }
 }
 
 impl fmt::Debug for ConfigurationService<'_> {

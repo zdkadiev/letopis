@@ -1,16 +1,23 @@
 use super::{
     CommandError, CommandErrorKind, CommandProblem, CommandResult, DiscoveryConfig, DocumentError,
-    DocumentErrorKind, DocumentResult, FileReader, GitIgnoreMode, GitWorktreeListing,
-    GraphDiagnostics, KnowledgeMetadata, PROVENANCE_BATCH_SIZE, ParsedFile, ProvenanceIssue,
-    ProvenanceRequest, SourceProvenance, StorageError, StorageRead, TransactionError,
+    DocumentErrorKind, DocumentResult, EmbeddingConfig, EmbeddingError, EmbeddingErrorKind,
+    FileReader, GitIgnoreMode, GitWorktreeListing, GraphDiagnostics, KnowledgeMetadata,
+    PROVENANCE_BATCH_SIZE, ParsedFile, ProvenanceIssue, ProvenanceRequest, SourceProvenance,
+    StorageError, StorageReader, TransactionError, VectorDatabase, VectorOutcome,
 };
 use crate::domain::{KnowledgeId, RepoPath, SourceUri};
 use crate::service::{FileError, FileErrorKind, FileResult};
 use crate::utils::{CONFIG_PATH, IGNORE_PATH, SERVICE_DIRECTORY};
+use futures::{
+    executor::{ThreadPool, block_on, enter},
+    future::{FutureExt, join_all},
+};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
+    error::Error,
     ffi::OsStr,
+    num::NonZeroUsize,
     os::unix::ffi::OsStrExt,
     path::Path,
     thread,
@@ -35,6 +42,12 @@ const SOURCE_NOT_FOUND: &str = "source_not_found";
 const SOURCE_CHANGED: &str = "source_changed";
 const REPORTED_PROBLEMS_LIMIT: usize = 100;
 
+/// Runs bounded groups for one invocation and joins all admitted work before returning.
+#[derive(Debug)]
+pub(super) struct QueryPool {
+    pool: Option<ThreadPool>,
+}
+
 /// Selects document candidates for one operation using borrowed infrastructure capabilities.
 pub(super) struct CandidateSelection<'a> {
     pub(super) git: &'a dyn GitWorktreeListing,
@@ -57,11 +70,65 @@ pub(super) struct CandidateObservation {
 
 /// Borrows graph and provenance observers for one pinned check/status operation.
 pub(super) struct CheckObservations<'a> {
-    pub(super) storage_read: &'a dyn StorageRead,
+    pub(super) storage_reader: &'a dyn StorageReader,
     /// Graph-only diagnostics over the same supplied read view.
     pub(super) graph: &'a dyn GraphDiagnostics,
     /// Source observations with bounded batching for the selected knowledge elements.
     pub(super) provenance: &'a dyn SourceProvenance,
+}
+
+impl QueryPool {
+    /// Creates a local pool unless the caller is already inside a futures executor.
+    ///
+    /// # Arguments
+    ///
+    /// * `width` — Maximum worker count, zero when there is no work.
+    ///
+    /// # Returns
+    /// The invocation's pool, using direct calls when nesting would panic.
+    ///
+    /// # Errors
+    /// Reports thread creation failures before submitting any work.
+    pub(super) fn new(width: usize) -> std::io::Result<Self> {
+        let pool = if width == 0 || enter().is_err() {
+            None
+        } else {
+            Some(ThreadPool::builder().pool_size(width).create()?)
+        };
+        Ok(Self { pool })
+    }
+
+    /// Runs independent tasks concurrently and collects their results in submission order.
+    ///
+    /// # Arguments
+    ///
+    /// * `tasks` — Independent operations with owned resources.
+    ///
+    /// # Returns
+    /// One result per submitted operation, in the same order.
+    ///
+    /// # Panics
+    /// Propagates panics from the submitted operations.
+    pub(super) fn run<T, F>(&self, tasks: Vec<F>) -> Vec<T>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> T + Send + 'static,
+    {
+        let Some(pool) = &self.pool else {
+            let mut results = Vec::with_capacity(tasks.len());
+            for task in tasks {
+                results.push(task());
+            }
+            return results;
+        };
+        let mut handles = Vec::with_capacity(tasks.len());
+        for task in tasks {
+            let (future, handle) = async move { task() }.remote_handle();
+            pool.spawn_ok(future);
+            handles.push(handle);
+        }
+        block_on(join_all(handles))
+    }
 }
 
 impl std::fmt::Debug for CandidateSelection<'_> {
@@ -298,11 +365,11 @@ impl CheckObservations<'_> {
 
     fn find_source_problems(&self, paths: &[RepoPath]) -> CommandResult<Vec<CommandProblem>> {
         let knowledge_provenance = self
-            .storage_read
+            .storage_reader
             .nodes_get_provenance_by_kind()
             .map_err(map_storage_error_to_check_corpus_command_error)?;
         let source_uris_by_source_id = self
-            .storage_read
+            .storage_reader
             .edges_get_by_type()
             .map_err(map_storage_error_to_check_corpus_command_error)?;
         let selected: BTreeSet<&str> = paths.iter().map(RepoPath::as_str).collect();
@@ -683,6 +750,54 @@ fn is_corpus_entry(entry: &[u8]) -> bool {
 /// Builds the error reported when document candidates cannot be listed.
 fn build_candidate_list_error() -> DocumentError {
     DocumentError::new(DocumentErrorKind::InternalError, CANDIDATE_LIST_MESSAGE)
+}
+
+pub(super) fn get_embedding_dimensions<V: VectorDatabase>(
+    vector_database: &V,
+    config: &EmbeddingConfig,
+) -> super::EmbeddingResult<VectorOutcome<Option<NonZeroUsize>>> {
+    vector_database
+        .with_read_tx(&config.get_identity(), || {
+            vector_database.vector_index_config_get_by_id()
+        })
+        .map_err(map_storage_transaction_error_to_embedding_error)
+}
+
+pub(super) fn map_storage_transaction_error_to_embedding_error(
+    error: TransactionError<StorageError>,
+) -> EmbeddingError {
+    match error {
+        TransactionError::Operation(error) | TransactionError::Storage(error) => {
+            EmbeddingError::new_with_cause(EmbeddingErrorKind::InternalError, error)
+        }
+    }
+}
+
+pub(super) fn map_file_error_to_embedding_error(cause: FileError) -> EmbeddingError {
+    // Legacy captures classify invalid/stale input separately from failed OS calls.
+    // The file boundary retains OS causes even when a syscall reports deletion or NOFOLLOW.
+    let kind = match cause.get_kind() {
+        FileErrorKind::NonRegular | FileErrorKind::Changed | FileErrorKind::UnsafePath
+            if cause.source().is_none() =>
+        {
+            EmbeddingErrorKind::Input
+        }
+        _ => EmbeddingErrorKind::InternalError,
+    };
+    EmbeddingError::new_with_cause(kind, cause)
+}
+
+/// Converts an error to an internal embedding error.
+///
+/// # Arguments
+///
+/// * `cause` — Failure from an embedding step.
+pub(super) fn map_error_to_embedding_internal_error<
+    E: std::error::Error + Send + Sync + 'static,
+>(
+    cause: E,
+) -> EmbeddingError {
+    EmbeddingError::new_with_cause(EmbeddingErrorKind::InternalError, cause)
 }
 
 #[cfg(test)]

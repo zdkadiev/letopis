@@ -4,10 +4,13 @@
 
 ## Реализованная граница TK-20 — 2026-10-25
 
-[Утверждённая спецификация](../../../superpowers/specs/2026-10-25-tk-20-source-identity-design.md):
-`SourceReader::read_source(&mut StorageRead, &SourceUri)` возвращает
-`Result<Option<SourceObservation>, DocumentError>`. Caller владеет уже открытым
-pinned read view и refresh. Reader не открывает БД, не публикует и не обновляет граф.
+[Исходная спецификация TK-20](../../../superpowers/specs/2026-10-25-tk-20-source-identity-design.md)
+описывает наблюдение за адресованным источником. Действующий вызов
+[`SourceReader::get_source_by_uri(&self, uri: &SourceUri)`](../../../../src/service/mod.rs#L701-L718)
+возвращает `DocumentResult<Option<SourceObservation>>`.
+`SourceService` использует переданный при создании `CacheDatabase` и присоединяется
+к совместимой транзакции или открывает собственное чтение. Внутри этой области
+`StorageReader` возвращает метаданные узла. Чтение источника не обновляет граф.
 Отсутствующий source или knowledge по этому адресу даёт `None` до I/O.
 Локальный source наблюдается через confined FileSystem: точные bytes файла либо
 включительного диапазона, без UTF-8/EOL преобразования. Результат содержит только
@@ -98,14 +101,14 @@ corruption — InternalError. Разные trees с равными адресо�
 [Проверка filters](../checks/TK-22/report.md) подтверждает новый read-only метод
 `SourceProvenance::validate_revisions(&BTreeSet<TreeOid>) -> Result<(), SnapshotError>`.
 Search проверяет все нормализованные requested trees после refresh и до configuration,
-inference и candidate-dependent exits, в том числе пустого query/корпуса.
+inference и candidate-dependent exits, в том числе при отсутствии токенов в строках или при пустом корпусе.
 `SearchFilters` передаёт `RecheckFilter::{Any,Required,NotRequired}` и ordered sets
 точных SourceUri/TreeOid. Поля сочетаются AND, значения списка OR; пустой список
 не ограничивает. Source и revision совпадают в одной текущей pinned binding;
 каждое знание сравнивается со своим basis. Whole-file и range — разные identities.
 Remote URL не загружается и не доказывает равенство bytes. Наблюдение flags выполняется
 один раз и сохраняется в returned link; отсутствие flags не удостоверяет истинность.
-JSON filters реализованы; source в CLI inspect остаётся TK-24, status UI — TK-28.
+По состоянию на TK-22 оставались отдельные задачи TK-24 для `inspect` и TK-28 для `status`.
 
 ## Реализованная граница issue #108 — 2026-11-10
 
@@ -173,7 +176,7 @@ Observe не подтверждает знание и не пишет новый
 
 ## Timing and limits
 
-Synchronous in-process call; no independent deadline or quota. The caller owns the existing read view or write unit. Computing embeddings never runs inside the write unit. Resource limits remain those of mechanics and resource-math.
+Synchronous in-process call; no independent deadline or quota. The injected cache owner joins a compatible scope or starts a pinned read. Computing embeddings never runs inside the write unit. Resource limits remain those of mechanics and resource-math.
 
 ## Errors
 

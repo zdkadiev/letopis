@@ -124,7 +124,7 @@ def run_smoke(binary: Path):
         report = invoke(binary, nested, ['check'], {})
         if report != {'problems': []}:
             raise ValueError(f'unexpected validation report: {report}')
-        links = invoke(binary, nested, ['search'], {'query': 'retry', 'limit': 10})
+        links = invoke(binary, nested, ['search'], {'queries': ['retry'], 'limit': 10})
         if not any(link['element_id'] == element_id for link in links):
             raise ValueError('search did not find the fixture knowledge')
         traversal = invoke(binary, nested, ['traverse'], {

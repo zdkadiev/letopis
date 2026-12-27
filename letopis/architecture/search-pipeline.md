@@ -1,7 +1,7 @@
 # Knowledge retrieval
 
 ## Graph model and traversal {#graph-and-traversal}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 Knowledge elements are identified by repository path or path plus anchor. A graph
 edge is identified by the triple `(source, target, type)`; `external` targets a
 source address and other types target knowledge. Self-loops and target-kind/type
@@ -27,41 +27,44 @@ links and metadata, not the Markdown body.
 [Traversal service](../../src/service/traversal.rs "letopis:type=external;path=src/service/traversal.rs")
 
 ## Request bounds and retrieval {#request-bounds}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"55e01a3c79ab0430582c7dd5603de7f9d70a5521"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
-A search request requires a query. An omitted limit defaults to 100; an explicit
-positive limit uses min(limit, 100). Zero/null/invalid numeric forms are errors.
-The same effective L bounds each SQL channel and the final response.
+Pass a nonempty `queries` array. The positive `limit` defaults to 100 and caps at 100.
+Each string needs a character outside Unicode `White_Space`. U+0085 alone fails.
+U+FEFF and U+001C pass without tokens. Unknown fields including `query` and `paths` fail before refresh.
+Only exact duplicates after decoding count once. Query count has no separate cap.
 
-Search refreshes the projection, validates all requested source revisions and
-captures configuration before its pinned read. `SearchService` splits the query
-into Unicode alphanumeric words. Without words it skips matching and inference.
-The provider receives the original query. If it fails, text results remain available.
-`StorageRead::text_index_get_by_any_token` takes borrowed literal tokens.
-`CacheStorage` escapes double quotes, quotes each token (including operator
-names), joins them with OR and binds the expression to MATCH.
-FTS5/BM25 and vec1 cosine matching, joins, ordering and top-L selection execute
-inside SQLite. Rust decodes only selected knowledge IDs and ranking metadata:
-at most L per channel, at most 2L unique candidates. It loads no complete vector
-or FTS result collection. SQLite's own exact scan/workspace may still cover all
-vectors; final SQL limiting follows current-node joins and URI tie ordering.
+`SearchService` refreshes once, validates source revisions and captures configuration.
+The caller pins metadata, bindings and link coordinates. Tasks use `SearchIndexReader`
+to verify that revision and read both rankings in a separate transaction. A mismatch fails search.
+Tasks can see different vectors added by a concurrent `embed` for the same model.
 
-Only selected candidates receive fresh knowledge/provenance observations. Filters
-apply inside that pool without refill; lower candidates cannot fill an excluded
-head. Each channel keeps the best hit per ID and renumbers survivors from one.
-Weighted reciprocal rank fusion adds `weight / (5 + rank)` per present channel
-with text weight 0.425 and semantic weight 1 − 0.425. Results are limited after
-sorting by descending computed score. Only exact floating-point ties use ascending
-knowledge ID. This replaces full-corpus eligible RRF and tail-candidate
-error observation; global refresh/revision/SQL failures still apply. No new ANN,
-runtime, embedding identity reset or physical vector ownership change is involved.
+Strings without Unicode alphanumeric tokens skip MATCH and inference after preliminary checks.
+Each remaining string gets one task in a group of up to two. The provider receives the original
+string. Its failure drops only that semantic list. `CacheStorage` quotes tokens including operators,
+joins with OR and binds to MATCH. SQLite sorts by ascending BM25 or cosine distance, then URI.
+
+Address and revision filters must match the same binding. `needs_recheck` selects flagged or
+unflagged links. Each ID reuses its decision and flags. Without that filter only winners need
+freshness checks. Without filters metadata and bindings also wait until winners are known.
+Required read or validation failures abort search.
+
+In Rust `str::Ord` order, rank each eligible ID once per complete list, text before semantics.
+Apply one Weighted RRF and one final limit. Return `element_id`, `path`, `lines`, `revision` and `flags`.
 
 [Search service](../../src/service/search.rs "letopis:type=external;path=src/service/search.rs")
+[Worker read contract](../../src/service/mod.rs#L1552-L1573 "letopis:type=external;path=src/service/mod.rs#L1552-L1573")
 [CLI defaults and validation](../../src/cli/input.rs "letopis:type=external;path=src/cli/input.rs")
-[Shared request limit](../../src/service/types.rs "letopis:type=external;path=src/service/types.rs")
+[X-1 search schema](../../docs/zkit/letopis/contracts/schemas/X-1-cli.yaml "letopis:type=external;path=docs/zkit/letopis/contracts/schemas/X-1-cli.yaml")
+[Shared request limit and validation](../../src/service/types.rs "letopis:type=external;path=src/service/types.rs")
 [FTS SQL](../../src/storage/cache.rs "letopis:type=external;path=src/storage/cache.rs")
 [Vector SQL](../../src/storage/vector.rs "letopis:type=external;path=src/storage/vector.rs")
-[Agreed design](../../docs/superpowers/specs/2026-11-07-bounded-search-design.md "letopis:type=external;path=docs/superpowers/specs/2026-11-07-bounded-search-design.md")
+[Superseded November SQL limit](../../docs/superpowers/specs/2026-11-07-bounded-search-design.md "letopis:type=external;path=docs/superpowers/specs/2026-11-07-bounded-search-design.md")
+[Independent query reads](../../docs/zkit/letopis/contracts/I-8-read-view.md "letopis:type=external;path=docs/zkit/letopis/contracts/I-8-read-view.md")
+[Parallel query design](../../docs/superpowers/specs/2026-12-27-issue-123-parallel-queries.md "letopis:type=external;path=docs/superpowers/specs/2026-12-27-issue-123-parallel-queries.md")
+[Multi-query design](../../docs/superpowers/specs/2026-12-27-issue-123-multi-query-search-design.md "letopis:type=external;path=docs/superpowers/specs/2026-12-27-issue-123-multi-query-search-design.md")
+[Embedding groups and query diagnostics](embedding-execution.md#service "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#service")
+[Global ranking invariant](../invariants/search.md#global-top-k "letopis:type=related_to;path=letopis/invariants/search.md#global-top-k")
 
 ## Measured search behavior {#measurements}
 <!-- letopis: {"created_at":1793278527,"source_snapshot":"331ae0dd190b2aa304e1476fe8726bd016f3d4d8"} -->
