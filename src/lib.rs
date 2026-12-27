@@ -24,8 +24,8 @@ use crate::service::{
     EmbeddingExecutor, EmbeddingProvider, EmbeddingResult, EmbeddingService, FileError,
     FileErrorKind, FileIdentity, FileLocker, FileReader, FileResult, FileWriter, GitSnapshots,
     GraphDiagnostics, GraphDiagnosticsService, GraphService, InitService, Initializer,
-    InspectionService, Inspector, ProvenanceService, Refresher, SearchService, Searcher,
-    ServiceError, ServiceErrorKind, ServiceResult, SnapshotError, SnapshotErrorKind,
+    InspectionService, Inspector, ProvenanceService, Refresher, SearchEmbeddings, SearchService,
+    Searcher, ServiceError, ServiceErrorKind, ServiceResult, SnapshotError, SnapshotErrorKind,
     SnapshotVerifier, SourceDiffer, SourceProvenance, SourceReader, SourceService, StatusReader,
     StatusService, StorageError, StorageErrorKind, StorageResult, TraversalService, Traverser,
 };
@@ -494,11 +494,9 @@ fn wire_searcher_with_repository(
     let directory = filesystem
         .directory_create_by_path(Path::new(SERVICE_DIRECTORY))
         .map_err(map_error_to_service_search_error)?;
-    let (vector_database, cache) = crate::open_confined_databases(
-        &git.worktree_root_get().join(SERVICE_DIRECTORY),
-        &directory,
-    )
-    .map_err(map_error_to_service_search_error)?;
+    let service_directory = git.worktree_root_get().join(SERVICE_DIRECTORY);
+    let (vector_database, cache) = open_confined_databases(&service_directory, &directory)
+        .map_err(map_error_to_service_search_error)?;
     let cache = Rc::new(cache);
     let vector_database = Rc::new(vector_database);
     let refresher = wire_document_refresher_with_storage(
@@ -507,9 +505,14 @@ fn wire_searcher_with_repository(
         Rc::clone(&cache),
     )
     .map_err(map_error_to_service_search_error)?;
-    let embeddings = wire_embedder(git.worktree_root_get(), Rc::clone(&cache), vector_database)
-        .map_err(map_error_to_service_embedding_error)?;
+    let embeddings = wire_embedding_service(
+        Rc::clone(&cache),
+        vector_database,
+        LocalFileSystem::new(git.worktree_root_get()).map_err(map_error_to_service_search_error)?,
+    )
+    .map_err(map_error_to_service_embedding_error)?;
     Ok(SearchService {
+        open_reader: Box::new(move || open_search_reader(&service_directory, &directory)),
         is_cancelled,
         refresher,
         cache,
@@ -712,14 +715,8 @@ fn wire_embedding_executor_at_root(
     let (vector_database, cache) =
         crate::open_confined_databases(&root.join(SERVICE_DIRECTORY), &directory)
             .map_err(map_error_to_service_embedding_error)?;
-    Ok(EmbeddingService::new(
-        Rc::new(cache),
-        Rc::new(vector_database),
-        filesystem,
-        Arc::new(SystemClock::new()),
-        MarkdownParser::new(),
-        build_embedding_provider().map_err(map_error_to_service_embedding_error)?,
-    ))
+    wire_embedding_service(Rc::new(cache), Rc::new(vector_database), filesystem)
+        .map_err(map_error_to_service_embedding_error)
 }
 
 /// Builds a background runner with an optional embedding executor.
@@ -775,6 +772,14 @@ pub fn wire_embedder<C: service::CacheDatabase, V: service::VectorDatabase>(
     filesystem
         .directory_create_by_path(Path::new(SERVICE_DIRECTORY))
         .map_err(map_error_to_embedding_internal_error)?;
+    wire_embedding_service(cache, vector_database, filesystem)
+}
+
+fn wire_embedding_service<C: service::CacheDatabase, V: service::VectorDatabase>(
+    cache: Rc<C>,
+    vector_database: Rc<V>,
+    filesystem: LocalFileSystem,
+) -> EmbeddingResult<impl SearchEmbeddings + EmbeddingExecutor + use<C, V>> {
     Ok(EmbeddingService::new(
         cache,
         vector_database,
@@ -991,6 +996,26 @@ fn open_confined_databases(
         VectorStorage::new(vector_writer),
         CacheStorage::new(read, cache_writer),
     ))
+}
+
+/// Opens an independent search reader on the databases initialized by this invocation.
+///
+/// # Arguments
+///
+/// * `directory` — Service directory containing both databases.
+/// * `pinned` — Descriptor retained from the initial confined open.
+///
+/// # Returns
+/// A read-only cache connection with the vector database attached for reading.
+///
+/// # Errors
+/// Reports missing, aliased or replaced files and database open failures.
+fn open_search_reader(directory: &Path, pinned: &impl AsFd) -> StorageResult<CacheStorage> {
+    with_verified_database_paths(directory, pinned, |_, _| {
+        let read = storage::open_observed_database(&directory.join("cache.db"))?;
+        storage::attach_read_only_vectors(&read, &directory.join("vectors.db"))?;
+        Ok(CacheStorage::new_observed(Some(read)))
+    })
 }
 
 /// Opens read-only status storage if the service directory exists. A missing directory is

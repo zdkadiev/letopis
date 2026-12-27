@@ -109,10 +109,55 @@ fn two_requests_overlap_and_keep_input_order() {
 }
 
 #[test]
+fn nested_executor_keeps_group_order_and_partial_failures() {
+    // Given: the first text fails and the second has a valid vector.
+    let mut fixture = ReservedQueryFixture::new();
+    let service = &mut fixture.service;
+    Arc::get_mut(&mut service.inference.provider)
+        .unwrap()
+        .failures_by_text
+        .insert("a".into(), EmbeddingErrorKind::Connection);
+
+    // When: a caller already running on a futures executor requests both texts.
+    let group = futures::executor::block_on(async {
+        service.embed_query_group(&fixture.captured, NonZeroUsize::new(3), &["a", "b"])
+    })
+    .unwrap();
+
+    // Then: each text ran once and the group retained both the failure and the vector.
+    let QueryEmbeddingGroup::Ready {
+        embeddings,
+        last_error,
+    } = group
+    else {
+        panic!("missing group")
+    };
+    assert_eq!(
+        embeddings,
+        [
+            QueryEmbedding::Unavailable,
+            QueryEmbedding::Available {
+                identity: fixture.captured.get_identity(),
+                vector: vec![1., 2., 3.],
+            },
+        ]
+    );
+    assert_eq!(last_error.unwrap().error, "embedding connection failed");
+    assert_eq!(service.inference.provider.get_calls(), 2);
+}
+
+#[test]
 fn search_limits_five_queries_to_two_concurrent_requests() {
     // Given: the ready model has a vector dimension but no candidate documents.
     let root = TempDir::new().unwrap();
     let mut search = build_overlap_search(&root);
+    let connections = std::rc::Rc::new(Cell::new(0));
+    let opened = connections.clone();
+    let open = search.open_reader;
+    search.open_reader = Box::new(move || {
+        opened.set(opened.get() + 1);
+        open()
+    });
     let mut request = SearchRequest {
         queries: ["e", "b", "c", "a", "d"].map(String::from).to_vec(),
         limit: NonZeroUsize::MIN,
@@ -122,13 +167,12 @@ fn search_limits_five_queries_to_two_concurrent_requests() {
     // When: search runs all groups, including the final single request.
     search.search(&request).unwrap();
 
-    // Then: each text ran once with two simultaneous requests at the peak.
-    assert!(search.embeddings.query_pool.is_none());
+    // Then: five attempts used two independent readers with at most two requests active.
+    assert_eq!(connections.get(), 2);
     let provider = &search.embeddings.inference.provider;
     let calls = provider.calls.load(Ordering::SeqCst);
     let peak = provider.peak.load(Ordering::SeqCst);
     assert_eq!(calls, 5);
-    assert!(peak <= 2);
     assert_eq!(peak, 2);
     assert_eq!(provider.active.load(Ordering::SeqCst), 0);
 
@@ -136,8 +180,8 @@ fn search_limits_five_queries_to_two_concurrent_requests() {
     request.queries = ["c", "!!!", "c"].map(String::from).to_vec();
     search.search(&request).unwrap();
 
-    // Then: a direct request needs no pool from the previous search.
-    assert!(search.embeddings.query_pool.is_none());
+    // Then: the next call opens only one additional connection.
+    assert_eq!(connections.get(), 3);
     let provider = &search.embeddings.inference.provider;
     assert_eq!(provider.calls.load(Ordering::SeqCst), 6);
 }
@@ -311,8 +355,8 @@ fn group_clock_failure_keeps_the_previous_diagnostic() {
         .embed_query_group(&fixture.captured, None, &["a"])
         .unwrap_err();
 
-    // Then: the direct request needs no pool and fails without publishing a diagnostic.
-    assert!(fixture.service.query_pool.is_none());
+    // Then: the only attempt fails without publishing a diagnostic.
+    assert_eq!(fixture.service.inference.provider.get_calls(), 1);
     assert_eq!(error.cause.get_kind(), EmbeddingErrorKind::InternalError);
     assert_eq!(error.last_error, None);
     assert_eq!(fixture.get_query_error(), Some(previous));
@@ -805,6 +849,11 @@ fn build_overlap_search(root: &TempDir) -> OverlapSearch {
         })
     });
     SearchService {
+        open_reader: crate::service::test_utils::build_query_reader(
+            root.path(),
+            "cache",
+            "vectors",
+        ),
         is_cancelled: Default::default(),
         refresher,
         cache: std::rc::Rc::clone(&embeddings.cache),

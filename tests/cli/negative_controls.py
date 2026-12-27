@@ -24,8 +24,8 @@ CONTROLS = [
 
 READING_CONTROLS = [
     ('captured-config', 'src/service/embedding.rs',
-     '        if self.inference.provider.config_validate(config).is_err()',
-     '        let _ = self.get_configuration();\n        if self.inference.provider.config_validate(config).is_err()',
+     '        let group = self.embed_query_group(request.config, request.dimensions, &[request.text]);',
+     '        let _ = self.get_configuration();\n        let group = self.embed_query_group(request.config, request.dimensions, &[request.text]);',
      ['--lib'], 'service::embedding::tests::captured_query_never_rereads_or_resets_configuration',
      'left: 1'),
     ('candidate-hash', 'src/service/search.rs',
@@ -33,12 +33,12 @@ READING_CONTROLS = [
      'MatchIdentity::Vector(hash) => { self.search_hash.get_or_insert(hash); true },',
      ['--lib'], 'service::search::tests::candidate_metadata_rejects_wrong_rows_and_search_hashes',
      'called `Result::unwrap_err()` on an `Ok` value'),
-    # Nested owner scopes join; restart the actual SQLite snapshot before FTS instead.
+    # Restarting only the worker read exposes new IDs absent from the pinned metadata.
     ('reopen-cache', 'src/storage/cache.rs',
      '        let expression = build_fts_expression(tokens)?;',
      '        let expression = build_fts_expression(tokens)?;\n        db.execute_batch("commit; begin deferred")?;',
      ['--test', 'search_consistency'], 'concurrent_publication_preserves_old_membership_coordinates_and_revision',
-     'left: ["c.md", "new.md"]\n right: ["a.md", "b.md", "c.md"]'),
+     'CommandError { kind: InternalError, message: "invalid search index data", .. }'),
     # Keep captured metadata: reparsing this fixture's unmarked second read would panic first.
     ('live-inspect-reread', 'src/service/inspection.rs',
      '        captured.collect_metadata(&path, parsed, requested);',

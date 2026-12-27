@@ -617,9 +617,9 @@ impl StorageRead for CacheStorage {
         let mut rows = stmt.query(params![expression, SOURCE_KIND])?;
         let mut found = Vec::new();
         while let Some(row) = rows.next()? {
-            let id: String = row.get(0)?;
+            let id = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
             found.push(TextMatch {
-                id: KnowledgeId::parse(&id)?,
+                id: KnowledgeId::parse(id)?,
                 row_id: row.get(1)?,
                 bm25: row.get(2)?,
             });

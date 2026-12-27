@@ -1,26 +1,29 @@
 use super::MAX_SEARCH_LIMIT;
+use super::utils::QueryPool;
 use super::utils::is_current_knowledge;
 use super::utils::map_document_error_to_command_error;
 use super::utils::map_file_result_to_document_result;
 use super::{
     CacheDatabase, CommandError, CommandErrorKind, CommandResult, ConfigState, DocumentError,
-    Embedder, EmbeddingConfig, FileReader, KnowledgeMetadata, MarkdownCodec, NodeMetadata,
-    ParsedFile, ProvenanceRequest, QueryEmbedding, QueryEmbeddingGroup, QueryError, RecheckFilter,
-    Refresher, SearchFilters, SearchFlag, SearchLink, SearchRequest, Searcher, SnapshotError,
-    SnapshotErrorKind, SourceProvenance, SourceRevisionComparison, SourceRevisionRequest,
-    StorageRead, TextMatch, TransactionError, VectorMatch, VectorOutcome,
+    EmbeddingConfig, FileReader, KnowledgeMetadata, MarkdownCodec, NodeMetadata, ParsedFile,
+    ProvenanceRequest, QueryEmbedding, QueryEmbeddingGroup, QueryEmbeddingGroupError, QueryEncoder,
+    QueryError, QueryOutcome, RecheckFilter, Refresher, SearchEmbeddings, SearchFilters,
+    SearchFlag, SearchLink, SearchRequest, Searcher, SnapshotError, SnapshotErrorKind,
+    SourceProvenance, SourceRevisionComparison, SourceRevisionRequest, StorageRead, StorageResult,
+    TextMatch, TransactionError, VectorMatch, VectorOutcome,
 };
 use crate::domain::{EdgeTarget, KnowledgeId, LineRange, RepoPath, Sha256, SourceUri, TreeOid};
-use std::path::Path;
 use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
+    fmt, mem,
     num::NonZeroUsize,
+    path::Path,
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
 };
-use std::{fmt, rc::Rc};
 
 const FTS_WEIGHT: f64 = 0.425;
 const SEMANTIC_WEIGHT: f64 = 1.0 - FTS_WEIGHT;
@@ -45,13 +48,57 @@ struct ParsedKnowledge {
     parsed: ParsedFile,
 }
 
-/// Infer and validate vector candidates while storage owns the pinned read view.
-struct QueryCandidates<'a, E> {
+/// Tracks the model available to the next group and the diagnostics for the whole search.
+struct SearchInference<'a> {
     storage_read: &'a dyn StorageRead,
-    embeddings: &'a mut E,
-    is_unavailable: bool,
+    embeddings: &'a mut dyn SearchEmbeddings,
+    active: Option<VectorConfig<'a>>,
     completed: usize,
     last_error: Option<QueryError>,
+}
+
+#[derive(Clone, Copy)]
+struct VectorConfig<'a> {
+    config: &'a EmbeddingConfig,
+    dimensions: NonZeroUsize,
+}
+
+/// One reader per concurrent task. Each group starts fresh transactions on the same connections.
+struct QueryExecutor<R> {
+    readers: Vec<R>,
+    pool: QueryPool,
+    revision: u64,
+}
+
+#[derive(Clone)]
+struct QueryModel {
+    identity: Sha256,
+    dimensions: NonZeroUsize,
+    encode: Arc<QueryEncoder>,
+}
+
+struct SearchQuery<R> {
+    cache: R,
+    text: String,
+    model: Option<QueryModel>,
+    revision: u64,
+}
+
+/// An error in one channel must not discard provider failures from other tasks.
+struct QueryGroup {
+    outcomes: Vec<QueryOutcome>,
+    channels: CommandResult<Vec<QueryChannels>>,
+}
+
+struct QueryResult<R> {
+    cache: R,
+    outcome: Option<QueryOutcome>,
+    channels: CommandResult<QueryChannels>,
+}
+
+struct QueryChannels {
+    text: Vec<TextMatch>,
+    semantic: Vec<VectorMatch>,
 }
 
 /// Accumulates one contribution per identity in each complete, ordered channel.
@@ -96,26 +143,24 @@ struct SearchEligibility<'a> {
     comparisons: RevisionComparisons<'a>,
 }
 
-struct CandidateReads<'a> {
-    storage_read: &'a dyn StorageRead,
-}
-
 struct CandidateMetadata {
     row_id: i64,
     metadata: KnowledgeMetadata,
 }
 
-/// Refreshes and ranks complete search channels from one scoped read.
+/// Refreshes once, then combines complete query channels on one knowledge revision.
 ///
-/// Boundaries are independently owned; inference cannot upgrade the search read into a write.
-pub(crate) struct SearchService<D, E, F, M, P, C> {
+/// Each task owns its read transaction. Eligibility and link construction share the main read.
+pub(crate) struct SearchService<D, E, F, M, P, C, R = C> {
+    /// Opens an independent read connection for one query.
+    pub(crate) open_reader: Box<dyn Fn() -> StorageResult<R>>,
     /// Invocation flag checked once at each query group boundary.
     pub(crate) is_cancelled: Arc<AtomicBool>,
     /// Canonical document publication before pinning.
     pub(crate) refresher: D,
-    /// Exclusive scoped search read connection.
+    /// Metadata and source bindings used for all filters and returned links.
     pub(crate) cache: Rc<C>,
-    /// Query executor owning independent configuration and diagnostic connections.
+    /// Prepares model calls and publishes one guarded diagnostic after the reads close.
     pub(crate) embeddings: E,
     /// Confined live knowledge observations.
     pub(crate) filesystem: F,
@@ -131,7 +176,7 @@ struct RevisionComparisons<'a> {
     results: BTreeMap<(Option<TreeOid>, SourceUri, TreeOid), SourceRevisionComparison>,
 }
 
-impl<D, E, F, M, P, C> fmt::Debug for SearchService<D, E, F, M, P, C> {
+impl<D, E, F, M, P, C, R> fmt::Debug for SearchService<D, E, F, M, P, C, R> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("SearchService")
@@ -141,12 +186,13 @@ impl<D, E, F, M, P, C> fmt::Debug for SearchService<D, E, F, M, P, C> {
 
 impl<
     D: Refresher,
-    E: Embedder,
+    E: SearchEmbeddings,
     F: FileReader,
     M: MarkdownCodec,
     P: SourceProvenance,
     C: CacheDatabase,
-> Searcher for SearchService<D, E, F, M, P, C>
+    R: CacheDatabase + Send + 'static,
+> Searcher for SearchService<D, E, F, M, P, C, R>
 {
     fn search(&mut self, request: &SearchRequest) -> CommandResult<Vec<SearchLink>> {
         request.validate_queries()?;
@@ -162,43 +208,41 @@ impl<
             .embeddings
             .get_configuration()
             .map_err(map_error_to_search_command_error)?;
-        let read: &dyn StorageRead = self.cache.as_ref();
-        let parallelism = self.embeddings.get_query_parallelism();
-        let mut query = QueryCandidates::new(read, &mut self.embeddings);
+
+        let storage_read: &dyn StorageRead = self.cache.as_ref();
+        let parallelism = self.embeddings.get_query_parallelism().get();
+        let mut inference = SearchInference::new(storage_read, &mut self.embeddings);
+        let mut ranking = SearchRanking::new(SearchEligibility {
+            storage_read,
+            filters: &request.filters,
+            current: CurrentKnowledge {
+                filesystem: &self.filesystem,
+                markdown: &self.markdown,
+                last_parsed: None,
+            },
+            comparisons: RevisionComparisons::new(&self.provenance),
+        });
+
         let result = self
             .cache
             .with_read_tx(|| {
-                let candidates = CandidateReads { storage_read: read };
-                let captured = candidates.capture_vector_config(&config)?;
-                let mut ranking = SearchRanking::new(SearchEligibility {
-                    storage_read: read,
-                    filters: &request.filters,
-                    current: CurrentKnowledge {
-                        filesystem: &self.filesystem,
-                        markdown: &self.markdown,
-                        last_parsed: None,
-                    },
-                    comparisons: RevisionComparisons::new(&self.provenance),
-                });
-                for texts in queries.chunks(parallelism.get()) {
+                inference.capture_vector_config(&config)?;
+                let width = parallelism.min(queries.len());
+                let mut executor = QueryExecutor::new(&self.open_reader, storage_read, width)?;
+                for texts in queries.chunks(parallelism) {
                     if self.is_cancelled.load(Ordering::SeqCst) {
                         return Err(CommandError::CANCELLED);
                     }
-                    let embeddings = query.get_query_embeddings(captured, texts)?;
-                    for (text, embedding) in texts.iter().zip(embeddings) {
-                        let tokens = tokenize_query(text);
-                        let text_matches = read
-                            .text_index_get_by_any_token(&tokens)
-                            .map_err(map_error_to_search_command_error)?;
-                        ranking.add_text_matches(text_matches)?;
-                        ranking.add_vector_matches(query.get_vector_matches(embedding)?)?;
-                    }
+                    let model = inference.prepare_query_group()?;
+                    let group = executor.search_group(texts, model.as_ref())?;
+                    let channels = inference.accept_group(group)?;
+                    ranking.add_queries(channels)?;
                 }
                 ranking.into_links(limit)
             })
             .map_err(map_transaction_error_to_search_command_error);
-        match config {
-            ConfigState::Ready(config) => query.finish_search(&config, queries.len(), result),
+        match &config {
+            ConfigState::Ready(config) => inference.finish_search(config, queries.len(), result),
             _ => result,
         }
     }
@@ -211,6 +255,15 @@ impl<'a> SearchRanking<'a> {
             candidates_by_id: BTreeMap::new(),
             channel: 0,
         }
+    }
+
+    // A group bounds concurrent reads only. All queries contribute to the same scores.
+    fn add_queries(&mut self, queries: Vec<QueryChannels>) -> CommandResult<()> {
+        for query in queries {
+            self.add_text_matches(query.text)?;
+            self.add_vector_matches(query.semantic)?;
+        }
+        Ok(())
     }
 
     fn add_text_matches(&mut self, matches: Vec<TextMatch>) -> CommandResult<()> {
@@ -236,9 +289,10 @@ impl<'a> SearchRanking<'a> {
     }
 
     fn into_links(mut self, limit: NonZeroUsize) -> CommandResult<Vec<SearchLink>> {
+        // Keep the sort buffer small. Only winners need owned identifiers and flags.
         let mut ranked: Vec<_> = self
             .candidates_by_id
-            .into_iter()
+            .iter_mut()
             .filter(|(_, candidate)| !matches!(candidate.decision, SearchDecision::Excluded))
             .collect();
         ranked.sort_unstable_by(|(left_id, left), (right_id, right)| {
@@ -257,7 +311,10 @@ impl<'a> SearchRanking<'a> {
             .map_err(map_error_to_search_command_error)?;
         let mut links = Vec::with_capacity(limit.get().min(ranked.len()));
         for (id, candidate) in ranked.into_iter().take(limit.get()) {
-            links.push(self.eligibility.build_link(id, candidate, revision)?);
+            let link = self
+                .eligibility
+                .build_link(id.clone(), mem::take(candidate), revision)?;
+            links.push(link);
         }
         Ok(links)
     }
@@ -570,35 +627,97 @@ impl CurrentKnowledge<'_> {
     }
 }
 
-impl<'a, E: Embedder> QueryCandidates<'a, E> {
-    fn new(storage_read: &'a dyn StorageRead, embeddings: &'a mut E) -> Self {
+impl<'a> SearchInference<'a> {
+    fn new(storage_read: &'a dyn StorageRead, embeddings: &'a mut dyn SearchEmbeddings) -> Self {
         Self {
             storage_read,
             embeddings,
-            is_unavailable: false,
+            active: None,
             completed: 0,
             last_error: None,
         }
     }
 
-    fn get_query_embeddings(
-        &mut self,
-        captured: Option<(&EmbeddingConfig, NonZeroUsize)>,
-        texts: &[&str],
-    ) -> CommandResult<Vec<QueryEmbedding>> {
-        let unavailable = || {
-            std::iter::repeat_with(|| QueryEmbedding::Unavailable)
-                .take(texts.len())
-                .collect()
+    fn capture_vector_config(&mut self, state: &'a ConfigState) -> CommandResult<()> {
+        self.active = None;
+        let ConfigState::Ready(config) = state else {
+            return Ok(());
         };
-        let Some((config, dimensions)) = captured.filter(|_| !self.is_unavailable) else {
-            return Ok(unavailable());
+        let VectorOutcome::Current(Some(dimensions)) = self
+            .storage_read
+            .vector_index_config_get_by_id(&config.get_identity())
+            .map_err(map_error_to_search_command_error)?
+        else {
+            return Ok(());
         };
-        let group = self
+        if config
+            .get_dimensions_by_parameters()
+            .is_some_and(|size| size != dimensions)
+        {
+            return Ok(());
+        }
+        self.active = Some(VectorConfig { config, dimensions });
+        Ok(())
+    }
+
+    fn prepare_query_group(&mut self) -> CommandResult<Option<QueryModel>> {
+        let Some(active) = self.active else {
+            return Ok(None);
+        };
+        let Some(encode) = self
             .embeddings
-            .embed_query_group(config, Some(dimensions), texts);
-        let group = match group {
-            Ok(group) => group,
+            .prepare_query_group(active.config, active.dimensions)
+            .map_err(map_error_to_search_command_error)?
+        else {
+            self.active = None;
+            return Ok(None);
+        };
+        Ok(Some(QueryModel {
+            identity: active.config.get_identity(),
+            dimensions: active.dimensions,
+            encode,
+        }))
+    }
+
+    fn accept_group(&mut self, group: QueryGroup) -> CommandResult<Vec<QueryChannels>> {
+        let Some(active) = self.active.filter(|_| !group.outcomes.is_empty()) else {
+            return group.channels;
+        };
+        // Account for every completed attempt before propagating a failed channel read.
+        let completed = group.outcomes.len();
+        let accepted = self
+            .embeddings
+            .build_query_group(active.config, group.outcomes);
+        let embeddings = self.accept_embeddings(active, completed, accepted)?;
+        let mut channels = group.channels?;
+        if channels.len() != embeddings.len() {
+            return Err(build_invalid_search_index_error());
+        }
+        for (channel, embedding) in channels.iter_mut().zip(embeddings) {
+            if matches!(embedding, QueryEmbedding::Unavailable) {
+                channel.semantic.clear();
+            }
+        }
+        Ok(channels)
+    }
+
+    fn accept_embeddings(
+        &mut self,
+        active: VectorConfig<'_>,
+        expected: usize,
+        group: Result<QueryEmbeddingGroup, QueryEmbeddingGroupError>,
+    ) -> CommandResult<Vec<QueryEmbedding>> {
+        let (embeddings, last_error) = match group {
+            Ok(QueryEmbeddingGroup::Ready {
+                embeddings,
+                last_error,
+            }) => (embeddings, last_error),
+            Ok(QueryEmbeddingGroup::Unavailable) => {
+                self.active = None;
+                return Ok(std::iter::repeat_with(|| QueryEmbedding::Unavailable)
+                    .take(expected)
+                    .collect());
+            }
             Err(error) => {
                 if error.last_error.is_some() {
                     self.last_error = error.last_error;
@@ -606,27 +725,13 @@ impl<'a, E: Embedder> QueryCandidates<'a, E> {
                 return Err(map_error_to_search_command_error(error.cause));
             }
         };
-        let QueryEmbeddingGroup::Ready {
-            embeddings,
-            last_error,
-        } = group
-        else {
-            self.is_unavailable = true;
-            return Ok(unavailable());
-        };
-        if embeddings.len() != texts.len()
+        if embeddings.len() != expected
             || embeddings.contains(&QueryEmbedding::Unavailable) != last_error.is_some()
         {
             return Err(build_invalid_search_index_error());
         }
         for embedding in &embeddings {
-            if let QueryEmbedding::Available { identity, vector } = embedding
-                && (*identity != config.get_identity()
-                    || vector.len() != dimensions.get()
-                    || vector.iter().any(|component| !component.is_finite()))
-            {
-                return Err(build_invalid_search_index_error());
-            }
+            active.verify_embedding(embedding)?;
         }
         self.completed += embeddings.len();
         if last_error.is_some() {
@@ -635,27 +740,13 @@ impl<'a, E: Embedder> QueryCandidates<'a, E> {
         Ok(embeddings)
     }
 
-    fn get_vector_matches(&self, embedding: QueryEmbedding) -> CommandResult<Vec<VectorMatch>> {
-        let QueryEmbedding::Available { identity, vector } = embedding else {
-            return Ok(Vec::new());
-        };
-        match self
-            .storage_read
-            .vector_index_get_by_vector(&identity, &vector, vector.len())
-            .map_err(map_error_to_search_command_error)?
-        {
-            VectorOutcome::Current(matches) => Ok(matches),
-            VectorOutcome::ConfigChanged => Ok(Vec::new()),
-        }
-    }
-
     /// Publishes completed inference independently of later search failures.
     ///
     /// # Arguments
     ///
     /// * `config` — Configuration captured before opening the search read.
     /// * `expected` — Number of texts requiring inference.
-    /// * `result` — Search result after the pinned read has closed.
+    /// * `result` — Search result after the worker and metadata reads have closed.
     fn finish_search(
         self,
         config: &EmbeddingConfig,
@@ -674,36 +765,131 @@ impl<'a, E: Embedder> QueryCandidates<'a, E> {
     }
 }
 
-impl CandidateReads<'_> {
-    fn capture_vector_config<'a>(
+impl VectorConfig<'_> {
+    fn verify_embedding(&self, embedding: &QueryEmbedding) -> CommandResult<()> {
+        let QueryEmbedding::Available { identity, vector } = embedding else {
+            return Ok(());
+        };
+        if *identity != self.config.get_identity() {
+            return Err(build_invalid_search_index_error());
+        }
+        verify_query_vector(vector, self.dimensions)
+    }
+}
+
+impl<R: CacheDatabase + Send + 'static> QueryExecutor<R> {
+    fn new(
+        open_reader: &dyn Fn() -> StorageResult<R>,
+        storage_read: &dyn StorageRead,
+        width: usize,
+    ) -> CommandResult<Self> {
+        let revision = storage_read
+            .project_get_by_id()
+            .map_err(map_error_to_search_command_error)?;
+        let pool = QueryPool::new(width).map_err(map_error_to_search_command_error)?;
+        let mut readers = Vec::with_capacity(width);
+        for _ in 0..width {
+            readers.push(open_reader().map_err(map_error_to_search_command_error)?);
+        }
+        Ok(Self {
+            readers,
+            pool,
+            revision,
+        })
+    }
+
+    fn search_group(
+        &mut self,
+        texts: &[&str],
+        model: Option<&QueryModel>,
+    ) -> CommandResult<QueryGroup> {
+        let mut tasks = Vec::with_capacity(texts.len());
+        for &text in texts {
+            let cache = self
+                .readers
+                .pop()
+                .ok_or_else(build_invalid_search_index_error)?;
+            let query = SearchQuery {
+                cache,
+                text: text.to_owned(),
+                model: model.cloned(),
+                revision: self.revision,
+            };
+            tasks.push(move || query.run());
+        }
+        let mut outcomes = Vec::with_capacity(tasks.len());
+        let mut channels = Vec::with_capacity(tasks.len());
+        for result in self.pool.run(tasks) {
+            self.readers.push(result.cache);
+            outcomes.extend(result.outcome);
+            channels.push(result.channels);
+        }
+        Ok(QueryGroup {
+            outcomes,
+            channels: channels.into_iter().collect(),
+        })
+    }
+}
+
+impl<R: CacheDatabase> SearchQuery<R> {
+    /// Pins both channels before inference and returns the reader after closing its transaction.
+    ///
+    /// The caller can still publish a provider failure if the later text lookup failed.
+    fn run(self) -> QueryResult<R> {
+        let mut outcome = None;
+        let channels = self
+            .cache
+            .with_read_tx(|| {
+                self.verify_revision()?;
+                if let Some(model) = &self.model {
+                    outcome = Some((model.encode)(&self.text));
+                }
+                let tokens = tokenize_query(&self.text);
+                let text = self
+                    .cache
+                    .text_index_get_by_any_token(&tokens)
+                    .map_err(map_error_to_search_command_error)?;
+                let semantic = self.get_vector_matches(outcome.as_ref())?;
+                Ok(QueryChannels { text, semantic })
+            })
+            .map_err(map_transaction_error_to_search_command_error);
+        QueryResult {
+            cache: self.cache,
+            outcome,
+            channels,
+        }
+    }
+
+    fn verify_revision(&self) -> CommandResult<()> {
+        let revision = self
+            .cache
+            .project_get_by_id()
+            .map_err(map_error_to_search_command_error)?;
+        if revision != self.revision {
+            return Err(CommandError::new(
+                CommandErrorKind::InternalError,
+                "knowledge revision changed during search",
+            ));
+        }
+        Ok(())
+    }
+
+    fn get_vector_matches(
         &self,
-        state: &'a ConfigState,
-    ) -> CommandResult<Option<(&'a EmbeddingConfig, NonZeroUsize)>> {
-        let ConfigState::Ready(config) = state else {
-            return Ok(None);
+        outcome: Option<&QueryOutcome>,
+    ) -> CommandResult<Vec<VectorMatch>> {
+        let (Some(model), Some(QueryOutcome::Vector(vector))) = (&self.model, outcome) else {
+            return Ok(Vec::new());
         };
-        if self
-            .storage_read
-            .meta_get_by_id()
+        verify_query_vector(vector, model.dimensions)?;
+        match self
+            .cache
+            .vector_index_get_by_vector(&model.identity, vector, model.dimensions.get())
             .map_err(map_error_to_search_command_error)?
-            != Some(config.get_identity())
         {
-            return Ok(None);
+            VectorOutcome::Current(matches) => Ok(matches),
+            VectorOutcome::ConfigChanged => Ok(Vec::new()),
         }
-        let VectorOutcome::Current(Some(dimensions)) = self
-            .storage_read
-            .vector_index_config_get_by_id(&config.get_identity())
-            .map_err(map_error_to_search_command_error)?
-        else {
-            return Ok(None);
-        };
-        if config
-            .get_dimensions_by_parameters()
-            .is_some_and(|size| size != dimensions)
-        {
-            return Ok(None);
-        }
-        Ok(Some((config, dimensions)))
     }
 }
 
@@ -757,6 +943,13 @@ impl fmt::Debug for RevisionComparisons<'_> {
         f.debug_struct("RevisionComparisons")
             .finish_non_exhaustive()
     }
+}
+
+fn verify_query_vector(vector: &[f32], dimensions: NonZeroUsize) -> CommandResult<()> {
+    if vector.len() != dimensions.get() || vector.iter().any(|component| !component.is_finite()) {
+        return Err(build_invalid_search_index_error());
+    }
+    Ok(())
 }
 
 fn get_unique_queries(queries: &[String]) -> Vec<&str> {

@@ -95,3 +95,31 @@ fn files_upsert_by_path(&$receiver, file: &$crate::service::FileRow) -> $crate::
 fn files_delete_by_path(&$receiver, path: &$crate::domain::RepoPath) -> $crate::service::StorageResult<()> { $crate::service::CacheDatabase::files_delete_by_path($target, path) }
 }; }
 pub(crate) use delegate_cache_writes;
+
+/// Builds an opener for independent search fixture readers.
+///
+/// # Arguments
+///
+/// * `root` — Existing directory that owns the two databases.
+/// * `cache_name` — Cache filename under the fixture root.
+/// * `vectors_name` — Vector database filename under the same root.
+///
+/// # Returns
+/// An opener that attaches the vector database to a new read-only cache handle.
+///
+/// # Panics
+/// Panics if the fixture root cannot be resolved.
+pub(crate) fn build_query_reader(
+    root: &std::path::Path,
+    cache_name: &str,
+    vectors_name: &str,
+) -> Box<dyn Fn() -> crate::service::StorageResult<crate::storage::CacheStorage>> {
+    let root = root.canonicalize().unwrap();
+    let cache_path = root.join(cache_name);
+    let vectors_path = root.join(vectors_name);
+    Box::new(move || {
+        let read = crate::storage::open_observed_database(&cache_path)?;
+        crate::storage::attach_read_only_vectors(&read, &vectors_path)?;
+        Ok(crate::storage::CacheStorage::new_observed(Some(read)))
+    })
+}

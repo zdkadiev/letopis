@@ -7,6 +7,10 @@ use super::{
 use crate::domain::{KnowledgeId, RepoPath, SourceUri};
 use crate::service::{FileError, FileErrorKind, FileResult};
 use crate::utils::{CONFIG_PATH, IGNORE_PATH, SERVICE_DIRECTORY};
+use futures::{
+    executor::{ThreadPool, block_on, enter},
+    future::{FutureExt, join_all},
+};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -35,6 +39,12 @@ const SOURCE_NOT_FOUND: &str = "source_not_found";
 const SOURCE_CHANGED: &str = "source_changed";
 const REPORTED_PROBLEMS_LIMIT: usize = 100;
 
+/// Runs bounded groups for one invocation and joins all admitted work before returning.
+#[derive(Debug)]
+pub(super) struct QueryPool {
+    pool: Option<ThreadPool>,
+}
+
 /// Selects document candidates for one operation using borrowed infrastructure capabilities.
 pub(super) struct CandidateSelection<'a> {
     pub(super) git: &'a dyn GitWorktreeListing,
@@ -62,6 +72,60 @@ pub(super) struct CheckObservations<'a> {
     pub(super) graph: &'a dyn GraphDiagnostics,
     /// Source observations with bounded batching for the selected knowledge elements.
     pub(super) provenance: &'a dyn SourceProvenance,
+}
+
+impl QueryPool {
+    /// Creates a local pool unless the caller is already inside a futures executor.
+    ///
+    /// # Arguments
+    ///
+    /// * `width` — Maximum worker count, zero when there is no work.
+    ///
+    /// # Returns
+    /// The invocation's pool, using direct calls when nesting would panic.
+    ///
+    /// # Errors
+    /// Reports thread creation failures before submitting any work.
+    pub(super) fn new(width: usize) -> std::io::Result<Self> {
+        let pool = if width == 0 || enter().is_err() {
+            None
+        } else {
+            Some(ThreadPool::builder().pool_size(width).create()?)
+        };
+        Ok(Self { pool })
+    }
+
+    /// Runs independent tasks concurrently and collects their results in submission order.
+    ///
+    /// # Arguments
+    ///
+    /// * `tasks` — Independent operations with owned resources.
+    ///
+    /// # Returns
+    /// One result per submitted operation, in the same order.
+    ///
+    /// # Panics
+    /// Propagates panics from the submitted operations.
+    pub(super) fn run<T, F>(&self, tasks: Vec<F>) -> Vec<T>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> T + Send + 'static,
+    {
+        let Some(pool) = &self.pool else {
+            let mut results = Vec::with_capacity(tasks.len());
+            for task in tasks {
+                results.push(task());
+            }
+            return results;
+        };
+        let mut handles = Vec::with_capacity(tasks.len());
+        for task in tasks {
+            let (future, handle) = async move { task() }.remote_handle();
+            pool.spawn_ok(future);
+            handles.push(handle);
+        }
+        block_on(join_all(handles))
+    }
 }
 
 impl std::fmt::Debug for CandidateSelection<'_> {

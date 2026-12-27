@@ -687,21 +687,20 @@ pub(super) fn vector_index_get_nearest_by_vector(
     vector_index_get_by_vector(connection, &bytes, count)
 }
 
-fn vector_keys_get(connection: &Connection) -> StorageResult<i64> {
+fn vector_keys_get(connection: &Connection) -> StorageResult<usize> {
     let (sql, values) = build_query(
         Query::select()
             .expr(Expr::col(Asterisk).count())
             .from((Schemas::Vec, VectorKeys::Table)),
     )?;
-    connection
-        .query_row(&sql, params_from_iter(values), |r| r.get(0))
-        .map_err(StorageError::from)
+    let count: i64 = connection.query_row(&sql, params_from_iter(values), |row| row.get(0))?;
+    usize::try_from(count).map_err(map_try_from_int_error_to_storage_error)
 }
 
 fn vector_index_get_by_vector(
     connection: &Connection,
     bytes: &[u8],
-    count: i64,
+    key_count: usize,
 ) -> StorageResult<Vec<VectorMatch>> {
     let mut statement = connection.prepare(
         "select n.uri, k.search_hash, v.distance
@@ -711,17 +710,11 @@ fn vector_index_get_by_vector(
          where n.kind <> ?3
          order by v.distance, n.uri",
     )?;
-    let rows = statement.query_map(params![bytes, format!("{{K:{count}}}"), SOURCE_KIND], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, f64>(2)?,
-        ))
-    })?;
-    let key_count = usize::try_from(count).map_err(map_try_from_int_error_to_storage_error)?;
+    let mut rows = statement.query(params![bytes, format!("{{K:{key_count}}}"), SOURCE_KIND])?;
     let mut matches = Vec::new();
-    for row in rows {
-        let (id, search_hash, distance) = row?;
+    while let Some(row) = rows.next()? {
+        let id = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+        let search_hash = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
         // Wait until joined rows exceed half the key count to avoid reserving
         // for many orphan keys. Shared vectors may yield more rows than keys.
         if matches.len() == key_count / 2 {
@@ -730,10 +723,10 @@ fn vector_index_get_by_vector(
                 .map_err(map_try_reserve_error_to_storage_error)?;
         }
         matches.push(VectorMatch {
-            id: KnowledgeId::parse(&id).map_err(map_vector_value_error_to_storage_error)?,
-            search_hash: Sha256::parse(&search_hash)
+            id: KnowledgeId::parse(id).map_err(map_vector_value_error_to_storage_error)?,
+            search_hash: Sha256::parse(search_hash)
                 .map_err(map_vector_value_error_to_storage_error)?,
-            distance,
+            distance: row.get(2)?,
         });
     }
     Ok(matches)

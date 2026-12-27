@@ -22,7 +22,136 @@ struct PausedSearch {
 }
 
 #[test]
-fn publication_between_groups_keeps_one_revision() {
+fn six_channel_ranks_contribute_directly_to_one_top_k() {
+    // Given: three equally long documents have different term frequencies for A, B and C.
+    let repo = ReadingRepo::new();
+    repo.write_knowledge("x.md", "A B B C word word word word");
+    repo.write_knowledge("y.md", "A A A B C C word word");
+    repo.write_knowledge("z.md", "A A B B B C C C");
+    let server = HttpFixture::start_by_text(BTreeMap::from([
+        ("A".into(), build_axis_reply([1, 0, 0, 0])),
+        ("B".into(), build_axis_reply([0, 1, 0, 0])),
+        ("C".into(), build_axis_reply([0, 0, 1, 0])),
+    ]));
+    let config = repo.write_config("ollama", &server.get_base_url(), "fixture");
+    wire_document_refresher(repo.get_root())
+        .unwrap()
+        .refresh(&[])
+        .unwrap();
+    // Equal vector lengths make the first three coordinates determine the three cosine orders.
+    repo.seed_vectors(
+        &config,
+        &[
+            ("x.md", &[3.0, 2.0, 3.0, 3.0]),
+            ("y.md", &[1.0, 1.0, 2.0, 5.0]),
+            ("z.md", &[2.0, 3.0, 1.0, 17.0_f32.sqrt()]),
+        ],
+    );
+    let mut search = wire_searcher(repo.get_root()).unwrap();
+
+    // When: A and B run together, followed by C. The repeated A earns no extra votes.
+    let request = SearchRequest {
+        queries: ["C", "A", "B", "A"].map(String::from).to_vec(),
+        limit: NonZeroUsize::MIN,
+        filters: Default::default(),
+    };
+    let links = search.search(&request).unwrap();
+
+    // Then: the six lists YZX, XZY, ZXY, ZXY, ZYX, XYZ give Z 0.452232 and X 0.440774.
+    // Ranking within each pair first would make X win instead.
+    assert_eq!(get_link_ids(&links), ["z.md"]);
+    assert_eq!(server.take_requests().len(), 3);
+}
+
+#[test]
+fn next_group_can_use_a_vector_published_during_the_first_pair() {
+    // Given: the first pair has no semantic matches and the last query has no text match.
+    let repo = ReadingRepo::new();
+    repo.write_knowledge("a.md", "first document");
+    repo.write_knowledge("b.md", "second document");
+    let barrier = ResponseBarrier::default();
+    let server = HttpFixture::start_by_text(BTreeMap::from([
+        (
+            "alpha".into(),
+            FixtureReply::Barrier {
+                barrier: barrier.clone(),
+                body: "invalid".into(),
+            },
+        ),
+        (
+            "beta".into(),
+            FixtureReply::Status {
+                status: 500,
+                body: String::new(),
+            },
+        ),
+        (
+            "gamma".into(),
+            FixtureReply::Status {
+                status: 200,
+                body: r#"{"model":"fixture","embeddings":[[1,0]]}"#.into(),
+            },
+        ),
+    ]));
+    let config = repo.write_config("ollama", &server.get_base_url(), "fixture");
+    let revision = wire_document_refresher(repo.get_root())
+        .unwrap()
+        .refresh(&[])
+        .unwrap()
+        .revision;
+    repo.seed_vectors(&config, &[("a.md", &[0.0, 1.0])]);
+    let queries = ["gamma", "alpha", "beta"].map(String::from).to_vec();
+    let worker = PausedSearch::spawn_queries(repo.get_root(), barrier.clone(), queries);
+
+    // When: the background writer adds a closer vector before gamma can start.
+    barrier.wait_until_entered();
+    repo.seed_vectors(&config, &[("b.md", &[1.0, 0.0])]);
+    let links = worker.join().unwrap();
+
+    // Then: gamma reads both vectors, while the cache revision is unchanged.
+    assert_eq!(get_link_ids(&links), ["b.md", "a.md"]);
+    assert!(links.iter().all(|link| link.revision == revision));
+    assert_eq!(server.take_requests().len(), 3);
+    assert_can_checkpoint(&repo);
+}
+
+#[test]
+fn different_knowledge_revisions_do_not_mix_links_between_groups() {
+    // Given: three requests span two groups and the first model call is waiting.
+    let repo = ReadingRepo::new();
+    repo.write_knowledge("a.md", "alpha");
+    let (server, barrier) = start_paused("ollama");
+    let config = repo.write_config("ollama", &server.get_base_url(), "fixture");
+    let mut refresher = wire_document_refresher(repo.get_root()).unwrap();
+    let revision = refresher.refresh(&[]).unwrap().revision;
+    repo.seed_vectors(&config, &[("a.md", &[1.0, 0.0])]);
+    let queries = ["alpha", "beta", "gamma"].map(String::from).to_vec();
+    let worker = PausedSearch::spawn_queries(repo.get_root(), barrier.clone(), queries);
+    barrier.wait_until_entered();
+
+    // When: a writer changes the knowledge publication before the next group starts.
+    repo.write_knowledge("b.md", "gamma");
+    let published = refresher.refresh(&[]).unwrap().revision;
+    let error = worker.join().unwrap_err();
+
+    // Then: the old metadata cannot be combined with matches from the later publication.
+    assert!(published > revision);
+    assert_eq!(error.get_kind(), CommandErrorKind::InternalError);
+    assert_eq!(
+        error.get_message(),
+        "knowledge revision changed during search"
+    );
+    assert!(
+        server
+            .take_requests()
+            .iter()
+            .all(|request| request["input"][0] != "gamma")
+    );
+    assert_can_checkpoint(&repo);
+}
+
+#[test]
+fn publication_during_last_task_keeps_its_pinned_revision() {
     // Given: old.md has a vector and new.md is indexed without one before the search starts.
     let repo = ReadingRepo::new();
     for (path, body) in [
@@ -54,7 +183,7 @@ fn publication_between_groups_keeps_one_revision() {
     repo.seed_vectors(&config, &[("new.md", &[1.0, 0.0])]);
     let links = worker.join().unwrap();
 
-    // Then: both groups use old rows and coordinates and the read is released.
+    // Then: every task pinned the old publication before the edit and released it after use.
     assert!(next_revision > old_revision);
     assert!(links.iter().all(|link| link.revision == old_revision));
     assert!(
@@ -618,6 +747,13 @@ fn update_source_snapshot(connection: &rusqlite::Connection, snapshot: Option<&s
             .unwrap(),
         1,
     );
+}
+
+fn build_axis_reply(axis: [u8; 4]) -> FixtureReply {
+    FixtureReply::Status {
+        status: 200,
+        body: serde_json::json!({"model":"fixture","embeddings":[axis]}).to_string(),
+    }
 }
 
 fn get_link_ids(links: &[SearchLink]) -> Vec<&str> {

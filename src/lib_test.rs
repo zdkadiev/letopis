@@ -11,6 +11,42 @@ mod database_tests {
     use tempfile::TempDir;
 
     #[test]
+    fn search_readers_keep_both_databases_read_only_and_close_independently() {
+        // Given: the service directory already contains both databases.
+        let root = TempDir::new().unwrap();
+        let directory = root.path().canonicalize().unwrap();
+        let pinned = File::open(&directory).unwrap();
+        let storage = crate::storage::open_confined_test_storage(&directory, &pinned).unwrap();
+
+        // When: two workers open their own connections and one starts a transaction.
+        let first = crate::open_search_reader(&directory, &pinned).unwrap();
+        let second = crate::open_search_reader(&directory, &pinned).unwrap();
+        first
+            .get_test_reader()
+            .execute_batch("begin deferred")
+            .unwrap();
+
+        // Then: each handle is read only and the other worker has its own transaction state.
+        assert!(!first.get_test_reader().is_autocommit());
+        assert!(second.get_test_reader().is_autocommit());
+        for reader in [&first, &second] {
+            for schema in ["main", "vec"] {
+                assert!(reader.get_test_reader().is_readonly(schema).unwrap());
+            }
+        }
+        drop(first);
+        assert!(second.get_test_reader().is_autocommit());
+        drop(second);
+        drop(storage);
+
+        // When / Then: a missing attachment fails the read without recreating the file.
+        let vectors = directory.join("vectors.db");
+        fs::remove_file(&vectors).unwrap();
+        assert!(crate::open_search_reader(&directory, &pinned).is_err());
+        assert!(!vectors.exists());
+    }
+
+    #[test]
     fn reject_cache_attachment_symlink_installed_after_validation() {
         // Given: pin the service directory and open the vector connection.
         let root = TempDir::new().unwrap();

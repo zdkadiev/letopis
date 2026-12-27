@@ -18,6 +18,7 @@ use std::{
     num::{NonZeroU32, NonZeroUsize},
     os::fd::OwnedFd,
     path::Path,
+    sync::Arc,
     time::Duration,
 };
 
@@ -624,7 +625,7 @@ pub use types::{
 };
 pub(crate) use types::{
     GENERATED_CONFIG, GENERATED_IGNORE, MAX_DIMENSIONS, MAX_SEARCH_LIMIT, MIN_DIMENSIONS,
-    NEIGHBOR_PAGE_QUANTUM,
+    NEIGHBOR_PAGE_QUANTUM, QueryEncoder, QueryOutcome,
 };
 mod background_runner;
 mod check;
@@ -1545,6 +1546,45 @@ pub trait Embedder {
     ) -> EmbeddingResult<VectorOutcome<()>>;
 }
 
+/// Prepares and accepts model calls around a group of independent searches.
+pub(crate) trait SearchEmbeddings: Embedder {
+    /// Checks the current model before dispatching the group.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` — Model captured for this invocation.
+    /// * `dimensions` — Expected size of every successful vector.
+    ///
+    /// # Returns
+    /// A thread-safe model call, or `None` if the model changed.
+    ///
+    /// # Errors
+    /// Reports incompatible transaction scopes or a failed configuration read.
+    fn prepare_query_group(
+        &mut self,
+        config: &EmbeddingConfig,
+        dimensions: NonZeroUsize,
+    ) -> EmbeddingResult<Option<Arc<QueryEncoder>>>;
+
+    /// Checks the model again and selects the last provider error in text order.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` — Model used for inference.
+    /// * `outcomes` — Completed attempts in submission order, including failed attempts.
+    ///
+    /// # Returns
+    /// The accepted group, or an unavailable group when the model changed.
+    ///
+    /// # Errors
+    /// Returns an interruption and the last known diagnostic, if any.
+    fn build_query_group(
+        &self,
+        config: &EmbeddingConfig,
+        outcomes: Vec<QueryOutcome>,
+    ) -> Result<QueryEmbeddingGroup, QueryEmbeddingGroupError>;
+}
+
 /// Compares local sources referenced by the current published knowledge corpus.
 pub trait SourceDiffer {
     /// Finds confirmed changes and reports bindings that could not be compared.
@@ -1641,7 +1681,10 @@ pub trait ConfigReader {
 
 /// Consistent metadata-only hybrid knowledge search.
 pub trait Searcher {
-    /// Returns search links from one refreshed pinned revision.
+    /// Returns search links from one refreshed knowledge revision.
+    ///
+    /// Each text has its own read transaction. Later texts can include newly published
+    /// vectors for the same model. All knowledge metadata comes from the same revision.
     ///
     /// Each distinct text containing a Unicode letter or number contributes its complete
     /// filtered rankings. Other nonblank texts contribute nothing and skip the provider.
@@ -1659,7 +1702,8 @@ pub trait Searcher {
     /// # Errors
     ///
     /// An empty list or a blank text yields `InvalidRequest` before refresh or provider
-    /// access. Reports cancellation at a group boundary, revision validation, refresh, storage, integrity and file failures.
+    /// access. Reports cancellation, revision validation, refresh, storage, integrity and
+    /// file failures. A different knowledge revision in a worker aborts the whole search.
     fn search(&mut self, request: &SearchRequest) -> CommandResult<Vec<SearchLink>>;
 }
 

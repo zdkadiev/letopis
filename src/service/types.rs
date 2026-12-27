@@ -318,6 +318,20 @@ pub enum QueryEmbedding {
     Unavailable,
 }
 
+/// An inference call that owns the provider and clock but no database handles.
+pub(crate) type QueryEncoder = dyn Fn(&str) -> QueryOutcome + Send + Sync;
+
+/// Result of one attempt, independent of any subsequent database read.
+#[derive(Debug)]
+pub(crate) enum QueryOutcome {
+    /// A finite vector checked by the provider.
+    Vector(Vec<f32>),
+    /// A safe diagnostic recorded at the failure time.
+    ProviderFailure(QueryError),
+    /// An infrastructure failure aborting the search.
+    Interrupted(EmbeddingError),
+}
+
 /// Transient query results awaiting one diagnostic publication for the search.
 #[derive(Debug, PartialEq)]
 pub enum QueryEmbeddingGroup {

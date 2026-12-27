@@ -1,9 +1,11 @@
 use crate::service::StorageError;
+use crate::service::{QueryEncoder, QueryOutcome, SearchEmbeddings};
 use crate::storage::get_current;
+use std::sync::Arc;
 
 use super::{
-    CandidateReads, CurrentKnowledge, FTS_WEIGHT, QueryCandidates, RevisionComparisons,
-    SEMANTIC_WEIGHT, SearchEligibility, SearchRanking, calculate_rank_weight, tokenize_query,
+    CurrentKnowledge, FTS_WEIGHT, RevisionComparisons, SEMANTIC_WEIGHT, SearchEligibility,
+    SearchInference, SearchRanking, VectorConfig, calculate_rank_weight, tokenize_query,
 };
 use crate::{
     domain::{Edge, EdgeTarget, EdgeType, ElementKind, KnowledgeId, LineRange, Sha256, SourceUri},
@@ -39,6 +41,12 @@ mockall::mock! {
         fn embed_query_group<'a>(&mut self, config: &EmbeddingConfig, dimensions: Option<NonZeroUsize>, texts: &[&'a str]) -> Result<QueryEmbeddingGroup, QueryEmbeddingGroupError>;
 
         fn publish_query_result<'a>(&mut self, identity: &Sha256, failure: Option<&'a QueryError>) -> EmbeddingResult<VectorOutcome<()>>;
+    }
+
+    impl SearchEmbeddings for Query {
+        fn prepare_query_group(&mut self, config: &EmbeddingConfig, dimensions: NonZeroUsize) -> EmbeddingResult<Option<Arc<QueryEncoder>>>;
+
+        fn build_query_group(&self, config: &EmbeddingConfig, outcomes: Vec<QueryOutcome>) -> Result<QueryEmbeddingGroup, QueryEmbeddingGroupError>;
     }
 }
 
@@ -336,16 +344,13 @@ fn captured_vector_configuration_requires_matching_identity_and_native_dimension
     let config = build_config(2);
     let ready = ConfigState::Ready(config.clone());
     let capture = |state: &ConfigState| {
+        let mut embeddings = MockQuery::new();
+        let mut inference = SearchInference::new(&storage.cache_storage, &mut embeddings);
         storage
             .cache_storage
-            .with_read_tx(|| {
-                CandidateReads {
-                    storage_read: &storage.cache_storage,
-                }
-                .capture_vector_config(state)
-                .map(|value| value.map(|(_, dimensions)| dimensions.get()))
-            })
-            .unwrap()
+            .with_read_tx(|| inference.capture_vector_config(state))
+            .unwrap();
+        Some(inference.active?.dimensions.get())
     };
     // When / Then: identity without a native vector table remains unavailable.
     assert_eq!(capture(&ready), None);
@@ -365,95 +370,99 @@ fn captured_vector_configuration_requires_matching_identity_and_native_dimension
     ] {
         assert_eq!(capture(&state), None);
     }
+
+    // Given: the stored dimension still matches the old settings after a configuration change.
     let incompatible = build_config(3);
     seed_dimension(&storage, &incompatible, 2);
+
+    // When / Then: neither the old identity nor the new incompatible dimensions permit inference.
+    assert_eq!(capture(&ready), None);
     assert_eq!(capture(&ConfigState::Ready(incompatible)), None);
 }
 
 #[test]
 fn malformed_query_vectors_and_embedding_infrastructure_errors_fail_closed() {
-    // Given: malformed query vectors and embedding failures.
+    // Given: the final model check can reject the attempt or return malformed vectors.
     let root = tempfile::TempDir::new().unwrap();
     let storage = open_storage(&root.path().join("cache"), &root.path().join("vectors")).unwrap();
     let config = build_config(2);
-    seed_dimension(&storage, &config, 2);
-    storage
-        .cache_storage
-        .with_read_tx(|| {
-            let read = &storage.cache_storage;
-            for (identity, vector) in [
-                (Sha256::digest(b"wrong model"), vec![1.0, 0.0]),
-                (config.get_identity(), vec![1.0]),
-                (config.get_identity(), vec![f32::NAN, 0.0]),
-            ] {
-                // Given: the query provider returns a mismatched identity or invalid vector.
-                let mut embeddings =
-                    build_query(Some(Ok(QueryEmbedding::Available { identity, vector })));
-                // When: vector candidates are requested.
-                let error = QueryCandidates::new(read, &mut embeddings)
-                    .get_query_embeddings(
-                        Some((&config, NonZeroUsize::new(2).unwrap())),
-                        &["query"],
-                    )
-                    .unwrap_err();
-                // Then: invalid index data and infrastructure failures propagate.
-                assert_eq!(error.get_kind(), CommandErrorKind::InternalError);
-                assert_eq!(error.get_message(), "invalid search index data");
-            }
-            // Given: the query provider returns an infrastructure error.
-            let mut embeddings = build_query(Some(Err(EmbeddingError::new(
-                EmbeddingErrorKind::InternalError,
-            ))));
-            // When / Then: vector candidates are requested; invalid index data and infrastructure failures propagate.
-            assert!(
-                QueryCandidates::new(read, &mut embeddings)
-                    .get_query_embeddings(
-                        Some((&config, NonZeroUsize::new(2).unwrap())),
-                        &["query"],
-                    )
-                    .is_err()
-            );
+    let active = VectorConfig {
+        config: &config,
+        dimensions: NonZeroUsize::new(2).unwrap(),
+    };
+    let mut provider = MockQuery::new();
+    let mut inference = SearchInference::new(&storage.cache_storage, &mut provider);
+    for (identity, vector) in [
+        (Sha256::digest(b"wrong model"), vec![1.0, 0.0]),
+        (config.get_identity(), vec![1.0]),
+        (config.get_identity(), vec![f32::NAN, 0.0]),
+    ] {
+        let group = QueryEmbeddingGroup::Ready {
+            embeddings: vec![QueryEmbedding::Available { identity, vector }],
+            last_error: None,
+        };
 
-            Ok::<_, StorageError>(())
-        })
-        .unwrap();
+        // When: the caller accepts an invalid result for a single task.
+        let error = inference
+            .accept_embeddings(active, 1, Ok(group))
+            .unwrap_err();
+
+        // Then: no malformed vector can contribute to the result.
+        assert_eq!(error.get_kind(), CommandErrorKind::InternalError);
+        assert_eq!(error.get_message(), "invalid search index data");
+    }
+
+    // When / Then: an infrastructure interruption also fails the search.
+    let error =
+        QueryEmbeddingGroupError::from(EmbeddingError::new(EmbeddingErrorKind::InternalError));
+    assert!(inference.accept_embeddings(active, 1, Err(error)).is_err());
 }
 
 #[test]
 fn unavailable_or_changed_vector_channel_keeps_fts_fallback() {
-    // Given: an unavailable or changed vector channel.
+    // Given: a lexical document in a database without the requested vector identity.
     let root = tempfile::TempDir::new().unwrap();
     let storage = open_storage(&root.path().join("cache"), &root.path().join("vectors")).unwrap();
-    let config = build_config(2);
-    storage
-        .cache_storage
-        .with_read_tx(|| {
-            let read = &storage.cache_storage;
-            let mut embeddings = build_query(Some(Ok(QueryEmbedding::Available {
-                identity: config.get_identity(),
-                vector: vec![1.0, 0.0],
-            })));
-            // When / Then: an identity mismatch, unavailable provider or missing configuration leaves the lexical channel.
-            let dimensions = Some((&config, NonZeroUsize::new(2).unwrap()));
-            let mut unavailable = build_query(Some(Ok(QueryEmbedding::Unavailable)));
-            let mut unused = build_query(None);
-            for (provider, captured) in [
-                (&mut embeddings, dimensions),
-                (&mut unavailable, dimensions),
-                (&mut unused, None),
-            ] {
-                let mut candidates = QueryCandidates::new(read, provider);
-                let embedding = candidates
-                    .get_query_embeddings(captured, &["query"])
-                    .unwrap()
-                    .pop()
-                    .unwrap();
-                assert!(candidates.get_vector_matches(embedding).unwrap().is_empty());
-            }
-
-            Ok::<_, StorageError>(())
+    let cache = &storage.cache_storage;
+    let id = KnowledgeId::parse("a.md").unwrap();
+    let revision = cache
+        .with_write_tx(|| {
+            cache.nodes_upsert_by_id(&build_ranked_node(&id, b"query"))?;
+            cache.replace_text(&id, "query")?;
+            cache.project_get_revision()
         })
         .unwrap();
+    let reader = crate::service::test_utils::build_query_reader(root.path(), "cache", "vectors");
+    let ready = super::QueryModel {
+        identity: build_config(2).get_identity(),
+        dimensions: NonZeroUsize::new(2).unwrap(),
+        encode: Arc::new(|_| QueryOutcome::Vector(vec![1.0, 0.0])),
+    };
+    let failed = super::QueryModel {
+        encode: Arc::new(|_| {
+            QueryOutcome::ProviderFailure(QueryError {
+                at: 42,
+                error: "failed".into(),
+            })
+        }),
+        ..ready.clone()
+    };
+    for model in [Some(ready), Some(failed), None] {
+        let query = super::SearchQuery {
+            cache: reader().unwrap(),
+            text: "query".into(),
+            revision,
+            model,
+        };
+
+        // When: the task reads its own channels under the changed identity.
+        let channels = query.run().channels.unwrap();
+
+        // Then: the lexical match survives without a semantic contribution.
+        assert_eq!(channels.text.len(), 1);
+        assert_eq!(channels.text[0].id, id);
+        assert!(channels.semantic.is_empty());
+    }
 }
 
 #[test]
@@ -462,7 +471,10 @@ fn malformed_second_embedding_rejects_the_entire_group() {
     let root = tempfile::TempDir::new().unwrap();
     let storage = open_storage(&root.path().join("cache"), &root.path().join("vectors")).unwrap();
     let config = build_config(2);
-    let captured = Some((&config, NonZeroUsize::new(2).unwrap()));
+    let active = VectorConfig {
+        config: &config,
+        dimensions: NonZeroUsize::new(2).unwrap(),
+    };
     let identity = config.get_identity();
     for second in [
         None,
@@ -486,25 +498,20 @@ fn malformed_second_embedding_rejects_the_entire_group() {
             vector: vec![0.0, 1.0],
         }];
         embeddings.extend(second);
-        query
-            .expect_embed_query_group()
-            .times(1)
-            .return_once(move |_, _, _| {
-                Ok(QueryEmbeddingGroup::Ready {
-                    embeddings,
-                    last_error: None,
-                })
-            });
-        let mut candidates = QueryCandidates::new(&storage.cache_storage, &mut query);
+        let group = QueryEmbeddingGroup::Ready {
+            embeddings,
+            last_error: None,
+        };
+        let mut inference = SearchInference::new(&storage.cache_storage, &mut query);
 
-        // When: search validates the pair before running any channel.
-        let error = candidates
-            .get_query_embeddings(captured, &["a", "b"])
+        // When: the coordinator validates the pair before accepting either channel.
+        let error = inference
+            .accept_embeddings(active, 2, Ok(group))
             .unwrap_err();
 
         // Then: neither text counts as complete.
         assert_eq!(error.get_message(), "invalid search index data");
-        assert_eq!(candidates.completed, 0);
+        assert_eq!(inference.completed, 0);
     }
 }
 
@@ -514,34 +521,38 @@ fn unavailable_group_stops_inference_and_skips_publication() {
     let root = tempfile::TempDir::new().unwrap();
     let storage = open_storage(&root.path().join("cache"), &root.path().join("vectors")).unwrap();
     let config = build_config(2);
-    let captured = Some((&config, NonZeroUsize::new(2).unwrap()));
-    let mut embeddings = build_query(Some(Ok(QueryEmbedding::Unavailable)));
-    let mut candidates = QueryCandidates::new(&storage.cache_storage, &mut embeddings);
+    let active = Some(VectorConfig {
+        config: &config,
+        dimensions: NonZeroUsize::new(2).unwrap(),
+    });
+    let mut embeddings = MockQuery::new();
+    embeddings
+        .expect_prepare_query_group()
+        .times(1)
+        .return_once(|_, _| Ok(None));
+    let mut inference = SearchInference::new(&storage.cache_storage, &mut embeddings);
+    inference.active = active;
 
-    // When: another text is processed and the search finishes.
-    let first = candidates
-        .get_query_embeddings(captured, &["query"])
-        .unwrap();
-    let second = candidates
-        .get_query_embeddings(captured, &["next"])
-        .unwrap();
-    let links = candidates
-        .finish_search(&config, 2, Ok(Vec::new()))
-        .unwrap();
+    // When: another group is requested and the search finishes.
+    let first = inference.prepare_query_group().unwrap();
+    let second = inference.prepare_query_group().unwrap();
+    let links = inference.finish_search(&config, 2, Ok(Vec::new())).unwrap();
 
-    // Then: both texts use lexical search with one group call and no diagnostic write.
-    assert_eq!(first, [QueryEmbedding::Unavailable]);
-    assert_eq!(second, [QueryEmbedding::Unavailable]);
+    // Then: neither group attempts inference or writes a diagnostic.
+    assert!(first.is_none() && second.is_none());
     assert!(links.is_empty());
 }
 
 #[test]
 fn interrupted_group_publishes_last_known_failure_once() {
-    // Given: an earlier group failed and a later one aborts with or without a newer diagnostic.
+    // Given: the second group fails with or without a more recent diagnostic in text order.
     let root = tempfile::TempDir::new().unwrap();
     let storage = open_storage(&root.path().join("cache"), &root.path().join("vectors")).unwrap();
     let config = build_config(2);
-    let captured = Some((&config, NonZeroUsize::new(2).unwrap()));
+    let active = VectorConfig {
+        config: &config,
+        dimensions: NonZeroUsize::new(2).unwrap(),
+    };
     let first = QueryError {
         at: 41,
         error: "first".into(),
@@ -550,28 +561,9 @@ fn interrupted_group_publishes_last_known_failure_once() {
         at: 39,
         error: "second".into(),
     };
-    for last_error in [None, Some(second.clone())] {
+    for last_error in [None, Some(second)] {
         let mut embeddings = MockQuery::new();
-        let failure = first.clone();
         let expected = last_error.clone().unwrap_or_else(|| first.clone());
-        embeddings
-            .expect_embed_query_group()
-            .times(1)
-            .return_once(move |_, _, _| {
-                Ok(QueryEmbeddingGroup::Ready {
-                    embeddings: vec![QueryEmbedding::Unavailable],
-                    last_error: Some(failure),
-                })
-            });
-        embeddings
-            .expect_embed_query_group()
-            .times(1)
-            .return_once(move |_, _, _| {
-                Err(QueryEmbeddingGroupError {
-                    cause: EmbeddingError::new(EmbeddingErrorKind::InternalError),
-                    last_error,
-                })
-            });
         embeddings
             .expect_publish_query_result()
             .times(1)
@@ -579,42 +571,27 @@ fn interrupted_group_publishes_last_known_failure_once() {
                 assert_eq!(failure, Some(&expected));
                 Ok(VectorOutcome::Current(()))
             });
-        let mut candidates = QueryCandidates::new(&storage.cache_storage, &mut embeddings);
+        let mut inference = SearchInference::new(&storage.cache_storage, &mut embeddings);
+        let group = QueryEmbeddingGroup::Ready {
+            embeddings: vec![QueryEmbedding::Unavailable],
+            last_error: Some(first.clone()),
+        };
+        let interruption = QueryEmbeddingGroupError {
+            cause: EmbeddingError::new(EmbeddingErrorKind::InternalError),
+            last_error,
+        };
 
-        // When: the second group fails before completing its post-inference checks.
-        let unavailable = candidates.get_query_embeddings(captured, &["a"]).unwrap();
-        let error = candidates
-            .get_query_embeddings(captured, &["b"])
+        // When: accepting the second group fails after the first group finished.
+        let unavailable = inference.accept_embeddings(active, 1, Ok(group)).unwrap();
+        let error = inference
+            .accept_embeddings(active, 1, Err(interruption))
             .unwrap_err();
-        let result = candidates.finish_search(&config, 2, Err(error));
+        let result = inference.finish_search(&config, 2, Err(error));
 
-        // Then: the single publication follows text order and the primary failure is returned.
+        // Then: publication follows text order and the primary failure is returned.
         assert_eq!(unavailable, [QueryEmbedding::Unavailable]);
         assert_eq!(result.unwrap_err().get_message(), "cannot search knowledge");
     }
-}
-
-fn build_query(result: Option<EmbeddingResult<QueryEmbedding>>) -> MockQuery {
-    let mut query = MockQuery::new();
-    query.expect_get_configuration().times(0);
-    query.expect_drain().times(0);
-    query.expect_embed_query().times(0);
-    if let Some(result) = result {
-        query
-            .expect_embed_query_group()
-            .times(1)
-            .withf(|_, dimensions, texts| *dimensions == NonZeroUsize::new(2) && texts == ["query"])
-            .return_once(move |_, _, _| match result? {
-                QueryEmbedding::Unavailable => Ok(QueryEmbeddingGroup::Unavailable),
-                embedding => Ok(QueryEmbeddingGroup::Ready {
-                    embeddings: vec![embedding],
-                    last_error: None,
-                }),
-            });
-    } else {
-        query.expect_embed_query_group().times(0);
-    }
-    query
 }
 
 fn build_config(dimensions: usize) -> EmbeddingConfig {
@@ -971,7 +948,10 @@ mod scoped {
         }
     }
 
-    use super::{QueryCandidates, build_config, build_noop_refresher, seed_dimension};
+    use super::{
+        QueryEncoder, QueryOutcome, SearchEmbeddings, SearchInference, build_config,
+        build_noop_refresher, seed_dimension,
+    };
     use crate::{
         domain::{
             Edge, EdgeTarget, EdgeType, ElementKind, KnowledgeId, LineRange, Sha256, SourceUri,
@@ -991,6 +971,7 @@ mod scoped {
         },
         storage::TestDatabases,
     };
+    use std::sync::{Mutex, atomic::AtomicUsize};
     use std::{
         cell::{Cell, RefCell},
         collections::BTreeSet,
@@ -1007,10 +988,10 @@ mod scoped {
         stored: Option<QueryError>,
         publications: usize,
         is_publication_rejected: bool,
-        calls: Rc<Cell<usize>>,
-        provider_texts: Vec<String>,
+        calls: Arc<AtomicUsize>,
+        provider_texts_mutex: Arc<Mutex<Vec<String>>>,
         configuration_reads: usize,
-        hook: Option<Box<dyn FnOnce()>>,
+        hook: Option<Box<dyn FnOnce() + Send>>,
     }
     type RecordedSources = Vec<(Option<TreeOid>, BTreeSet<SourceUri>)>;
     #[derive(Clone, Copy)]
@@ -1035,13 +1016,14 @@ mod scoped {
         MarkdownParser,
         Observations,
         ReadOnlyStorage,
+        crate::storage::CacheStorage,
     >;
     struct ScopedFixture {
         reads: Rc<Cell<usize>>,
         refresh_count: Rc<Cell<usize>>,
         root: tempfile::TempDir,
         config: EmbeddingConfig,
-        calls: Rc<Cell<usize>>,
+        calls: Arc<AtomicUsize>,
         views: Rc<Cell<usize>>,
         observed: Rc<RefCell<RecordedSources>>,
     }
@@ -1114,7 +1096,10 @@ mod scoped {
             let links = search.search(&request).unwrap();
 
             // Then: only exact duplicates and tokenless texts are skipped in canonical order.
-            assert_eq!(search.embeddings.provider_texts, [" x ", "X", "x"]);
+            assert_eq!(
+                *search.embeddings.provider_texts_mutex.lock().unwrap(),
+                [" x ", "X", "x"]
+            );
             assert_eq!(fixture.refresh_count.get(), 1);
             assert_eq!(search.embeddings.configuration_reads, 1);
             assert_eq!(fixture.views.get(), 1);
@@ -1143,7 +1128,7 @@ mod scoped {
             assert_eq!(fixture.refresh_count.get(), 0);
             assert_eq!(search.embeddings.configuration_reads, 0);
             assert_eq!(fixture.views.get(), 0);
-            assert_eq!(fixture.calls.get(), 0);
+            assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
         }
     }
 
@@ -1176,7 +1161,10 @@ mod scoped {
         let links = search.search(&request).unwrap();
 
         // Then: the successful vector contributes and the original failure survives once.
-        assert_eq!(search.embeddings.provider_texts, ["a", "b", "c"]);
+        assert_eq!(
+            *search.embeddings.provider_texts_mutex.lock().unwrap(),
+            ["a", "b", "c"]
+        );
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].element_id.as_str(), "a.md");
         assert_eq!(search.embeddings.publications, 1);
@@ -1195,7 +1183,14 @@ mod scoped {
 
         // Then: no provider attempt or diagnostic write is made.
         assert_eq!(error.get_kind(), CommandErrorKind::Cancelled);
-        assert!(search.embeddings.provider_texts.is_empty());
+        assert!(
+            search
+                .embeddings
+                .provider_texts_mutex
+                .lock()
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(search.embeddings.publications, 0);
     }
 
@@ -1221,7 +1216,10 @@ mod scoped {
 
         // Then: the known failure is offered once and cancellation stays the primary error.
         assert_eq!(error.get_kind(), CommandErrorKind::Cancelled);
-        assert_eq!(search.embeddings.provider_texts, ["a"]);
+        assert_eq!(
+            *search.embeddings.provider_texts_mutex.lock().unwrap(),
+            ["a"]
+        );
         assert_eq!(search.embeddings.publications, 1);
     }
 
@@ -1255,7 +1253,10 @@ mod scoped {
 
             // Then: incomplete success keeps the previous diagnostic and failure replaces it.
             assert_eq!(error.get_kind(), CommandErrorKind::InternalError);
-            assert_eq!(search.embeddings.provider_texts, ["a"]);
+            assert_eq!(
+                *search.embeddings.provider_texts_mutex.lock().unwrap(),
+                ["a"]
+            );
             assert_eq!(
                 search.embeddings.publications,
                 usize::from(first_error.is_some())
@@ -1283,7 +1284,7 @@ mod scoped {
             // Then: lexical matches still use a single pinned view without inference.
             assert_eq!(links.len(), 1);
             assert_eq!(links[0].element_id.as_str(), "a.md");
-            assert_eq!(fixture.calls.get(), 0);
+            assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
             assert_eq!(search.embeddings.publications, 0);
             assert_eq!(fixture.views.get(), 1);
             assert_can_checkpoint(fixture.root.path());
@@ -1318,16 +1319,13 @@ mod scoped {
         // Given: only one of two planned attempts succeeds before the search stops.
         let mut search = fixture.build_search(None, None);
         search.embeddings.stored = Some(previous.clone());
-        let mut candidates = QueryCandidates::new(search.cache.as_ref(), &mut search.embeddings);
+        let mut inference = SearchInference::new(search.cache.as_ref(), &mut search.embeddings);
         let config = &fixture.config;
-        let captured = Some((config, NonZeroUsize::new(2).unwrap()));
-        candidates
-            .get_query_embeddings(captured, &["query"])
-            .unwrap();
+        inference.completed = 1;
         let result = Err(super::super::build_invalid_search_index_error());
 
         // When: the incomplete search finalizes without a provider failure.
-        let error = candidates.finish_search(config, 2, result).unwrap_err();
+        let error = inference.finish_search(config, 2, result).unwrap_err();
 
         // Then: the old diagnostic remains untouched.
         assert_eq!(error.get_message(), "invalid search index data");
@@ -1357,13 +1355,9 @@ mod scoped {
             let fixture = ScopedFixture::new();
             let mut search = fixture.build_search(None, None);
             search.embeddings.is_publication_rejected = true;
-            let mut candidates =
-                QueryCandidates::new(search.cache.as_ref(), &mut search.embeddings);
+            let mut inference = SearchInference::new(search.cache.as_ref(), &mut search.embeddings);
             let config = &fixture.config;
-            let captured = Some((config, NonZeroUsize::new(2).unwrap()));
-            candidates
-                .get_query_embeddings(captured, &["query"])
-                .unwrap();
+            inference.completed = 1;
             let result = if is_search_failed {
                 Err(super::super::build_invalid_search_index_error())
             } else {
@@ -1371,7 +1365,7 @@ mod scoped {
             };
 
             // When: search finalizes with a failing diagnostic write.
-            let error = candidates.finish_search(config, 1, result).unwrap_err();
+            let error = inference.finish_search(config, 1, result).unwrap_err();
 
             // Then: the original failure takes precedence over the publication failure.
             assert_eq!(search.embeddings.publications, 1);
@@ -1402,7 +1396,7 @@ mod scoped {
         let error = search.search(&build_request()).unwrap_err();
 
         // Then: the pinned view is released after failure.
-        assert_eq!(fixture.calls.get(), 1);
+        assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
         assert_eq!(fixture.views.get(), 1);
         assert!(fixture.observed.borrow().is_empty());
         assert_eq!(error.get_kind(), CommandErrorKind::InternalError);
@@ -1452,7 +1446,7 @@ mod scoped {
         let links = search.search(&build_filtered_request()).unwrap();
 
         // Then: metadata and bindings retain the original revision.
-        assert_eq!(fixture.calls.get(), 1);
+        assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
         assert_eq!(fixture.views.get(), 1);
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].revision, 1);
@@ -1499,7 +1493,7 @@ mod scoped {
             let error = search.search(&build_filtered_request()).unwrap_err();
 
             // Then: the pinned view is released while the service remains alive.
-            assert_eq!(fixture.calls.get(), 1);
+            assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
             assert_eq!(fixture.views.get(), 1);
             assert_eq!(error.get_kind(), CommandErrorKind::InternalError);
             assert!(std::error::Error::source(&error).is_some());
@@ -1537,7 +1531,7 @@ mod scoped {
                 refresh_count: Rc::new(Cell::new(0)),
                 root,
                 config,
-                calls: Rc::new(Cell::new(0)),
+                calls: Arc::default(),
                 views: Rc::new(Cell::new(0)),
                 observed: Rc::new(RefCell::new(Vec::new())),
             }
@@ -1553,7 +1547,7 @@ mod scoped {
 
         fn build_search(
             &self,
-            hook: Option<Box<dyn FnOnce()>>,
+            hook: Option<Box<dyn FnOnce() + Send>>,
             failure: Option<ProvenanceFailure>,
         ) -> ScopedSearch {
             let reads = self.reads.clone();
@@ -1566,6 +1560,11 @@ mod scoped {
                     local.file_get_by_path(path)
                 });
             SearchService {
+                open_reader: crate::service::test_utils::build_query_reader(
+                    self.root.path(),
+                    "cache.db",
+                    "vectors.db",
+                ),
                 is_cancelled: Default::default(),
                 refresher: build_noop_refresher(self.refresh_count.clone()),
                 cache: Rc::new(ReadOnlyStorage {
@@ -1580,7 +1579,7 @@ mod scoped {
                     publications: 0,
                     is_publication_rejected: false,
                     calls: self.calls.clone(),
-                    provider_texts: Vec::new(),
+                    provider_texts_mutex: Arc::default(),
                     configuration_reads: 0,
                     hook,
                 },
@@ -1621,31 +1620,11 @@ mod scoped {
 
         fn embed_query_group(
             &mut self,
-            config: &EmbeddingConfig,
-            dimensions: Option<NonZeroUsize>,
-            texts: &[&str],
+            _: &EmbeddingConfig,
+            _: Option<NonZeroUsize>,
+            _: &[&str],
         ) -> Result<QueryEmbeddingGroup, QueryEmbeddingGroupError> {
-            assert_eq!(texts.len(), 1);
-            self.provider_texts.push(texts[0].to_owned());
-            assert_eq!(dimensions, NonZeroUsize::new(2));
-            assert_eq!(config.get_identity(), self.config.get_identity());
-            self.calls.set(self.calls.get() + 1);
-            if let Some(hook) = self.hook.take() {
-                hook();
-            }
-            if let Some(failure) = self.failure.take() {
-                return Ok(QueryEmbeddingGroup::Ready {
-                    embeddings: vec![QueryEmbedding::Unavailable],
-                    last_error: Some(failure),
-                });
-            }
-            Ok(QueryEmbeddingGroup::Ready {
-                embeddings: vec![QueryEmbedding::Available {
-                    identity: self.config.get_identity(),
-                    vector: vec![1.0, 0.0],
-                }],
-                last_error: None,
-            })
+            panic!("search executes inference inside each task")
         }
 
         fn publish_query_result(
@@ -1660,6 +1639,56 @@ mod scoped {
             }
             self.stored = failure.cloned();
             Ok(VectorOutcome::Current(()))
+        }
+    }
+
+    impl SearchEmbeddings for Query {
+        fn prepare_query_group(
+            &mut self,
+            config: &EmbeddingConfig,
+            dimensions: NonZeroUsize,
+        ) -> EmbeddingResult<Option<Arc<QueryEncoder>>> {
+            assert_eq!(dimensions.get(), 2);
+            assert_eq!(config.get_identity(), self.config.get_identity());
+            let provider_texts_mutex = Arc::clone(&self.provider_texts_mutex);
+            let calls = Arc::clone(&self.calls);
+            let hook_mutex = Mutex::new(self.hook.take());
+            let failure = self.failure.take();
+            Ok(Some(Arc::new(move |text| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                provider_texts_mutex.lock().unwrap().push(text.to_owned());
+                if let Some(hook) = hook_mutex.lock().unwrap().take() {
+                    hook();
+                }
+                match &failure {
+                    Some(error) => QueryOutcome::ProviderFailure(error.clone()),
+                    None => QueryOutcome::Vector(vec![1.0, 0.0]),
+                }
+            })))
+        }
+
+        fn build_query_group(
+            &self,
+            config: &EmbeddingConfig,
+            outcomes: Vec<QueryOutcome>,
+        ) -> Result<QueryEmbeddingGroup, QueryEmbeddingGroupError> {
+            let Ok([outcome]) = <[_; 1]>::try_from(outcomes) else {
+                panic!("expected one attempt")
+            };
+            Ok(match outcome {
+                QueryOutcome::Vector(vector) => QueryEmbeddingGroup::Ready {
+                    embeddings: vec![QueryEmbedding::Available {
+                        identity: config.get_identity(),
+                        vector,
+                    }],
+                    last_error: None,
+                },
+                QueryOutcome::ProviderFailure(failure) => QueryEmbeddingGroup::Ready {
+                    embeddings: vec![QueryEmbedding::Unavailable],
+                    last_error: Some(failure),
+                },
+                QueryOutcome::Interrupted(_) => panic!("unexpected interruption"),
+            })
         }
     }
 
@@ -2157,6 +2186,25 @@ mod filters {
         }
     }
 
+    impl super::SearchEmbeddings for Query {
+        fn prepare_query_group(
+            &mut self,
+            _: &EmbeddingConfig,
+            _: NonZeroUsize,
+        ) -> EmbeddingResult<Option<std::sync::Arc<super::QueryEncoder>>> {
+            self.0.set(self.0.get() + 1);
+            Ok(None)
+        }
+
+        fn build_query_group(
+            &self,
+            _: &EmbeddingConfig,
+            _: Vec<super::QueryOutcome>,
+        ) -> Result<QueryEmbeddingGroup, QueryEmbeddingGroupError> {
+            panic!("no model calls were admitted")
+        }
+    }
+
     impl SourceProvenance for Probe {
         fn validate_revisions(&self, revisions: &BTreeSet<TreeOid>) -> Result<(), SnapshotError> {
             self.validations.set(self.validations.get() + 1);
@@ -2214,6 +2262,11 @@ mod filters {
         let validations = Rc::new(Cell::new(0));
         let observations = Rc::new(Cell::new(0));
         let search = SearchService {
+            open_reader: crate::service::test_utils::build_query_reader(
+                root,
+                "cache.db",
+                "vectors.db",
+            ),
             is_cancelled: Default::default(),
             refresher: build_noop_refresher(Rc::default()),
             cache: Rc::new(storage.cache_storage),
@@ -2972,5 +3025,138 @@ mod parse_reuse {
                 )
             })
             .collect()
+    }
+}
+
+mod query_workers {
+    use super::super::{QueryExecutor, QueryModel};
+    use super::{build_config, build_ranked_node, open_storage, seed_dimension};
+    use crate::domain::KnowledgeId;
+    use crate::service::{
+        CacheDatabase, GraphRead, QueryOutcome, StorageError, StorageRead, TransactionError,
+        test_utils::{
+            build_query_reader, delegate_cache_reads, delegate_cache_writes, delegate_graph_reads,
+        },
+    };
+    use crate::storage::CacheStorage;
+    use std::{
+        num::NonZeroUsize,
+        sync::{
+            Arc, Mutex,
+            mpsc::{self, Receiver, Sender},
+        },
+        time::Duration,
+    };
+
+    #[test]
+    fn both_channels_finish_while_another_query_is_still_waiting_for_its_vector() {
+        // Given: two documents share a vector and each has a different lexical match.
+        let root = tempfile::TempDir::new().unwrap();
+        let storage =
+            open_storage(&root.path().join("cache"), &root.path().join("vectors")).unwrap();
+        let config = build_config(2);
+        seed_dimension(&storage, &config, 2);
+        let cache = &storage.cache_storage;
+        cache
+            .with_write_tx(|| {
+                for (path, text) in [("a.md", "alpha"), ("b.md", "beta")] {
+                    let id = KnowledgeId::parse(path).unwrap();
+                    cache.nodes_upsert_by_id(&build_ranked_node(&id, b"seed"))?;
+                    cache.replace_text(&id, text)?;
+                }
+                Ok::<_, StorageError>(())
+            })
+            .unwrap();
+        let (finished, completed) = mpsc::channel();
+        let open = build_query_reader(root.path(), "cache", "vectors");
+        let open_reader = || {
+            Ok(QueryReader {
+                inner: open()?,
+                finished: finished.clone(),
+            })
+        };
+        let model = QueryModel {
+            identity: config.get_identity(),
+            dimensions: NonZeroUsize::new(2).unwrap(),
+            encode: build_waiting_encoder(completed),
+        };
+
+        // When: alpha waits inside the model until beta has closed its database read.
+        let group = cache
+            .with_read_tx(|| {
+                let mut executor = QueryExecutor::new(&open_reader, cache, 2)?;
+                executor.search_group(&["alpha", "beta"], Some(&model))
+            })
+            .unwrap();
+        let channels = group.channels.unwrap();
+
+        // Then: both lists for each task are complete and submission order survives.
+        assert_eq!(channels.len(), 2);
+        for (channel, expected) in channels.iter().zip(["a.md", "b.md"]) {
+            assert_eq!(channel.text.len(), 1);
+            assert_eq!(channel.text[0].id.as_str(), expected);
+            let semantic: Vec<_> = channel.semantic.iter().map(|hit| hit.id.as_str()).collect();
+            assert_eq!(semantic, ["a.md", "b.md"]);
+        }
+    }
+
+    fn build_waiting_encoder(completed: Receiver<()>) -> Arc<super::QueryEncoder> {
+        let (started, waiting) = mpsc::channel();
+        let waiting_mutex = Mutex::new(waiting);
+        let completed_mutex = Mutex::new(completed);
+        Arc::new(move |text| {
+            let timeout = Duration::from_secs(5);
+            if text == "alpha" {
+                started.send(()).unwrap();
+                completed_mutex
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(timeout)
+                    .unwrap();
+            } else {
+                waiting_mutex.lock().unwrap().recv_timeout(timeout).unwrap();
+            }
+            QueryOutcome::Vector(vec![1.0, 0.0])
+        })
+    }
+
+    struct QueryReader {
+        inner: CacheStorage,
+        finished: Sender<()>,
+    }
+
+    impl StorageRead for QueryReader {
+        delegate_cache_reads!();
+    }
+
+    impl GraphRead for QueryReader {
+        delegate_graph_reads!();
+    }
+
+    impl CacheDatabase for QueryReader {
+        delegate_cache_writes!();
+
+        fn with_status_read_tx<T, E, F>(&self, _: F) -> Result<Option<T>, TransactionError<E>>
+        where
+            F: FnOnce() -> Result<T, E>,
+        {
+            panic!("unexpected status read")
+        }
+
+        fn with_read_tx<T, E, F>(&self, operation: F) -> Result<T, TransactionError<E>>
+        where
+            F: FnOnce() -> Result<T, E>,
+        {
+            let result = self.inner.with_read_tx(operation)?;
+            self.finished.send(()).unwrap();
+            Ok(result)
+        }
+
+        fn with_write_tx<T, E, F>(&self, _: F) -> Result<T, TransactionError<E>>
+        where
+            F: FnOnce() -> Result<T, E>,
+        {
+            panic!("unexpected write")
+        }
     }
 }
