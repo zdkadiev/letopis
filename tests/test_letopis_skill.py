@@ -61,12 +61,7 @@ class LetopisSkillTests(unittest.TestCase):
 
             # When: the skill audits the folder and renders the graph without a browser.
             report = audit_knowledge.audit(notes, 40, 800)
-            builder = Path(audit_knowledge.__file__).with_name("build_graph.py")
-            subprocess.run(
-                [sys.executable, "-B", builder, "--root", root, "--out", root, "--no-open"],
-                check=True, capture_output=True, timeout=10,
-            )
-            graph = json.loads((root / "graph-data.json").read_text())
+            graph = build_graph(root)
 
             # Then: both tools find two notes and the graph keeps the cross-file link.
             self.assertEqual(report["elements"], 2)
@@ -78,6 +73,41 @@ class LetopisSkillTests(unittest.TestCase):
                 {"from": "letopis/cache.md", "to": "letopis/expiry.markdown", "type": "related_to"},
                 graph["edges"],
             )
+
+
+    def test_graph_ignores_example_records_and_links_in_code_blocks(self):
+        # Given: a manual demonstrates an anchored note and a real note quotes a link.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            notes = root / "letopis"
+            notes.mkdir()
+            metadata = '<!-- letopis: {"created_at":1700000000} -->\n'
+            (notes / "manual.md").write_text(
+                "# Examples\n~~~~md\n## Fake {#fake}\n" + metadata + "~~~\n~~~~\n"
+            )
+            (notes / "source.md").write_text(
+                metadata + '# Source\n```md\n[Example](target.md '
+                '"letopis:type=related_to;path=letopis/target.md")\n```\n'
+            )
+            (notes / "target.md").write_text(metadata + "# Target\n")
+
+            # When: the audit and viewer scan the same files.
+            report = audit_knowledge.audit(notes, 40, 800)
+            graph = build_graph(root)
+
+            # Then: neither example contributes an element or a relation.
+            self.assertEqual(report["elements"], 2)
+            self.assertEqual(len(graph["nodes"]), 4)
+            self.assertEqual([edge["type"] for edge in graph["edges"]], ["contains", "contains"])
+
+
+def build_graph(root):
+    builder = Path(audit_knowledge.__file__).with_name("build_graph.py")
+    subprocess.run(
+        [sys.executable, "-B", builder, "--root", root, "--out", root, "--no-open"],
+        check=True, capture_output=True, timeout=10,
+    )
+    return json.loads((root / "graph-data.json").read_text())
 
 
 if __name__ == "__main__":

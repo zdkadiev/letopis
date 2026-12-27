@@ -113,11 +113,10 @@
 (function(){
   "use strict";
   const DATA = JSON.parse(document.getElementById('graph-data').textContent);
-  const COLORS = {
-    application:'#5b8fd6', billing:'#5fb98a', organization:'#c9a26b', planning:'#a98bdc',
-    reporting:'#e0805f', resources:'#5bc0cf', storage:'#e0a458', workflow:'#9bbf5f'
-  };
-  const COLLECTIONS = Object.keys(COLORS);
+  const COLLECTIONS = [...new Set(DATA.nodes.map(n => n.collection))].sort();
+  const paletteByIndex = ['#5b8fd6', '#5fb98a', '#c9a26b', '#a98bdc',
+                          '#e0805f', '#5bc0cf', '#e0a458', '#9bbf5f'];
+  const COLORS = new Map(COLLECTIONS.map((name, i) => [name, paletteByIndex[i % paletteByIndex.length]]));
 
   const PALETTES = {
     dark:  {includes:'#6aa57c', related:'#f2ad63', contains:'#5b6854', border:'#0b0d0a', fileFont:'#0b0d0a'},
@@ -148,11 +147,10 @@
   }
   const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
   function layoutPositions(){
-    const cols = Array.from(new Set(DATA.nodes.map(n => n.collection))).sort();
     const ring = 900;
     const pos = new Map();
-    cols.forEach((c, ci) => {
-      const a = (2 * Math.PI * ci) / Math.max(cols.length, 1);
+    COLLECTIONS.forEach((c, ci) => {
+      const a = (2 * Math.PI * ci) / Math.max(COLLECTIONS.length, 1);
       const cx = Math.cos(a) * ring, cy = Math.sin(a) * ring;
       const members = DATA.nodes.filter(n => n.collection === c)
         .sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
@@ -204,7 +202,7 @@
   }
 
   function decorateNode(n){
-    const color = COLORS[n.collection] || '#8ec9a0';
+    const color = COLORS.get(n.collection);
     const p = palette();
     const at = POS.get(n.id) || {};
     if (n.kind === 'file'){
@@ -308,13 +306,13 @@
         joinCondition: function(n){ const src = byId.get(n.id); return !!src && src.collection === c && !n.cluster; },
         clusterNodeProperties: {
           id:id, label:c, shape:'box', borderWidth:2, margin:20,
-          color:{background:COLORS[c], border:'#0b0d0a', highlight:{background:COLORS[c], border:'#ffffff'}},
+          color:{background:COLORS.get(c), border:'#0b0d0a', highlight:{background:COLORS.get(c), border:'#ffffff'}},
           font:{size:17, color:'#0b0d0a', face:'ui-monospace, SFMono-Regular, Menlo, monospace', bold:true},
           allowSingleNodeCluster:false
         },
         clusterEdgeProperties:{color:{color:'#3a5744'}, width:0.9}
       });
-      clusters.push(id);
+      if (network.isCluster(id)) clusters.push(id);
     }
     runPhysics(120);
     setTimeout(function(){ network.fit({animation:{duration:400}}); }, 320);
@@ -451,7 +449,7 @@
       const cnt = DATA.nodes.filter(n => n.collection === c && n.kind === 'el').length;
       if (!cnt) continue;
       const it = el('span','it');
-      const d = el('span','dot'); d.style.background = COLORS[c];
+      const d = el('span','dot'); d.style.background = COLORS.get(c);
       it.appendChild(d); it.appendChild(document.createTextNode(c + ' · ' + cnt));
       legend.appendChild(it);
     }

@@ -21,7 +21,7 @@ import shutil
 import subprocess
 import sys
 
-from audit_knowledge import HEADING, MARKDOWN_EXTENSIONS, get_elements
+from audit_knowledge import HEADING, MARKDOWN_EXTENSIONS, get_elements, get_markdown_lines
 
 LINK_RE = re.compile(
     r'\[[^\]]*\]\(\S+\s+"letopis:type=([a-z][a-z0-9_]*);path=([^"]+)"\)'
@@ -53,7 +53,7 @@ def collect(root: str) -> tuple[list[dict], list[dict], dict]:
             continue
         relative_path = path.relative_to(root)
         file_id = relative_path.as_posix()
-        lines = path.read_text(encoding='utf-8').splitlines()
+        lines = get_markdown_lines(path)
         elements, _ = get_elements(file_id, lines)
         if not elements:
             continue
