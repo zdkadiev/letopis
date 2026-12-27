@@ -33,7 +33,7 @@ mod bindings {
     fn observes_large_source_bindings_pagewise() {
         // Given: source bindings and provenance observations have recorded call order.
         let events = Rc::new(RefCell::new(Vec::new()));
-        let read = BindingGraphReader {
+        let binding_reader = BindingGraphReader {
             events: events.clone(),
             count: 70,
             fail_at: None,
@@ -51,7 +51,7 @@ mod bindings {
             LocalFileSystem::new(root.path()).unwrap(),
         );
         let observations = LinkObservations {
-            storage_reader: &read,
+            storage_reader: &binding_reader,
             filesystem: &filesystem,
             markdown: &MarkdownParser,
             sources: &sources,
@@ -93,7 +93,7 @@ mod bindings {
     fn observes_empty_bindings_once_to_preserve_basis_validation() {
         // Given: source bindings and provenance observations have recorded call order.
         let events = Rc::new(RefCell::new(Vec::new()));
-        let read = BindingGraphReader {
+        let binding_reader = BindingGraphReader {
             events: events.clone(),
             count: 0,
             fail_at: None,
@@ -111,7 +111,7 @@ mod bindings {
             LocalFileSystem::new(root.path()).unwrap(),
         );
         let observations = LinkObservations {
-            storage_reader: &read,
+            storage_reader: &binding_reader,
             filesystem: &filesystem,
             markdown: &MarkdownParser,
             sources: &sources,
@@ -128,7 +128,7 @@ mod bindings {
     fn propagates_late_provenance_failure_without_partial_flags_or_further_pages() {
         // Given: source bindings and provenance observations have recorded call order.
         let events = Rc::new(RefCell::new(Vec::new()));
-        let read = BindingGraphReader {
+        let binding_reader = BindingGraphReader {
             events: events.clone(),
             count: 70,
             fail_at: None,
@@ -146,7 +146,7 @@ mod bindings {
             LocalFileSystem::new(root.path()).unwrap(),
         );
         let observations = LinkObservations {
-            storage_reader: &read,
+            storage_reader: &binding_reader,
             filesystem: &filesystem,
             markdown: &MarkdownParser,
             sources: &sources,
@@ -169,7 +169,7 @@ mod bindings {
     fn reports_late_binding_page_failure_after_completed_observations() {
         // Given: source bindings and provenance observations have recorded call order.
         let events = Rc::new(RefCell::new(Vec::new()));
-        let read = BindingGraphReader {
+        let binding_reader = BindingGraphReader {
             events: events.clone(),
             count: 70,
             fail_at: Some(64),
@@ -186,7 +186,7 @@ mod bindings {
             LocalFileSystem::new(root.path()).unwrap(),
         );
         let observations = LinkObservations {
-            storage_reader: &read,
+            storage_reader: &binding_reader,
             filesystem: &filesystem,
             markdown: &MarkdownParser,
             sources: &sources,

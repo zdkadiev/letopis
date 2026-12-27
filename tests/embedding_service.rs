@@ -966,20 +966,13 @@ fn cleanup_retains_skipped_and_exhausted_references_and_removes_orphans() {
         .vectors
         .with_write_tx(&config.get_identity(), || {
             let unit = &storage.vectors;
-            unit.embed_failures_upsert_by_search_hash_and_attempts(&exhausted, 2)
-                .unwrap();
-            unit.embed_failures_upsert_by_search_hash_and_attempts(&exhausted, 2)
-                .unwrap();
-            unit.embed_failures_upsert_by_search_hash_and_attempts(&skipped, 2)
-                .unwrap();
-            unit.embed_failures_update_by_search_hash(&skipped, "prior skipped failure")
-                .unwrap();
-            unit.embed_failures_upsert_by_search_hash_and_attempts(&orphan, 2)
-                .unwrap();
-            unit.store_vector(&known, &[1., 2., 3.], 3).unwrap();
-            unit.embed_failures_update_by_search_hash(&exhausted, "failure")
-                .unwrap();
-            unit.store_vector(&orphan, &[1., 2., 3.], 3).unwrap();
+            for hash in [&exhausted, &exhausted, &skipped, &orphan] {
+                unit.embed_failures_upsert_by_search_hash_and_attempts(hash, 2)?;
+            }
+            unit.embed_failures_update_by_search_hash(&skipped, "prior skipped failure")?;
+            unit.store_vector(&known, &[1., 2., 3.], 3)?;
+            unit.embed_failures_update_by_search_hash(&exhausted, "failure")?;
+            unit.store_vector(&orphan, &[1., 2., 3.], 3)?;
 
             Ok::<_, StorageError>(())
         })

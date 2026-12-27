@@ -146,20 +146,20 @@ fn verify_regular_file(path: &Path) -> ObservationResult<()> {
 }
 
 fn observe_snapshot(
-    snapshot: &dyn StorageReader,
+    storage_reader: &dyn StorageReader,
     request: &Request,
     config: &EmbeddingConfig,
 ) -> ObservationResult<Receipt> {
     let identity = config.get_identity();
-    if snapshot.meta_get_by_id().unwrap() != Some(identity) {
+    if storage_reader.meta_get_by_id().unwrap() != Some(identity) {
         return Err("configuration identity mismatch".into());
     }
     let dimensions =
-        get_current(snapshot.vector_index_config_get_by_id(&identity)?)?.map(usize::from);
+        get_current(storage_reader.vector_index_config_get_by_id(&identity)?)?.map(usize::from);
     verify_dimensions(config, dimensions)?;
-    let (hashes, source_nodes) = get_hashes(snapshot)?;
+    let (hashes, source_nodes) = get_hashes(storage_reader)?;
     let knowledge_nodes = hashes.iter().map(|(_, nodes)| nodes).sum();
-    let edges = snapshot.edges_get_by_source_id(None)?.len();
+    let edges = storage_reader.edges_get_by_source_id(None)?.len();
     if (knowledge_nodes, source_nodes, edges)
         != (
             request.expected_knowledge,
@@ -169,12 +169,12 @@ fn observe_snapshot(
     {
         return Err("corpus counts mismatch".into());
     }
-    let invalid_files = snapshot
+    let invalid_files = storage_reader
         .files_get()?
         .iter()
         .filter(|file| !file.valid)
         .count();
-    let coverage = get_coverage(snapshot, config, dimensions, &hashes)?;
+    let coverage = get_coverage(storage_reader, config, dimensions, &hashes)?;
     let verdict = if knowledge_nodes > 0
         && dimensions.is_some()
         && coverage.missing_nodes == 0
@@ -186,7 +186,7 @@ fn observe_snapshot(
     };
     Ok(Receipt {
         schema_version: RECEIPT_VERSION,
-        project_revision: snapshot.project_get_by_id().unwrap(),
+        project_revision: storage_reader.project_get_by_id().unwrap(),
         config_identity: identity.to_hex(),
         dimensions,
         knowledge_nodes,
@@ -212,10 +212,12 @@ fn verify_dimensions(config: &EmbeddingConfig, dimensions: Option<usize>) -> Obs
     Ok(())
 }
 
-fn get_hashes(snapshot: &dyn StorageReader) -> ObservationResult<(Vec<(Sha256, usize)>, usize)> {
+fn get_hashes(
+    storage_reader: &dyn StorageReader,
+) -> ObservationResult<(Vec<(Sha256, usize)>, usize)> {
     let mut hashes = BTreeMap::new();
     let mut sources = 0;
-    for node in snapshot.nodes_get()? {
+    for node in storage_reader.nodes_get()? {
         match node.metadata {
             NodeMetadata::Knowledge(node) => {
                 hashes
@@ -230,7 +232,7 @@ fn get_hashes(snapshot: &dyn StorageReader) -> ObservationResult<(Vec<(Sha256, u
 }
 
 fn get_coverage(
-    snapshot: &dyn StorageReader,
+    storage_reader: &dyn StorageReader,
     config: &EmbeddingConfig,
     dimensions: Option<usize>,
     hashes: &[(Sha256, usize)],
@@ -238,8 +240,9 @@ fn get_coverage(
     let mut coverage = Coverage::default();
     let identity = config.get_identity();
     for (hash, nodes) in hashes {
-        let vector = get_current(snapshot.vector_keys_get_by_search_hash(&identity, hash)?)?;
-        let failure = get_current(snapshot.embed_failures_get_by_search_hash(&identity, hash)?)?;
+        let vector = get_current(storage_reader.vector_keys_get_by_search_hash(&identity, hash)?)?;
+        let failure =
+            get_current(storage_reader.embed_failures_get_by_search_hash(&identity, hash)?)?;
         if let Some(vector) = vector {
             if Some(vector.len()) != dimensions || vector.iter().any(|value| !value.is_finite()) {
                 return Err("invalid current vector".into());

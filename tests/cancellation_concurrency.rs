@@ -230,24 +230,21 @@ fn late_drain_vector_does_not_represent_changed_text() {
     assert_eq!(second.len(), 1);
     assert_eq!(second[0]["input"], json!(["NewDrainTextToken"]));
     let storage = repo.open_storage();
-    storage
+    let outcome = storage
         .cache
         .with_read_tx(|| {
-            let read = &storage.cache;
-            let matches = match read
+            storage
+                .cache
                 .vector_index_get_by_vector(&identity, &[0., 1.], 2)
-                .expect("vector query")
-            {
-                VectorOutcome::Current(matches) => matches,
-                VectorOutcome::ConfigChanged => panic!("configuration changed"),
-            };
-            assert_eq!(matches.len(), 1, "{matches:?}");
-            assert_eq!(matches[0].id.as_str(), "knowledge.md");
-            assert_eq!(matches[0].search_hash, new_hash);
-            assert!(matches[0].distance.abs() < 1e-6, "{matches:?}");
-            Ok::<_, StorageError>(())
         })
-        .expect("storage read");
+        .unwrap();
+    let VectorOutcome::Current(matches) = outcome else {
+        panic!("configuration changed")
+    };
+    assert_eq!(matches.len(), 1, "{matches:?}");
+    assert_eq!(matches[0].id.as_str(), "knowledge.md");
+    assert_eq!(matches[0].search_hash, new_hash);
+    assert!(matches[0].distance.abs() < 1e-6, "{matches:?}");
 }
 
 fn spawn_product(repo: &ReadingRepo, args: &[&str], path: Option<&OsStr>) -> cli::OwnedChild {

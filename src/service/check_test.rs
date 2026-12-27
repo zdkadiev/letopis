@@ -34,13 +34,13 @@ struct RecordingStorage<S> {
 }
 
 struct RecordingDiagnostics {
-    storage: Rc<dyn StorageReader>,
+    storage_reader: Rc<dyn StorageReader>,
     inner: Box<dyn GraphDiagnostics>,
     events: Events,
 }
 
 struct PublishingDiagnostics {
-    storage: Rc<dyn StorageReader>,
+    storage_reader: Rc<dyn StorageReader>,
     inner: Box<dyn GraphDiagnostics>,
     writer: RefCell<TestDatabases>,
 }
@@ -398,7 +398,7 @@ fn check_refreshes_before_opening_one_read() {
 
 #[test]
 fn check_reuses_same_view_for_each_knowledge_observation() {
-    // Given
+    // Given: the diagnostic reader can trigger a publication from an independent writer.
     let directory = tempfile::tempdir().unwrap();
     let mut writer = open_storage(&directory);
     publish_nodes(
@@ -408,7 +408,7 @@ fn check_reuses_same_view_for_each_knowledge_observation() {
     let probes = Probes::default();
     let cache = Rc::new(open_storage(&directory).cache_storage);
     let diagnostics = PublishingDiagnostics {
-        storage: cache.clone(),
+        storage_reader: cache.clone(),
         inner: Box::new(GraphDiagnosticsService::new(Rc::clone(&cache))),
         writer: RefCell::new(writer),
     };
@@ -430,10 +430,10 @@ fn check_reuses_same_view_for_each_knowledge_observation() {
         },
     );
 
-    // When
+    // When: publication occurs during the first check.
     let report = service.check(&[]).unwrap();
 
-    // Then
+    // Then: both source observations use the same original revision.
     assert_eq!(*probes.borrow(), ["a".repeat(40), "a".repeat(40)]);
     assert_eq!(
         get_findings(&report.problems),
@@ -444,7 +444,7 @@ fn check_reuses_same_view_for_each_knowledge_observation() {
     );
     // When: a new invocation observes the newly committed metadata.
     let report = service.check(&[]).unwrap();
-    // Then
+    // Then: the second check sees the new bindings.
     assert_eq!(
         *probes.borrow(),
         [
@@ -623,7 +623,7 @@ impl<S: crate::service::CacheDatabase> crate::service::CacheDatabase for Recordi
 impl RecordingDiagnostics {
     fn new<C: crate::service::CacheDatabase + 'static>(storage: Rc<C>, events: Events) -> Self {
         Self {
-            storage: storage.clone(),
+            storage_reader: storage.clone(),
             inner: Box::new(GraphDiagnosticsService::new(storage)),
             events,
         }
@@ -633,20 +633,20 @@ impl RecordingDiagnostics {
 impl GraphDiagnostics for RecordingDiagnostics {
     fn find_problems(&self, paths: &[RepoPath]) -> CommandResult<Vec<CommandProblem>> {
         self.events.borrow_mut().push("diagnostics");
-        assert_eq!(self.storage.project_get_by_id().unwrap(), 1);
+        assert_eq!(self.storage_reader.project_get_by_id().unwrap(), 1);
         self.inner.find_problems(paths)
     }
 }
 
 impl GraphDiagnostics for PublishingDiagnostics {
     fn find_problems(&self, paths: &[RepoPath]) -> CommandResult<Vec<CommandProblem>> {
-        let revision = self.storage.project_get_by_id().unwrap();
+        let revision = self.storage_reader.project_get_by_id().unwrap();
         let findings = self.inner.find_problems(paths)?;
         publish_nodes(
             &mut self.writer.borrow_mut(),
             &[build_node("a.md", "b"), build_node("b.md", "b")],
         );
-        assert_eq!(self.storage.project_get_by_id().unwrap(), revision);
+        assert_eq!(self.storage_reader.project_get_by_id().unwrap(), revision);
         Ok(findings)
     }
 }

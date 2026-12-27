@@ -832,8 +832,9 @@ mod cancellation_tests {
         }
     }
 
-    fn get_text_matches_by_token(read: &dyn StorageReader, token: &str) -> Vec<String> {
-        read.text_index_get_by_any_token(&[token])
+    fn get_text_matches_by_token(storage_reader: &dyn StorageReader, token: &str) -> Vec<String> {
+        storage_reader
+            .text_index_get_by_any_token(&[token])
             .expect("literal token lookup")
             .into_iter()
             .map(|found| found.id.as_str().to_owned())

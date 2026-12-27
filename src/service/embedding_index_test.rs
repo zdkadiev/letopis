@@ -275,11 +275,7 @@ fn group_preserves_failure_until_publication() {
     };
     fixture.seed_query_error(&previous);
     let service = &mut fixture.service;
-    service.clock = Arc::new(TestClock {
-        waits_mutex: Arc::default(),
-        time: 42,
-        remaining_reads_mutex: Mutex::new(None),
-    });
+    service.clock = Arc::new(TestClock::new(42, None));
     let config = &fixture.captured;
     let identity = config.get_identity();
 
@@ -337,11 +333,7 @@ fn group_clock_failure_keeps_the_previous_diagnostic() {
         error: "previous".into(),
     };
     fixture.seed_query_error(&previous);
-    fixture.service.clock = Arc::new(TestClock {
-        waits_mutex: Arc::default(),
-        time: 0,
-        remaining_reads_mutex: Mutex::new(Some(0)),
-    });
+    fixture.service.clock = Arc::new(TestClock::new(0, Some(0)));
 
     // When: inference attempts to record the failure time.
     let error = fixture
@@ -363,11 +355,7 @@ fn group_clock_failure_retains_the_last_timestamped_failure() {
     provider.failure = Some(EmbeddingErrorKind::Connection);
     let provider = Arc::new(provider);
     let mut fixture = ReservedQueryFixture::new(Arc::clone(&provider));
-    fixture.service.clock = Arc::new(TestClock {
-        waits_mutex: Arc::default(),
-        time: 17,
-        remaining_reads_mutex: Mutex::new(Some(1)),
-    });
+    fixture.service.clock = Arc::new(TestClock::new(17, Some(1)));
 
     // When: the clock fails while recording the second provider error.
     let error = fixture
@@ -583,7 +571,7 @@ mod tasks {
 
     #[test]
     fn readiness_preserves_storage_failure_as_a_safe_typed_error() {
-        // Given
+        // Given: an empty index whose nodes table becomes unavailable.
         let root = TempDir::new().unwrap();
         let provider = Arc::new(Provider::new());
         let mut service = crate::service::embedding_index::tests::build_embedding_index(
@@ -599,7 +587,7 @@ mod tasks {
             .unwrap();
         // When: durable-read failure must not look like successful no-work.
         let error = service.is_work_available().unwrap_err();
-        // Then
+        // Then: only a safe internal error is exposed to the caller.
         assert_eq!(error.get_kind(), CommandErrorKind::InternalError);
         assert_eq!(error.get_message(), "embedding operation failed");
         assert!(!format!("{error:?}").contains("private_missing_nodes"));
@@ -731,6 +719,16 @@ struct TestClock {
     waits_mutex: Arc<Mutex<Vec<Duration>>>,
     time: u64,
     remaining_reads_mutex: Mutex<Option<usize>>,
+}
+
+impl TestClock {
+    fn new(time: u64, remaining_reads: Option<usize>) -> Self {
+        Self {
+            waits_mutex: Arc::default(),
+            time,
+            remaining_reads_mutex: Mutex::new(remaining_reads),
+        }
+    }
 }
 
 impl Clock for TestClock {
@@ -1998,42 +1996,38 @@ fn captured_query_preserves_readiness_policy_and_document_attempts() {
     let service = &mut fixture.service;
     let hash = fixture.hash;
     let captured = &fixture.captured;
+    let identity = captured.get_identity();
     // When / Then: standalone readiness maps unreadable config to unavailable.
-    assert_eq!(
-        service.embed_query("query").unwrap(),
-        QueryEmbedding::Unavailable
-    );
+    let standalone = service.embed_query("query").unwrap();
+    assert_eq!(standalone, QueryEmbedding::Unavailable);
     assert_eq!(provider.get_calls(), 0);
-    for failure in [true, false] {
-        // Given: captured readiness policy and document attempts.
-        // When: the captured query is embedded.
+    for is_failure in [true, false] {
+        // When: the captured model handles a failing query and then a successful one.
         let result = service
             .embed_query_with_config(QueryEmbeddingRequest {
-                text: if failure { "fail" } else { "query" },
+                text: if is_failure { "fail" } else { "query" },
                 config: captured,
                 dimensions: None,
             })
             .unwrap();
         // Then: document attempts and readiness policy remain unchanged.
-        assert_eq!(matches!(result, QueryEmbedding::Unavailable), failure);
-        let cache = std::rc::Rc::clone(&service.cache);
-        cache
+        assert_eq!(matches!(result, QueryEmbedding::Unavailable), is_failure);
+        service
+            .cache
             .with_read_tx(|| -> crate::service::StorageResult<()> {
-                let read = cache.as_ref();
+                let storage_reader = service.cache.as_ref();
                 assert_eq!(
-                    read.query_error_get_by_id()
-                        .unwrap()
+                    storage_reader
+                        .query_error_get_by_id()?
                         .map(|error| error.error),
-                    failure.then(|| "embedding credentials unavailable".into())
+                    is_failure.then(|| "embedding credentials unavailable".into())
                 );
                 assert_eq!(
-                    read.vector_keys_get_by_search_hash(&captured.get_identity(), &hash)
-                        .unwrap(),
+                    storage_reader.vector_keys_get_by_search_hash(&identity, &hash)?,
                     VectorOutcome::Current(None)
                 );
                 assert_eq!(
-                    read.embed_failures_get_by_search_hash(&captured.get_identity(), &hash)
-                        .unwrap(),
+                    storage_reader.embed_failures_get_by_search_hash(&identity, &hash)?,
                     VectorOutcome::Current(Some(EmbeddingFailure {
                         search_hash: hash,
                         attempts: 1,

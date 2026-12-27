@@ -1362,8 +1362,10 @@ mod help_tests {
 
     #[test]
     fn general_help_covers_contract() {
-        // Given / When: the exact --help form requests general help.
-        let text = help_get_by_args(&to_args(&["--help"])).unwrap();
+        // Given: the exact top-level help request.
+        let args = to_args(&["--help"]);
+        // When: the command catalogue is rendered.
+        let text = help_get_by_args(&args).unwrap();
         // Then: the text describes public commands, explicit document embedding and transport.
         for needle in COMMAND_NAMES.into_iter().chain([
             "invalid_request",

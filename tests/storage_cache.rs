@@ -238,76 +238,49 @@ fn source_missing_bytes_and_declared_targets_round_trip() {
         .unwrap();
 }
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keep the sequential transaction scenario and its assertions together"
-)]
 fn incoming_edges_survive_target_delete_and_reappear() {
     // Given: incoming edges whose target can be deleted.
     let root = TempDir::new().unwrap();
     let db = open_storage(&root.path().join("c"), &root.path().join("v")).unwrap();
     let declared = build_edge("a.md", build_target("b.md"), "supports");
-    db.cache
+    let cache = &db.cache;
+    let target = build_target("b.md");
+    let source_id = KnowledgeId::parse("a.md").unwrap();
+    cache
         .with_write_tx(|| {
-            let write = &db.cache;
             for id in ["a.md", "b.md"] {
-                write
-                    .nodes_upsert_by_id(&build_knowledge(id, "alpha"))
-                    .unwrap();
+                cache.nodes_upsert_by_id(&build_knowledge(id, "alpha"))?;
             }
-            write
-                .edges_save_by_source_id_and_target_id_and_type(&declared)
-                .unwrap();
-
-            write.project_get_revision()
+            cache.edges_save_by_source_id_and_target_id_and_type(&declared)
         })
         .unwrap();
-    db.cache
+
+    // When: the target and its own outgoing edges are removed.
+    cache
         .with_write_tx(|| {
-            let write = &db.cache;
-            write
-                .edges_delete_by_source_id(&KnowledgeId::parse("b.md").unwrap())
-                .unwrap();
-            write.delete_node(&build_target("b.md")).unwrap();
-
-            write.project_get_revision()
+            cache.edges_delete_by_source_id(&KnowledgeId::parse("b.md").unwrap())?;
+            cache.delete_node(&target)
         })
         .unwrap();
-    db.cache
+    // Then: the incoming declaration survives while the target is missing.
+    cache
         .with_read_tx(|| {
-            let read = &db.cache;
-            // When / Then: the target is deleted and recreated; incoming declarations survive and become active again.
-            assert_eq!(
-                read.edges_get_by_source_id(None).unwrap(),
-                vec![declared.clone()]
-            );
-            assert!(
-                StorageReader::nodes_get_by_uri(read, &build_target("b.md"))
-                    .unwrap()
-                    .is_none()
-            );
-
+            assert_eq!(cache.edges_get_by_source_id(None)?, vec![declared.clone()]);
+            assert!(StorageReader::nodes_get_by_uri(cache, &target)?.is_none());
             Ok::<_, StorageError>(())
         })
         .unwrap();
 
-    db.cache
-        .with_write_tx(|| {
-            db.cache
-                .nodes_upsert_by_id(&build_knowledge("b.md", "beta"))
-        })
+    // When: another publication recreates the target.
+    cache
+        .with_write_tx(|| cache.nodes_upsert_by_id(&build_knowledge("b.md", "beta")))
         .unwrap();
-    db.cache
+    // Then: the source points to the new target without another declaration.
+    cache
         .with_read_tx(|| {
-            let read = &db.cache;
-            assert!(
-                StorageReader::nodes_get_by_uri(read, &build_target("b.md"))
-                    .unwrap()
-                    .is_some()
-            );
+            assert!(StorageReader::nodes_get_by_uri(cache, &target)?.is_some());
             assert_eq!(
-                read.edges_get_by_source_id(Some(&KnowledgeId::parse("a.md").unwrap()))
-                    .unwrap(),
+                cache.edges_get_by_source_id(Some(&source_id))?,
                 vec![declared]
             );
             Ok::<_, StorageError>(())
@@ -315,10 +288,6 @@ fn incoming_edges_survive_target_delete_and_reappear() {
         .unwrap();
 }
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keep the sequential transaction scenario and its assertions together"
-)]
 fn source_projection_can_be_recomputed_and_removed() {
     let root = TempDir::new().unwrap();
     let db = open_storage(&root.path().join("c"), &root.path().join("v")).unwrap();
@@ -329,78 +298,51 @@ fn source_projection_can_be_recomputed_and_removed() {
     }
     let updated = build_source("code.rs", Some(Sha256::digest(b"bytes")), 7);
     // Given: two referring nodes; caller supplies their minimum creation time.
-    db.cache
+    let cache = &db.cache;
+    cache
         .with_write_tx(|| {
-            let write = &db.cache;
-            write.nodes_upsert_by_id(&first).unwrap();
-            write
-                .nodes_upsert_by_id(&build_knowledge("b.md", "beta"))
-                .unwrap();
-            write
-                .nodes_upsert_by_id(&build_source("code.rs", None, 3))
-                .unwrap();
+            cache.nodes_upsert_by_id(&first)?;
+            cache.nodes_upsert_by_id(&build_knowledge("b.md", "beta"))?;
+            cache.nodes_upsert_by_id(&build_source("code.rs", None, 3))?;
             for source in ["a.md", "b.md"] {
-                write
-                    .edges_save_by_source_id_and_target_id_and_type(&build_edge(
-                        source,
-                        id.clone(),
-                        "external",
-                    ))
-                    .unwrap();
+                let edge = build_edge(source, id.clone(), "external");
+                cache.edges_save_by_source_id_and_target_id_and_type(&edge)?;
             }
-
-            write.project_get_revision()
+            cache.project_get_revision()
         })
         .unwrap();
-    // When: removing the oldest referrer recomputes the projection in the same scope.
-    db.cache
+
+    // When: the oldest referrer is removed and the source is republished.
+    cache
         .with_write_tx(|| {
-            db.cache
-                .edges_delete_by_source_id(&KnowledgeId::parse("a.md").unwrap())?;
-            db.cache.delete_node(&build_target("a.md"))?;
-            db.cache.nodes_upsert_by_id(&updated)
+            cache.edges_delete_by_source_id(&KnowledgeId::parse("a.md").unwrap())?;
+            cache.delete_node(&build_target("a.md"))?;
+            cache.nodes_upsert_by_id(&updated)
         })
         .unwrap();
-    db.cache
+    // Then: the source metadata and the remaining incoming edge agree.
+    cache
         .with_read_tx(|| {
-            let read = &db.cache;
-            // Then: stored source data follows the published projection.
-            assert_eq!(
-                StorageReader::nodes_get_by_uri(read, &id)
-                    .unwrap()
-                    .unwrap()
-                    .metadata,
-                updated
-            );
-            assert_eq!(
-                read.edges_get_by_source_id(None).unwrap(),
-                vec![build_edge("b.md", id.clone(), "external")]
-            );
-
+            let stored = StorageReader::nodes_get_by_uri(cache, &id)?.unwrap();
+            assert_eq!(stored.metadata, updated);
+            let edge = build_edge("b.md", id.clone(), "external");
+            assert_eq!(cache.edges_get_by_source_id(None)?, vec![edge]);
             Ok::<_, StorageError>(())
         })
         .unwrap();
 
-    // When / Then: caller removes the last reference and source together.
-    db.cache
+    // When: the last declaration and its source are removed together.
+    cache
         .with_write_tx(|| {
-            let write = &db.cache;
-            write
-                .edges_delete_by_source_id(&KnowledgeId::parse("b.md").unwrap())
-                .unwrap();
-            write.delete_node(&id)
+            cache.edges_delete_by_source_id(&KnowledgeId::parse("b.md").unwrap())?;
+            cache.delete_node(&id)
         })
         .unwrap();
-    db.cache
+    // Then: neither a source nor an edge remains.
+    cache
         .with_read_tx(|| {
-            let read = &db.cache;
-            // Then: stored source data follows the published projection.
-            assert!(
-                StorageReader::nodes_get_by_uri(read, &id)
-                    .unwrap()
-                    .is_none()
-            );
-            assert!(read.edges_get_by_source_id(None).unwrap().is_empty());
+            assert!(StorageReader::nodes_get_by_uri(cache, &id)?.is_none());
+            assert!(cache.edges_get_by_source_id(None)?.is_empty());
             Ok::<_, StorageError>(())
         })
         .unwrap();
@@ -871,19 +813,12 @@ fn malformed_persisted_values_return_internal_errors() {
     let db = open_storage(&cache, &root.path().join("v")).unwrap();
     db.cache
         .with_write_tx(|| {
-            let write = &db.cache;
-            write
-                .nodes_upsert_by_id(&build_knowledge("a.md", "alpha"))
-                .unwrap();
-            write
-                .files_upsert_by_path(&build_file("a.md", "alpha"))
-                .unwrap();
-
-            write.project_get_revision()
+            db.cache
+                .nodes_upsert_by_id(&build_knowledge("a.md", "alpha"))?;
+            db.cache.files_upsert_by_path(&build_file("a.md", "alpha"))
         })
         .unwrap();
     let sql = Connection::open(&cache).unwrap();
-    // When / Then: typed storage reads decode the rows; malformed values return internal errors.
     for update in [
         "update nodes set hash='invalid'",
         "update nodes set hash='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',created_at=-1",
@@ -1014,78 +949,51 @@ fn source_time_and_line_overflow_poison_the_unit() {
     assert_empty(&db);
 }
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keep the sequential transaction scenario and its assertions together"
-)]
 fn deleting_node_removes_fts_and_refuses_remaining_outgoing_edges() {
     // Given: knowledge with searchable text and an outgoing edge.
     let root = TempDir::new().unwrap();
     let db = open_storage(&root.path().join("c"), &root.path().join("v")).unwrap();
     let id = KnowledgeId::parse("a.md").unwrap();
-    db.cache
+    let cache = &db.cache;
+    let target = build_target("a.md");
+    let edge = build_edge("a.md", build_target("b.md"), "supports");
+    cache
         .with_write_tx(|| {
-            db.cache
-                .nodes_upsert_by_id(&build_knowledge("a.md", "alpha"))?;
-            db.cache.replace_text(&id, "alpha")?;
-            db.cache
-                .edges_save_by_source_id_and_target_id_and_type(&build_edge(
-                    "a.md",
-                    build_target("b.md"),
-                    "supports",
-                ))
+            cache.nodes_upsert_by_id(&build_knowledge("a.md", "alpha"))?;
+            cache.replace_text(&id, "alpha")?;
+            cache.edges_save_by_source_id_and_target_id_and_type(&edge)
         })
         .unwrap();
-    // When: missing caller cleanup fails and rolls back the preceding FTS deletion.
-    let write_result = db
-        .cache
-        .with_write_tx(|| {
-            let write = &db.cache;
-            // Then: failed deletion retains the node, edge and searchable text.
-            assert_eq!(
-                write
-                    .delete_node(&build_target("a.md"))
-                    .unwrap_err()
-                    .get_kind(),
-                StorageErrorKind::InvalidRequest
-            );
 
-            write.project_get_revision()
-        })
-        .map_err(TransactionError::into_inner);
-    assert!(write_result.is_err());
-    assert_eq!(
-        db.cache
-            .with_read_tx(|| db.cache.text_index_get_by_any_token(&["alpha"]))
-            .unwrap()
-            .len(),
-        1
-    );
-    let write_result = db
-        .cache
-        .with_write_tx(|| {
-            let write = &db.cache;
-            write.edges_delete_by_source_id(&id).unwrap();
-            write.delete_node(&build_target("a.md")).unwrap();
+    // When: the caller catches an error from deleting a node with outgoing edges.
+    let result = cache.with_write_tx(|| {
+        let error = cache.delete_node(&target).unwrap_err();
+        assert_eq!(error.get_kind(), StorageErrorKind::InvalidRequest);
+        cache.project_get_revision()
+    });
+    // Then: the outer transaction fails and the searchable node survives.
+    assert!(result.is_err());
+    let hits = cache
+        .with_read_tx(|| cache.text_index_get_by_any_token(&["alpha"]))
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, id);
 
-            write.project_get_revision()
+    // When: the caller removes outgoing edges before deleting the node.
+    let revision = cache
+        .with_write_tx(|| {
+            cache.edges_delete_by_source_id(&id)?;
+            cache.delete_node(&target)?;
+            cache.project_get_revision()
         })
-        .map_err(TransactionError::into_inner);
-    assert_eq!(write_result.unwrap(), 2);
-    db.cache
+        .unwrap();
+    // Then: the publication removes all three representations together.
+    assert_eq!(revision, 2);
+    cache
         .with_read_tx(|| {
-            let read = &db.cache;
-            assert!(
-                read.text_index_get_by_any_token(&["alpha"])
-                    .unwrap()
-                    .is_empty()
-            );
-            assert!(read.edges_get_by_source_id(None).unwrap().is_empty());
-            assert!(
-                StorageReader::nodes_get_by_uri(read, &build_target("a.md"))
-                    .unwrap()
-                    .is_none()
-            );
+            assert!(cache.text_index_get_by_any_token(&["alpha"])?.is_empty());
+            assert!(cache.edges_get_by_source_id(None)?.is_empty());
+            assert!(StorageReader::nodes_get_by_uri(cache, &target)?.is_none());
             Ok::<_, StorageError>(())
         })
         .unwrap();
@@ -1254,37 +1162,24 @@ fn get_nodes_preserves_metadata_and_row_ids() {
     let source = build_source("code.rs#L2-L4", Some(Sha256::digest(b"source")), 3);
     let missing = build_source("missing.rs", None, 11);
     let anchored = build_knowledge("a_b.md#part", "anchored");
-    let write_result = db
-        .cache
+    let cache = &db.cache;
+    let mut expected = Vec::new();
+    let original_row_id = cache
         .with_write_tx(|| {
-            let write = &db.cache;
-            let mut expected = Vec::new();
             for metadata in [&missing, &source, &anchored] {
                 expected.push(StoredNode {
-                    row_id: write.nodes_upsert_by_id(metadata).unwrap(),
+                    row_id: cache.nodes_upsert_by_id(metadata)?,
                     metadata: metadata.clone(),
                 });
             }
-            write
-                .nodes_upsert_by_id(&build_knowledge("a%b.md", "old"))
-                .unwrap();
-
-            Ok::<_, StorageError>((write.project_get_revision()?, expected))
+            cache.nodes_upsert_by_id(&build_knowledge("a%b.md", "old"))
         })
-        .map_err(TransactionError::into_inner);
-    let (_, mut expected) = write_result.unwrap();
-
-    let original = db
-        .cache
-        .with_read_tx(|| {
-            Ok::<_, StorageError>(StorageReader::nodes_get_by_uri(
-                &db.cache,
-                &build_target("a%b.md"),
-            ))
-        })
-        .unwrap()
+        .unwrap();
+    let original = cache
+        .with_read_tx(|| StorageReader::nodes_get_by_uri(cache, &build_target("a%b.md")))
         .unwrap()
         .unwrap();
+    assert_eq!(original.row_id, original_row_id);
     let mut changed = build_knowledge("a%b.md", "updated");
     if let NodeMetadata::Knowledge(ref mut node) = changed {
         node.kind = ElementKind::Metavertex;
@@ -1292,13 +1187,8 @@ fn get_nodes_preserves_metadata_and_row_ids() {
         node.source_snapshot = Some(TreeOid::parse(&"a".repeat(40)).unwrap());
         node.lines = LineRange::new(2, 9).unwrap();
     }
-    db.cache
-        .with_write_tx(|| {
-            let write = &db.cache;
-            write.nodes_upsert_by_id(&changed).unwrap();
-
-            write.project_get_revision()
-        })
+    cache
+        .with_write_tx(|| cache.nodes_upsert_by_id(&changed))
         .unwrap();
     expected.reverse();
     expected.insert(

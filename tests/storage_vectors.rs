@@ -114,10 +114,6 @@ fn nearest_rejects_malformed_address_in_tail() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keep the sequential transaction scenario and its assertions together"
-)]
 fn text_hash_shares_one_vector() {
     // Catches duplicate keys, lost bytes, and one-to-one rather than text joins.
     // Given: two knowledge nodes sharing the same search text.
@@ -130,48 +126,36 @@ fn text_hash_shares_one_vector() {
         storage.vectors.reset_vectors(None, &identity).unwrap(),
         VectorOutcome::Current(true)
     );
-    let cache_result = storage
+    let revision = storage
         .cache
         .with_write_tx(|| {
-            let cache = &storage.cache;
             for id in ["a.md", "b.md"] {
-                cache
-                    .nodes_upsert_by_id(&support::build_knowledge(id, "shared"))
-                    .unwrap();
+                storage
+                    .cache
+                    .nodes_upsert_by_id(&support::build_knowledge(id, "shared"))?;
             }
-
-            cache.project_get_revision()
+            storage.cache.project_get_revision()
         })
-        .map_err(TransactionError::into_inner);
-    assert_eq!(cache_result.unwrap(), 1);
+        .unwrap();
+    assert_eq!(revision, 1);
     let row = store(&storage, &identity, &hash, &[1.0, 0.0, 0.0]);
-    storage
+    let again = storage
         .vectors
         .with_write_tx(&identity, || {
-            let unit = &storage.vectors;
-            let again = unit.store_vector(&hash, &[0.0, 1.0, 0.0], 3).unwrap();
-            assert_eq!(again.row_id, row);
-            assert!(!again.is_inserted);
-
-            Ok::<_, StorageError>(())
+            storage.vectors.store_vector(&hash, &[0.0, 1.0, 0.0], 3)
         })
         .map(get_current)
         .unwrap();
+    assert_eq!(again.row_id, row);
+    assert!(!again.is_inserted);
     storage
         .cache
         .with_read_tx(|| {
-            let read = &storage.cache;
-            assert_eq!(
-                unwrap_current(
-                    read.vector_keys_get_by_search_hash(&identity, &hash)
-                        .unwrap()
-                ),
-                Some(vec![1.0, 0.0, 0.0])
-            );
-            let matches = unwrap_current(
-                read.vector_index_get_by_vector(&identity, &[1.0, 0.0, 0.0], 3)
-                    .unwrap(),
-            );
+            let cache = &storage.cache;
+            let stored = cache.vector_keys_get_by_search_hash(&identity, &hash)?;
+            assert_eq!(unwrap_current(stored), Some(vec![1.0, 0.0, 0.0]));
+            let nearest = cache.vector_index_get_by_vector(&identity, &[1.0, 0.0, 0.0], 3)?;
+            let matches = unwrap_current(nearest);
             assert_eq!(
                 matches.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
                 ["a.md", "b.md"]
@@ -181,7 +165,7 @@ fn text_hash_shares_one_vector() {
                     .iter()
                     .all(|m| m.search_hash == hash && m.distance == 0.0)
             );
-            assert_eq!(read.project_get_by_id().unwrap(), 1);
+            assert_eq!(cache.project_get_by_id()?, 1);
             Ok::<_, StorageError>(())
         })
         .unwrap();
@@ -485,8 +469,7 @@ fn nearest_validates_query_and_orders_all_candidates_by_distance_then_id() {
         .with_write_tx(|| {
             let unit = &storage.cache;
             for (id, text) in [("z.md", "close"), ("b.md", "far"), ("a.md", "far")] {
-                unit.nodes_upsert_by_id(&support::build_knowledge(id, text))
-                    .unwrap();
+                unit.nodes_upsert_by_id(&support::build_knowledge(id, text))?;
             }
 
             unit.project_get_revision()
@@ -497,18 +480,13 @@ fn nearest_validates_query_and_orders_all_candidates_by_distance_then_id() {
         ("close", [1.0, 0.0, 0.0]),
         ("far", [0.0, 1.0, 0.0]),
     ] {
-        store(
-            &storage,
-            &identity,
-            &Sha256::digest(text.as_bytes()),
-            &vector,
-        );
+        let hash = Sha256::digest(text.as_bytes());
+        store(&storage, &identity, &hash, &vector);
     }
     storage
         .cache
         .with_read_tx(|| {
             let read = &storage.cache;
-            // When / Then: invalid queries are rejected before valid distance ordering is checked.
             for (query, dimensions) in [
                 (vec![], 0),
                 (vec![f32::NAN], 1),
@@ -576,9 +554,10 @@ fn publish_hash<C: CacheDatabase, V: VectorDatabase>(storage: &Databases<C, V>, 
         .unwrap();
 }
 
-fn assert_nearest(read: &dyn StorageReader, identity: &Sha256, query: &[f32]) {
+fn assert_nearest(storage_reader: &dyn StorageReader, identity: &Sha256, query: &[f32]) {
     let matches = unwrap_current(
-        read.vector_index_get_by_vector(identity, query, query.len())
+        storage_reader
+            .vector_index_get_by_vector(identity, query, query.len())
             .unwrap(),
     );
     assert_eq!(matches.len(), 1);

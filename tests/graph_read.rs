@@ -185,57 +185,44 @@ fn retains_one_snapshot_across_pages() {
         &root.path().join("vectors.db"),
     )
     .unwrap();
-    let key = storage
-        .cache
+    let types = BTreeSet::from([EdgeType::parse("supports").unwrap()]);
+    let graph_reader = &storage.cache;
+    let node_key = graph_reader
         .with_read_tx(|| {
-            let read = &storage.cache;
-            let key = GraphReader::nodes_get_by_uri(read, &parse_address("root.md"))
-                .unwrap()
+            let node_key = GraphReader::nodes_get_by_uri(graph_reader, &parse_address("root.md"))?
                 .unwrap()
                 .key;
-            let types = BTreeSet::from([EdgeType::parse("supports").unwrap()]);
-            let mut request = build_request(key, NeighborDirection::Outgoing, 1);
+            let mut request = build_request(node_key, NeighborDirection::Outgoing, 1);
             request.edge_types = &types;
             // When: the first supports page is retrieved.
-            let first = read.edges_get_by_row_id_and_type(&request).unwrap();
+            let first = graph_reader.edges_get_by_row_id_and_type(&request)?;
             // Then: the pinned reader retains old neighbors across a concurrent publication.
             assert_eq!(summarize(&first), ["supports:root.md>a.md"]);
             let cursor = build_cursor(first.last().unwrap());
+            let writer = &writer.cache;
             writer
-                .cache
                 .with_write_tx(|| {
-                    let write = &writer.cache;
-                    write
-                        .edges_delete_by_source_id(&KnowledgeId::parse("root.md").unwrap())
-                        .unwrap();
-                    write
-                        .edges_save_by_source_id_and_target_id_and_type(&build_edge(
-                            "root.md", "c.md", "supports",
-                        ))
-                        .unwrap();
-
-                    write.project_get_revision()
+                    writer.edges_delete_by_source_id(&KnowledgeId::parse("root.md").unwrap())?;
+                    let replacement = build_edge("root.md", "c.md", "supports");
+                    writer.edges_save_by_source_id_and_target_id_and_type(&replacement)
                 })
                 .unwrap();
             request.after = Some(&cursor);
             assert_eq!(
-                summarize(&read.edges_get_by_row_id_and_type(&request).unwrap()),
+                summarize(&graph_reader.edges_get_by_row_id_and_type(&request)?),
                 ["supports:root.md>b.md"]
             );
 
-            Ok::<_, StorageError>(key)
+            Ok::<_, StorageError>(node_key)
         })
         .unwrap();
 
-    storage
-        .cache
+    graph_reader
         .with_read_tx(|| {
-            let read = &storage.cache;
-            let types = BTreeSet::from([EdgeType::parse("supports").unwrap()]);
-            let mut request = build_request(key, NeighborDirection::Outgoing, 1);
+            let mut request = build_request(node_key, NeighborDirection::Outgoing, 1);
             request.edge_types = &types;
             assert_eq!(
-                summarize(&read.edges_get_by_row_id_and_type(&request).unwrap()),
+                summarize(&graph_reader.edges_get_by_row_id_and_type(&request)?),
                 ["supports:root.md>c.md"]
             );
 
