@@ -1,7 +1,7 @@
 # Repository setup and observation
 
 ## Initialization and configuration {#initialization}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"db7235d6ebda07504c95352ecf513a706f25bf27"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
 
 `init` discovers the repository and validates an existing configuration before
 opening service storage. It initializes storage, installs generated configuration
@@ -25,7 +25,7 @@ when the JSON root and discovery section remain valid.
 [Command dispatch](../../src/commands.rs "letopis:type=external;path=src/commands.rs")
 
 ## Status observation {#status}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
 
 `status` observes the last published revision, diagnostics, embedding backlog and
 failures, configuration validity and lock state. It reads a status view if one is
@@ -68,7 +68,7 @@ internal error instead of reporting the newer, unaudited revision as checked.
 [CLI check contract](../../src/cli/help.rs "letopis:type=external;path=src/cli/help.rs")
 
 ## Check findings {#check-findings}
-<!-- letopis: {"created_at":1793816837,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
+<!-- letopis: {"created_at":1793816837,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
 `check` joins findings from two observers over the same pinned read view. Graph
 diagnostics report a file whose latest parse failed (`invalid_markup`, or a
 classified parser diagnostic), a knowledge link whose target is absent

@@ -27,7 +27,7 @@ links and metadata, not the Markdown body.
 [Traversal service](../../src/service/traversal.rs "letopis:type=external;path=src/service/traversal.rs")
 
 ## Request bounds and retrieval {#request-bounds}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"db7235d6ebda07504c95352ecf513a706f25bf27"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
 
 A single `search` call accepts one or more independent strings, for example
 `{"queries":["retry policy","PublishEvent"],"limit":10}`. The required array
@@ -39,14 +39,18 @@ The positive integer `limit` defaults to 100 and is capped at 100. It applies
 once to the final unique links. There is no separate query count limit.
 
 `SearchService` refreshes once, validates all requested source revisions and
-captures configuration before pinning one cache revision and its attached
-vector view. Exact duplicates after JSON decoding count once. Distinct strings
+captures configuration before pinning the knowledge revision for metadata,
+bindings and link coordinates. Every task checks that revision in its own
+read transaction. A mismatch fails the command before results can mix.
+The vector snapshot can differ between tasks when background work adds
+vectors for the same model. Exact duplicates after JSON decoding count once. Distinct strings
 retain their case, whitespace and Unicode representation. Strings without
 Unicode alphanumeric tokens skip MATCH and inference. If all strings lack
 tokens, the usual preliminary checks still run and the result is empty.
 
-For each remaining string in Rust `str::Ord` order, the service consumes the
-complete text list followed by the available semantic list. `CacheStorage`
+For each remaining string the service starts one task in a group of at
+most two. It consumes the complete text list followed by the available
+semantic list in Rust `str::Ord` order, independent of task completion. `CacheStorage`
 escapes and quotes literal tokens, including operator names, joins them with OR
 and binds the expression to MATCH. SQLite orders knowledge by ascending FTS5
 BM25 or vec1 cosine distance, then ascending URI. The provider receives the
@@ -75,6 +79,8 @@ by ascending ID. Each link carries `element_id`, `path`, `lines`, `revision` and
 [FTS SQL](../../src/storage/cache.rs "letopis:type=external;path=src/storage/cache.rs")
 [Vector SQL](../../src/storage/vector.rs "letopis:type=external;path=src/storage/vector.rs")
 [Superseded November SQL limit](../../docs/superpowers/specs/2026-11-07-bounded-search-design.md "letopis:type=external;path=docs/superpowers/specs/2026-11-07-bounded-search-design.md")
+[Independent query reads](../../docs/zkit/letopis/contracts/I-8-read-view.md "letopis:type=external;path=docs/zkit/letopis/contracts/I-8-read-view.md")
+[Parallel query design](../../docs/superpowers/specs/2026-12-27-issue-123-parallel-queries.md "letopis:type=external;path=docs/superpowers/specs/2026-12-27-issue-123-parallel-queries.md")
 [Multi-query design](../../docs/superpowers/specs/2026-12-27-issue-123-multi-query-search-design.md "letopis:type=external;path=docs/superpowers/specs/2026-12-27-issue-123-multi-query-search-design.md")
 [Embedding groups and query diagnostics](embedding-execution.md#service "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#service")
 

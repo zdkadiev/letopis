@@ -1,7 +1,7 @@
 # Performance measurements and bottlenecks
 
 ## Check and status before historical range reuse {#check-status}
-<!-- letopis: {"created_at":1794000000,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
+<!-- letopis: {"created_at":1794000000,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
 
 On 2026-11-06, check and status on the synthetic 100k corpus were sampled
 after tree-validation reuse. Historical snapshot hashing accounted for 66.11%
@@ -31,7 +31,7 @@ and failure-order constraints.
 [Issue 108 measurements](#historical-range-reuse-2026-11-10 "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#historical-range-reuse-2026-11-10")
 
 ## Search bottlenecks {#search}
-<!-- letopis: {"created_at":1794000000,"source_snapshot":"db7235d6ebda07504c95352ecf513a706f25bf27"} -->
+<!-- letopis: {"created_at":1794000000,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
 
 For the 2026-11-07 bounded hybrid search on 100k elements, Samply observed
 3,323 usable stacks and 1.537790 s CPU. Document refresh accounted for 44.846%,
@@ -73,7 +73,7 @@ Earlier 10k embeddings-disabled pre-optimization medians: traverse 0.106s, check
 [10k bounded hybrid](../../docs/zkit/letopis/checks/issue-65/2026-11-07-10k-hybrid/report.md "letopis:type=external;path=docs/zkit/letopis/checks/issue-65/2026-11-07-10k-hybrid/report.md")
 
 ## Optimization mechanisms {#optimizations}
-<!-- letopis: {"created_at":1794155240,"source_snapshot":"db7235d6ebda07504c95352ecf513a706f25bf27"} -->
+<!-- letopis: {"created_at":1794155240,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
 
 Five changes produced the measurements above; their campaigns are separate and
 must not be pooled.
@@ -97,10 +97,10 @@ count line breaks only over the new byte range. Search independently reuses one
 bounded successful `ParsedFile` when a binding's fresh capture has the same path
 and SHA-256; missing, invalid, unmarked or oversized observations clear it.
 [layout](../../src/markdown/parser.rs#L200-L237 "letopis:type=external;path=src/markdown/parser.rs#L200-L237")
-[parse reuse](../../src/service/search.rs#L503-L571 "letopis:type=external;path=src/service/search.rs#L503-L571")
+[parse reuse](../../src/service/search.rs#L560-L628 "letopis:type=external;path=src/service/search.rs#L560-L628")
 
 ## Retrieval optimizations {#retrieval-optimizations}
-<!-- letopis: {"created_at":1794155240,"source_snapshot":"db7235d6ebda07504c95352ecf513a706f25bf27"} -->
+<!-- letopis: {"created_at":1794155240,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
 
 **Vector index.** New databases build a packed exact flat/cos index. Preparation
 rebuilds any non-flat model in one immediate transaction, rechecks after taking
@@ -109,18 +109,21 @@ the writer and leaves read-only or query-only handles unchanged.
 [preparation](../../src/storage/schema.rs "letopis:type=external;path=src/storage/schema.rs")
 
 **Exact multi-query search.** The November D-108 SQL limit was retired on
-2026-12-27. Search consumes one complete ordered list at a time and retains
-one ranking entry per distinct ID. The final limit defaults to 100 and is
+2026-12-27. A group of up to two queries can hold two full ordered lists
+per query. The coordinator consumes them in canonical order and retains
+one ranking entry per distinct ID. It sorts references and takes only the
+winners for link construction. The final limit defaults to 100 and is
 capped at 100. Native vec1 requests every vector key. Orphan keys yield no
 knowledge rows and shared vectors can yield several. Once joined rows exceed
 half the key count, storage reserves space for the full key count. Additional
 matches can still grow the list.
 [limit](../../src/service/types.rs#L21-L25 "letopis:type=external;path=src/service/types.rs#L21-L25")
-[service cap](../../src/service/search.rs#L154-L154 "letopis:type=external;path=src/service/search.rs#L154-L154")
-[channel processing](../../src/service/search.rs#L183-L198 "letopis:type=external;path=src/service/search.rs#L183-L198")
-[final ordering and limit](../../src/service/search.rs#L238-L263 "letopis:type=external;path=src/service/search.rs#L238-L263")
+[service cap](../../src/service/search.rs#L200-L200 "letopis:type=external;path=src/service/search.rs#L200-L200")
+[worker transaction](../../src/service/search.rs#L838-L893 "letopis:type=external;path=src/service/search.rs#L838-L893")
+[channel processing](../../src/service/search.rs#L229-L242 "letopis:type=external;path=src/service/search.rs#L229-L242")
+[final ordering and limit](../../src/service/search.rs#L291-L320 "letopis:type=external;path=src/service/search.rs#L291-L320")
 [text SQL](../../src/storage/cache.rs#L604-L628 "letopis:type=external;path=src/storage/cache.rs#L604-L628")
-[vector SQL](../../src/storage/vector.rs#L677-L740 "letopis:type=external;path=src/storage/vector.rs#L677-L740")
+[vector SQL](../../src/storage/vector.rs#L677-L733 "letopis:type=external;path=src/storage/vector.rs#L677-L733")
 
 **December 27 measurements.** On the 100k Ollama corpus with ten distinct
 strings and five final links, maximum CLI RSS fell from 158.7 MiB on
@@ -192,7 +195,7 @@ Raw captures and receipts are local ignored artifacts under
 [Earlier check and status findings](performance-bottlenecks.md#check-status "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#check-status")
 
 ## Historical range reuse after issue 108 {#historical-range-reuse-2026-11-10}
-<!-- letopis: {"created_at":1794274714,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
+<!-- letopis: {"created_at":1794274714,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
 
 The issue 108 candidate `557d8ef` was measured on synthetic embeddings-disabled
 shared-source corpora. Three alternating pairs measured check/status medians
@@ -225,8 +228,8 @@ and different paths/tree shape, so its success does not erase that limitation.
 
 [Measured results](../../docs/zkit/letopis/checks/issue-108/report.md#L1-L77 "letopis:type=external;path=docs/zkit/letopis/checks/issue-108/report.md#L1-L77")
 [Batch provenance](../../src/service/provenance.rs "letopis:type=external;path=src/service/provenance.rs")
-[Diagnostic batch size](../../src/service/mod.rs#L25-L25 "letopis:type=external;path=src/service/mod.rs#L25-L25")
-[Batch ownership](../../src/service/utils.rs#L310-L335 "letopis:type=external;path=src/service/utils.rs#L310-L335")
+[Diagnostic batch size](../../src/service/mod.rs#L26-L26 "letopis:type=external;path=src/service/mod.rs#L26-L26")
+[Batch ownership](../../src/service/utils.rs#L374-L399 "letopis:type=external;path=src/service/utils.rs#L374-L399")
 [Earlier findings](performance-bottlenecks.md#check-status "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#check-status")
 
 ## November 17 profiling method and build identity {#profiling-method-2026-11-17}
@@ -377,7 +380,7 @@ cold/warm equivalence, tail-percentile estimates or production capacity limits.
 [Publication hypothesis](#graph-publication-2026-11-17 "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#graph-publication-2026-11-17")
 
 ## Remaining status and check bottleneck at 100k {#check-status-2026-11-17}
-<!-- letopis: {"created_at":1794952486,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
+<!-- letopis: {"created_at":1794952486,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
 
 At the measured 0.3.1 revision, status/check consumed approximately ten
 CPU-seconds and 370 MiB RSS at 100k, not merely ten seconds waiting on disk.
@@ -417,8 +420,8 @@ later addressed this path; current results are in
 remain the pre-optimization baseline.
 
 [CPU findings](../../docs/research/Letopis%20comprehensive%20performance%20profiling.md#sampled-bottlenecks-and-code-locations "letopis:type=external;path=docs/research/Letopis comprehensive performance profiling.md")
-[Shared diagnostics](../../src/service/utils.rs#L290-L358 "letopis:type=external;path=src/service/utils.rs#L290-L358")
-[Provenance contract](../../src/service/mod.rs#L723-L786 "letopis:type=external;path=src/service/mod.rs#L723-L786")
+[Shared diagnostics](../../src/service/utils.rs#L354-L422 "letopis:type=external;path=src/service/utils.rs#L354-L422")
+[Provenance contract](../../src/service/mod.rs#L724-L787 "letopis:type=external;path=src/service/mod.rs#L724-L787")
 [Confined capture](../../src/filesystem/local.rs#L560-L704 "letopis:type=external;path=src/filesystem/local.rs#L560-L704")
 [Root identity check](../../src/filesystem/local.rs#L1223-L1232 "letopis:type=external;path=src/filesystem/local.rs#L1223-L1232")
 [Prior historical reuse](#historical-range-reuse-2026-11-10 "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#historical-range-reuse-2026-11-10")
@@ -704,7 +707,7 @@ mutation-checked correctness tests and run `make verify` for Rust changes.
 [Validation results and limits](../../docs/research/Letopis%20comprehensive%20performance%20profiling.md#limitations-and-validation "letopis:type=external;path=docs/research/Letopis comprehensive performance profiling.md")
 
 ## November 2026 CLI optimization campaign {#cli-optimization-2026-11}
-<!-- letopis: {"created_at":1796076020,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
+<!-- letopis: {"created_at":1796076020,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
 
 The November 2026 performance branch compared baseline `ba9425b` with
 confirmed build `6f90ad5`. It measured initialized synthetic corpora

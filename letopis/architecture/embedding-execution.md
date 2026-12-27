@@ -1,7 +1,7 @@
 # Embedding execution
 
 ## Service and query behavior {#service}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"db7235d6ebda07504c95352ecf513a706f25bf27"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
 
 `EmbeddingService` connects configuration, Markdown-derived search text, storage
 and an embedding provider through application interfaces. A missing, invalid,
@@ -13,21 +13,25 @@ An inherited cache write or any vector scope is rejected before provider calls;
 that owner becomes rollback-only even when the parent catches the rejection.
 The independent vector writer remains available for query diagnostics.
 
-Search groups distinct token-bearing strings in canonical order, two at a
-time. `EmbeddingService` calls the provider directly for a single string and
-reuses a local two-worker `futures` thread pool for pairs. Workers run one
-blocking provider request per string. The calling thread joins results in
-submission order and owns all database access. Provider calls run outside
-write transactions. Before starting each group, `SearchService` checks for
-cancellation. Already admitted blocking calls can finish while the cancellation
-response is waiting for output.
+Search prepares a thread-safe model call for each group of up to two
+distinct token-bearing strings. A task owns one read connection. It pins a
+fresh transaction, obtains the query vector, reads all text matches and
+then reads semantic matches when the vector is available. One task can
+finish both reads while its peer is still waiting for the model. The caller
+joins the tasks in submission order, verifies the group and reuses the
+connections only after their transactions close. A library caller already
+running inside a `futures` executor uses the direct path for the same tasks.
+
+Before starting each group, `SearchService` checks for cancellation.
+Already admitted blocking calls can finish while the cancellation response
+is waiting for output. No write transaction spans a provider call.
 
 The service checks vector identity before and after each group. Search accepts
 only finite vectors of the expected dimensions for the captured identity. On
 identity drift, earlier accepted groups retain their contributions, the affected
 group is discarded and subsequent strings use text alone.
 
-After the search read closes, the service updates `query_error` at most once
+After all reads close, the service updates `query_error` at most once
 through an identity-checked vector write. The last provider failure in string
 order keeps its actual timestamp, even if a later string succeeds or a read
 fails. Success for all requested inferences clears the previous error. With no
@@ -40,6 +44,8 @@ request a detached drain; query inference is part of the search request and is
 distinct from this background work.
 
 [Embedding service](../../src/service/embedding.rs "letopis:type=external;path=src/service/embedding.rs")
+
+[Query pool](../../src/service/utils.rs "letopis:type=external;path=src/service/utils.rs")
 
 [Search vector channel](../../src/service/search.rs "letopis:type=external;path=src/service/search.rs")
 
@@ -63,7 +69,7 @@ shared HTTP decoding.
 [Provider dispatch, protocols and HTTP transport](../../src/embedding/provider.rs "letopis:type=external;path=src/embedding/provider.rs")
 
 ## Drain execution {#drain-execution}
-<!-- letopis: {"created_at":1793728137,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
+<!-- letopis: {"created_at":1793728137,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
 
 Drain fills missing document embeddings independently of query embedding in
 `search`. The synchronous implementation processes one work item at a time.
@@ -85,7 +91,7 @@ during processing ends the run. A busy lock lets the existing drain continue.
 [Embedding execution](#service "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#service")
 
 ## Work selection and failures {#work-and-failures}
-<!-- letopis: {"created_at":1793728137,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
+<!-- letopis: {"created_at":1793728137,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
 
 Pending work is derived from current non-source knowledge nodes: select a
 `search_hash` without a stored vector and without an exhausted attempt budget.

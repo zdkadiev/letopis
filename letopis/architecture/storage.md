@@ -27,7 +27,7 @@ text can therefore share a vector. The schema is independent of the cache schema
 [Read-view and vector ranking](search-pipeline.md#request-bounds "letopis:type=related_to;path=letopis/architecture/search-pipeline.md#request-bounds")
 
 ## Transaction scopes and publication {#scopes}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"db7235d6ebda07504c95352ecf513a706f25bf27"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
 
 `CacheStorage` owns the cache writer and combined read connection; `VectorStorage`
 owns the independent vector writer. Application-owned `CacheDatabase` and
@@ -44,8 +44,10 @@ if SQLite stays active.
 A cache read pins its revision and attached vector identity before the callback.
 Publication advances revision once at the outer commit; the pending revision is
 provisional. Vector writes verify expected identity and use a bounded busy wait.
-Search releases its pinned read before publishing query diagnostics through
-the separate vector writer. Service-owned write scopes end before provider
+Search uses the caller's read for metadata and an independent read-only
+connection for each concurrent task. Connections are reused across groups
+with a new transaction for every text. Search releases all reads before
+publishing query diagnostics through the separate vector writer. Service-owned write scopes end before provider
 HTTP. Different owners and the two databases do not join into a shared transaction.
 
 Storage also validates use-case entry requirements without opening a transaction.
@@ -66,7 +68,7 @@ work selection can observe each completed vector publication.
 [Application interfaces](../../src/service/mod.rs "letopis:type=external;path=src/service/mod.rs")
 
 ## Status observation and file checks {#status-observation}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"db7235d6ebda07504c95352ecf513a706f25bf27"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
 
 Status uses an observation-only CacheStorage. Absent storage needs no connection,
 creates no durable file and skips the callback; an unpublished cache also skips
