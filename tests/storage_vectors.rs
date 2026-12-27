@@ -37,6 +37,56 @@ fn nearest_returns_all_current_knowledge_after_joins_and_ties() {
 }
 
 #[test]
+fn nearest_keeps_sparse_and_shared_vector_matches() {
+    // Given: one vector has no current knowledge.
+    let root = TempDir::new().unwrap();
+    let storage = open_storage(&root.path().join("cache"), &root.path().join("vectors")).unwrap();
+    let identity = Sha256::digest(b"model");
+    storage.vectors.reset_vectors(None, &identity).unwrap();
+    store(&storage, &identity, &Sha256::digest(b"shared"), &[0.0, 1.0]);
+    let get_ids = || {
+        let matches = storage
+            .cache
+            .with_read_tx(|| {
+                storage
+                    .cache
+                    .vector_index_get_by_vector(&identity, &[1.0, 0.0], 2)
+            })
+            .unwrap();
+        let mut ids = Vec::new();
+        for vector_match in unwrap_current(matches) {
+            ids.push(vector_match.id.as_str().to_owned());
+        }
+        ids
+    };
+    // When / Then: the join yields no matches.
+    assert!(get_ids().is_empty());
+
+    // Given: three knowledge nodes now share the only vector.
+    storage
+        .cache
+        .with_write_tx(|| {
+            for id in ["c.md", "a.md", "b.md"] {
+                storage
+                    .cache
+                    .nodes_upsert_by_id(&support::build_knowledge(id, "shared"))?;
+            }
+            Ok::<_, StorageError>(())
+        })
+        .unwrap();
+    // When / Then: the search returns all three IDs in tie order.
+    assert_eq!(get_ids(), ["a.md", "b.md", "c.md"]);
+
+    // Given: six closer vectors have no matching knowledge.
+    for index in 0..6 {
+        let search_hash = Sha256::digest(&[index]);
+        store(&storage, &identity, &search_hash, &[1.0, 0.0]);
+    }
+    // When / Then: the sparse join still yields the same ordered matches.
+    assert_eq!(get_ids(), ["a.md", "b.md", "c.md"]);
+}
+
+#[test]
 fn nearest_rejects_malformed_address_in_tail() {
     // Given: a lower-scoring knowledge address is malformed in storage.
     let root = TempDir::new().unwrap();

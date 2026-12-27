@@ -7,7 +7,7 @@ use super::{
     transaction::{self, State},
 };
 use crate::{
-    domain::{KnowledgeId, Sha256},
+    domain::{KnowledgeId, Sha256, ValueError},
     service::{
         EmbeddingFailure, EmbeddingWork, QueryError, StorageError, StorageErrorKind, StorageResult,
         StoredVectorKey, TransactionError, TransactionRequirement, VectorDatabase, VectorMatch,
@@ -16,7 +16,11 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params, params_from_iter};
 use sea_query::{Asterisk, Expr, ExprTrait, JoinType, OnConflict, Order, Query, SelectStatement};
-use std::{cell::Cell, num::NonZeroUsize};
+use std::{
+    cell::Cell,
+    collections::TryReserveError,
+    num::{NonZeroUsize, TryFromIntError},
+};
 
 // Pinned vec1 0.8: VEC1_CONFIG_NELEM and VEC1_VECSIZE_MIN/MAX in vendor/vec1/vec1.c.
 const NATIVE_DIMENSION_FIELD: i64 = 2;
@@ -714,25 +718,49 @@ fn vector_index_get_by_vector(
             r.get::<_, f64>(2)?,
         ))
     })?;
-    rows.map(|row| {
+    let key_count = usize::try_from(count).map_err(map_try_from_int_error_to_storage_error)?;
+    let mut matches = Vec::new();
+    for row in rows {
         let (id, search_hash, distance) = row?;
-        Ok(VectorMatch {
-            id: KnowledgeId::parse(&id).map_err(|_| {
-                StorageError::new(
-                    StorageErrorKind::InternalError,
-                    "invalid stored vector data",
-                )
-            })?,
-            search_hash: Sha256::parse(&search_hash).map_err(|_| {
-                StorageError::new(
-                    StorageErrorKind::InternalError,
-                    "invalid stored vector data",
-                )
-            })?,
+        // Wait until joined rows exceed half the key count to avoid reserving
+        // for many orphan keys. Shared vectors may yield more rows than keys.
+        if matches.len() == key_count / 2 {
+            matches
+                .try_reserve_exact(key_count - matches.len())
+                .map_err(map_try_reserve_error_to_storage_error)?;
+        }
+        matches.push(VectorMatch {
+            id: KnowledgeId::parse(&id).map_err(map_vector_value_error_to_storage_error)?,
+            search_hash: Sha256::parse(&search_hash)
+                .map_err(map_vector_value_error_to_storage_error)?,
             distance,
-        })
-    })
-    .collect()
+        });
+    }
+    Ok(matches)
+}
+
+fn map_try_from_int_error_to_storage_error(error: TryFromIntError) -> StorageError {
+    StorageError::new_with_cause(
+        StorageErrorKind::InternalError,
+        "invalid vector key count",
+        error,
+    )
+}
+
+fn map_try_reserve_error_to_storage_error(error: TryReserveError) -> StorageError {
+    StorageError::new_with_cause(
+        StorageErrorKind::InternalError,
+        "cannot reserve vector matches",
+        error,
+    )
+}
+
+fn map_vector_value_error_to_storage_error(error: ValueError) -> StorageError {
+    StorageError::new_with_cause(
+        StorageErrorKind::InternalError,
+        "invalid stored vector data",
+        error,
+    )
 }
 
 fn encode_vector(vector: &[f32], dimensions: usize) -> StorageResult<Vec<u8>> {
