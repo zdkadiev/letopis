@@ -618,6 +618,10 @@ mod search_tests {
         // When / Then: the parser accepts them together without enforcing uniqueness.
         assert!(parse(r#"{"queries":["x","x","!!!"]}"#).is_ok());
 
+        // Given: a byte order mark and a file separator are outside Unicode White_Space.
+        // When / Then: each character alone is a valid search text.
+        assert!(parse(r#"{"queries":["\ufeff","\u001c"]}"#).is_ok());
+
         // Given: missing, malformed, duplicate or unexpected fields invalidate the whole request.
         for body in [
             "{}",
@@ -630,6 +634,7 @@ mod search_tests {
             r#"{"queries":["x",1]}"#,
             r#"{"queries":["x",""]}"#,
             r#"{"queries":["x"," \t\n\u2003"]}"#,
+            r#"{"queries":["\u0085"]}"#,
             r#"{"queries":["x"],"queries":["y"]}"#,
             r#"{"query":"x"}"#,
             r#"{"queries":["x"],"query":"x"}"#,

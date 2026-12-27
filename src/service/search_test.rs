@@ -997,6 +997,7 @@ mod scoped {
         num::NonZeroUsize,
         path::Path,
         rc::Rc,
+        sync::{Arc, atomic::Ordering},
     };
 
     struct Query {
@@ -1180,6 +1181,48 @@ mod scoped {
         assert_eq!(links[0].element_id.as_str(), "a.md");
         assert_eq!(search.embeddings.publications, 1);
         assert_eq!(search.embeddings.stored, Some(failure));
+    }
+
+    #[test]
+    fn cancellation_before_first_group_skips_inference() {
+        // Given: cancellation has been requested before a single model call.
+        let fixture = ScopedFixture::new();
+        let mut search = fixture.build_search(None, None);
+        search.is_cancelled.store(true, Ordering::SeqCst);
+
+        // When: search reaches the first group.
+        let error = search.search(&build_request()).unwrap_err();
+
+        // Then: no provider attempt or diagnostic write is made.
+        assert_eq!(error.get_kind(), CommandErrorKind::Cancelled);
+        assert!(search.embeddings.provider_texts.is_empty());
+        assert_eq!(search.embeddings.publications, 0);
+    }
+
+    #[test]
+    fn cancellation_precedes_failure_to_publish_an_earlier_provider_error() {
+        // Given: cancellation during a failing first group and a rejected diagnostic write.
+        let fixture = ScopedFixture::new();
+        let mut search = fixture.build_search(None, None);
+        let is_cancelled = Arc::clone(&search.is_cancelled);
+        search.embeddings.hook = Some(Box::new(move || is_cancelled.store(true, Ordering::SeqCst)));
+        search.embeddings.failure = Some(QueryError {
+            at: 7,
+            error: "embedding connection failed".into(),
+        });
+        search.embeddings.is_publication_rejected = true;
+        let request = SearchRequest {
+            queries: vec!["a".into(), "b".into()],
+            ..build_request()
+        };
+
+        // When: search reaches the next group and closes the pinned read.
+        let error = search.search(&request).unwrap_err();
+
+        // Then: the known failure is offered once and cancellation stays the primary error.
+        assert_eq!(error.get_kind(), CommandErrorKind::Cancelled);
+        assert_eq!(search.embeddings.provider_texts, ["a"]);
+        assert_eq!(search.embeddings.publications, 1);
     }
 
     #[test]
@@ -1523,6 +1566,7 @@ mod scoped {
                     local.file_get_by_path(path)
                 });
             SearchService {
+                is_cancelled: Default::default(),
                 refresher: build_noop_refresher(self.refresh_count.clone()),
                 cache: Rc::new(ReadOnlyStorage {
                     inner: open_storage(self.root.path()).cache_storage,
@@ -2170,6 +2214,7 @@ mod filters {
         let validations = Rc::new(Cell::new(0));
         let observations = Rc::new(Cell::new(0));
         let search = SearchService {
+            is_cancelled: Default::default(),
             refresher: build_noop_refresher(Rc::default()),
             cache: Rc::new(storage.cache_storage),
             embeddings: Query(queries.clone()),

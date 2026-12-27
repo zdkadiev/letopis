@@ -172,7 +172,7 @@ fn serve_requests(
             while let Some(mut stream) = accept_request(listener, stop) {
                 scope.spawn(move || {
                     let request = capture_request(&mut stream, captures_mutex);
-                    let text = request["input"][0].as_str().expect("single query");
+                    let text = get_query_text(&request).expect("single query");
                     let reply = replies_by_text.get(text).expect("unexpected query");
                     write_reply(&mut stream, reply, stop);
                 });
@@ -194,6 +194,22 @@ fn serve_requests(
             }
         }
     }
+}
+
+/// Returns the single input string of a query request.
+///
+/// # Arguments
+///
+/// * `request` — JSON body received by the provider fixture.
+///
+/// # Returns
+///
+/// The query text, or `None` if the request does not contain exactly one string.
+pub(crate) fn get_query_text(request: &Value) -> Option<&str> {
+    let [text] = request["input"].as_array()?.as_slice() else {
+        return None;
+    };
+    text.as_str()
 }
 
 fn accept_request(listener: &TcpListener, stop: &AtomicBool) -> Option<TcpStream> {

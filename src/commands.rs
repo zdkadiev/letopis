@@ -25,8 +25,28 @@ use std::{
     ffi::OsString,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
+
+/// Shared cancellation state for one foreground invocation.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CommandCancellation {
+    /// Git resources released after the cancellation response.
+    pub(crate) cleanup: Arc<GitWriteCleanup>,
+    is_cancelled: Arc<AtomicBool>,
+}
+
+impl CommandCancellation {
+    fn cancel(&self, writer: &ResponseWriter, output: &mut dyn Write) {
+        // Output can block while the current group finishes on the foreground thread.
+        self.is_cancelled.store(true, Ordering::SeqCst);
+        let _ = writer.response_write(output, Err(CommandError::CANCELLED));
+        let _ = self.cleanup.shutdown();
+    }
+}
 
 /// Runs one CLI request and writes one JSON envelope or plain help text.
 /// The exact forms `--help`, `<command> --help` and `--version` are ordinary
@@ -52,7 +72,7 @@ pub fn run_cli(
     let args = args.into_iter().collect::<Vec<_>>();
     response_write(
         output,
-        execute_request(&args, input, Arc::new(GitWriteCleanup::new())),
+        execute_request(&args, input, CommandCancellation::default()),
     )
 }
 
@@ -103,8 +123,8 @@ where
     F: FnOnce(Box<dyn FnOnce() + Send>) -> io::Result<SigintListener>,
 {
     let writer = Arc::new(ResponseWriter::default());
-    let cleanup = Arc::new(GitWriteCleanup::new());
-    let Ok(listener) = install_foreground_listener(args, &writer, Arc::clone(&cleanup), install)
+    let cancellation = CommandCancellation::default();
+    let Ok(listener) = install_foreground_listener(args, &writer, cancellation.clone(), install)
     else {
         let error = CommandError::new(
             CommandErrorKind::InternalError,
@@ -112,19 +132,19 @@ where
         );
         return writer.response_write(output, Err(error));
     };
-    let exit = writer.response_write(output, execute_request(args, input, cleanup));
+    let exit = writer.response_write(output, execute_request(args, input, cancellation));
     drop(listener);
     exit
 }
 
-/// Installs a signal listener for commands that support cancellation. Its callback attempts to
-/// write a cancellation response before releasing the command's Git write resources.
+/// Installs a signal listener for commands that support cancellation. Its callback marks the
+/// command cancelled before writing the response and then releases Git write resources.
 ///
 /// # Arguments
 ///
 /// * `args` — command-line arguments excluding the executable name.
 /// * `writer` — shared writer that admits only one response.
-/// * `cleanup` — owner of the Git write resources to release.
+/// * `cancellation` — state shared with the foreground command.
 /// * `install` — function that registers the supplied callback.
 ///
 /// # Returns
@@ -135,7 +155,7 @@ where
 pub(crate) fn install_foreground_listener<F>(
     args: &[OsString],
     writer: &Arc<ResponseWriter>,
-    cleanup: Arc<GitWriteCleanup>,
+    cancellation: CommandCancellation,
     install: F,
 ) -> io::Result<Option<SigintListener>>
 where
@@ -145,15 +165,7 @@ where
         return Ok(None);
     }
     let writer = Arc::clone(writer);
-    let on_interrupt = Box::new(move || {
-        let response = Err(CommandError::new(
-            CommandErrorKind::Cancelled,
-            "command cancelled",
-        ));
-        let mut output = io::stdout();
-        let _ = writer.response_write(&mut output, response);
-        let _ = cleanup.shutdown();
-    });
+    let on_interrupt = Box::new(move || cancellation.cancel(&writer, &mut io::stdout()));
     install(on_interrupt).map(Some)
 }
 
@@ -163,7 +175,7 @@ where
 ///
 /// * `args` — command-line arguments excluding the executable name.
 /// * `input` — reader supplying the request body when required.
-/// * `cleanup` — owner of the request's Git write resources.
+/// * `cancellation` — state shared with the signal listener.
 ///
 /// # Returns
 /// The typed command response.
@@ -173,9 +185,9 @@ where
 fn execute_request(
     args: &[OsString],
     input: impl Read,
-    cleanup: Arc<GitWriteCleanup>,
+    cancellation: CommandCancellation,
 ) -> CommandResult<CommandResponse> {
-    request_parse(args, input).and_then(|request| run_request(request, cleanup))
+    request_parse(args, input).and_then(|request| run_request(request, cancellation))
 }
 
 /// Dispatches a parsed request to its command handler. Help and version can succeed even when
@@ -184,7 +196,7 @@ fn execute_request(
 /// # Arguments
 ///
 /// * `request` — parsed command and its arguments.
-/// * `cleanup` — owner of the request's Git write resources.
+/// * `cancellation` — state shared with the signal listener.
 ///
 /// # Returns
 /// The typed command response.
@@ -192,7 +204,10 @@ fn execute_request(
 /// # Errors
 /// Reports required environment information that could not be found and failures returned by
 /// the handler.
-fn run_request(request: Request, cleanup: Arc<GitWriteCleanup>) -> CommandResult<CommandResponse> {
+fn run_request(
+    request: Request,
+    cancellation: CommandCancellation,
+) -> CommandResult<CommandResponse> {
     // A failed lookup only fails the commands that need the environment, so help works anywhere.
     let environment = locate_environment();
     match request {
@@ -201,25 +216,24 @@ fn run_request(request: Request, cleanup: Arc<GitWriteCleanup>) -> CommandResult
         Request::Status => environment.and_then(|(directory, _)| run_status(&directory)),
         Request::Config => environment.and_then(|(directory, _)| run_config(&directory)),
         Request::Index(request) => environment.and_then(|(directory, executable)| {
-            run_index(&request, &directory, &executable, cleanup)
+            run_index(&request, &directory, &executable, cancellation.cleanup)
         }),
-        Request::Diff(request) => {
-            environment.and_then(|(directory, _)| run_diff(&request, &directory, cleanup))
-        }
+        Request::Diff(request) => environment
+            .and_then(|(directory, _)| run_diff(&request, &directory, cancellation.cleanup)),
         Request::Check(paths) => environment.and_then(|(directory, executable)| {
-            run_check(&paths, &directory, &executable, cleanup)
+            run_check(&paths, &directory, &executable, cancellation.cleanup)
         }),
         Request::Drain => {
             environment.and_then(|(directory, executable)| run_drain(&directory, &executable))
         }
         Request::Search(request) => environment.and_then(|(directory, executable)| {
-            run_search(&request, &directory, &executable, cleanup)
+            run_search(&request, &directory, &executable, cancellation)
         }),
         Request::Traverse(request) => environment.and_then(|(directory, executable)| {
-            run_traverse(&request, &directory, &executable, cleanup)
+            run_traverse(&request, &directory, &executable, cancellation.cleanup)
         }),
         Request::Inspect(ids) => environment.and_then(|(directory, executable)| {
-            run_inspect(&ids, &directory, &executable, cleanup)
+            run_inspect(&ids, &directory, &executable, cancellation.cleanup)
         }),
     }
 }
@@ -426,26 +440,29 @@ fn run_check(
 /// * `request` — independent queries, final result limit and filters.
 /// * `directory` — invocation directory from which Git worktree discovery starts.
 /// * `executable` — Letopis executable used for a detached drain.
-/// * `cleanup` — owner of Git write resources shared with cancellation.
+/// * `cancellation` — state shared with the signal listener.
 ///
 /// # Returns
 /// The matching links and any nonfatal background warning.
 ///
 /// # Errors
-/// Reports setup, search or embedding readiness failures.
+/// Reports cancellation or setup, search or embedding readiness failures.
 fn run_search(
     request: &SearchRequest,
     directory: &Path,
     executable: &Path,
-    cleanup: Arc<GitWriteCleanup>,
+    cancellation: CommandCancellation,
 ) -> CommandResult<CommandResponse> {
-    let git = open_repository_with_cleanup(directory, cleanup)?;
+    let git = open_repository_with_cleanup(directory, cancellation.cleanup)?;
     let root = git.worktree_root_get().to_path_buf();
     let mut embedding_executor = wire_embedding_executor_at_root(&root)?;
     let mut background_runner =
         wire_background_runner(&root, executable, Some(&mut embedding_executor))?;
-    let mut searcher = wire_searcher_with_repository(git)?;
+    let mut searcher = wire_searcher_with_repository(git, Arc::clone(&cancellation.is_cancelled))?;
     let links = searcher.search(request)?;
+    if cancellation.is_cancelled.load(Ordering::SeqCst) {
+        return Err(CommandError::CANCELLED);
+    }
     let background_warning = background_runner.start_if_needed()?;
     Ok(build_command_response(
         ResponseResult::Search(links),

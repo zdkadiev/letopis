@@ -50,10 +50,157 @@ fn status_config_and_drain_skip_cancellation_registration() {
     }
 }
 
+#[expect(
+    dead_code,
+    reason = "The shared provider fixture also supports sequential response scenarios"
+)]
+#[path = "../tests/support/embedding.rs"]
+mod embedding;
+
+mod cancellation_tests {
+    use super::super::{CommandCancellation, run_init, run_search};
+    use super::embedding::{FixtureReply, HttpFixture, ResponseBarrier};
+    use crate::{
+        cli::ResponseWriter,
+        domain::Sha256,
+        process_test_support::{ObjectFormat, TempRepo},
+        service::{CommandErrorKind, Configuration, SearchFilters, SearchRequest, VectorDatabase},
+        storage::open_test_storage,
+    };
+    use serde_json::json;
+    use std::{
+        collections::BTreeMap,
+        fs,
+        io::{self, Write},
+        num::NonZeroUsize,
+        path::Path,
+        sync::mpsc::{self, Receiver},
+        thread,
+        time::Duration,
+    };
+
+    #[test]
+    fn blocked_cancellation_output_stops_search_before_another_group_or_drain() {
+        for queries in [vec!["a", "b", "c"], vec!["a", "b"]] {
+            // Given: an active model holds both responses of the first group.
+            let (completed, completion) = mpsc::channel();
+            let mut output = BlockedOutput {
+                first: ResponseBarrier::default(),
+                second: ResponseBarrier::default(),
+                completion,
+                bytes: Vec::new(),
+            };
+            let provider = start_provider(&output);
+            let repository = create_repository(&provider);
+            let request = SearchRequest {
+                queries: queries.into_iter().map(String::from).collect(),
+                limit: NonZeroUsize::MIN,
+                filters: SearchFilters::default(),
+            };
+            let cancellation = CommandCancellation::default();
+            let foreground = cancellation.clone();
+
+            // When: the handler blocks writing its response until the search returns.
+            let search = thread::spawn(move || {
+                let result = run_search(
+                    &request,
+                    repository.get_root(),
+                    Path::new("/nonexistent-letopis"),
+                    foreground,
+                );
+                completed.send(()).unwrap();
+                result
+            });
+            output.first.wait_until_entered();
+            output.second.wait_until_entered();
+            cancellation.cancel(&ResponseWriter::default(), &mut output);
+            let result = search.join().unwrap();
+
+            // Then: both requests completed, no third was sent and the command reports cancellation.
+            assert_eq!(provider.take_requests().len(), 2);
+            assert_eq!(result.unwrap_err().get_kind(), CommandErrorKind::Cancelled);
+            assert_eq!(output.bytes, b"{\"ok\":false,\"error\":{\"code\":\"cancelled\",\"message\":\"command cancelled\",\"details\":{}}}\n");
+        }
+    }
+
+    struct BlockedOutput {
+        first: ResponseBarrier,
+        second: ResponseBarrier,
+        completion: Receiver<()>,
+        bytes: Vec<u8>,
+    }
+
+    impl Write for BlockedOutput {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.first.release();
+            self.second.release();
+            self.completion
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+            self.bytes.write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn start_provider(output: &BlockedOutput) -> HttpFixture {
+        let body = r#"{"model":"fixture","embeddings":[[1,0]]}"#;
+        let hold = |barrier: &ResponseBarrier| FixtureReply::Barrier {
+            barrier: barrier.clone(),
+            body: body.into(),
+        };
+        HttpFixture::start_by_text(BTreeMap::from([
+            ("a".into(), hold(&output.first)),
+            ("b".into(), hold(&output.second)),
+            (
+                "c".into(),
+                FixtureReply::Status {
+                    status: 200,
+                    body: body.into(),
+                },
+            ),
+        ]))
+    }
+
+    fn create_repository(provider: &HttpFixture) -> TempRepo {
+        let repository = TempRepo::new(ObjectFormat::Sha1);
+        run_init(repository.get_root()).unwrap();
+        let directory = repository.get_root().join(".letopis");
+        let config = json!({"embedding_model":{"enabled":true,"provider":"ollama",
+            "model":"fixture","parameters":{"base_url": provider.get_base_url()},"max_retries":0}});
+        let bytes = serde_json::to_vec(&config).unwrap();
+        fs::write(directory.join("config.json"), &bytes).unwrap();
+        let config = Configuration::parse(&bytes).unwrap();
+        let identity = config.get_embedding_config().unwrap().get_identity();
+        fs::write(
+            repository.get_root().join("knowledge.md"),
+            b"<!-- letopis: {\"created_at\":1} -->\n# Pending embedding\n",
+        )
+        .unwrap();
+        let storage =
+            open_test_storage(&directory.join("cache.db"), &directory.join("vectors.db")).unwrap();
+        storage
+            .vector_storage
+            .reset_vectors(None, &identity)
+            .unwrap();
+        storage
+            .vector_storage
+            .with_write_tx(&identity, || {
+                storage
+                    .vector_storage
+                    .store_vector(&Sha256::digest(b"seed"), &[1.0, 0.0], 2)
+            })
+            .unwrap();
+        repository
+    }
+}
+
 mod construction_tests {
     use super::super::{
-        run_check, run_config, run_diff, run_drain, run_index, run_init, run_inspect, run_search,
-        run_status, run_traverse,
+        CommandCancellation, run_check, run_config, run_diff, run_drain, run_index, run_init,
+        run_inspect, run_search, run_status, run_traverse,
     };
     use crate::{
         cli::{Request, request_parse},
@@ -290,7 +437,12 @@ mod construction_tests {
             Request::Diff(request) => run_diff(&request, directory, cleanup),
             Request::Check(paths) => run_check(&paths, directory, executable, cleanup),
             Request::Inspect(ids) => run_inspect(&ids, directory, executable, cleanup),
-            Request::Search(request) => run_search(&request, directory, executable, cleanup),
+            Request::Search(request) => run_search(
+                &request,
+                directory,
+                executable,
+                CommandCancellation::default(),
+            ),
             Request::Traverse(request) => run_traverse(&request, directory, executable, cleanup),
             Request::Drain => run_drain(directory, executable),
             Request::Help(_) => panic!("construction test requires a repository command"),

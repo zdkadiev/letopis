@@ -88,8 +88,9 @@ class RunnerTests(unittest.TestCase):
         # When / Then: repeated texts and punctuation are allowed, legacy and empty inputs fail.
         self.assertTrue(validator.is_valid({"queries": ["x", "x"]}))
         self.assertTrue(validator.is_valid({"queries": ["!!!"]}))
+        self.assertTrue(validator.is_valid({"queries": ["\ufeff", "\u001c"]}))
         self.assertFalse(validator.is_valid({"query": "x"}))
-        for queries in [None, [], 'x', [1], [None], [''], ['x', ' \t\n\u2003']]:
+        for queries in [None, [], 'x', [1], [None], [''], ['\u0085'], ['x', ' \t\n\u2003']]:
             self.assertFalse(validator.is_valid({"queries": queries}), queries)
 
     def test_schema_selects_command_and_exit_not_catalogue_union(self):

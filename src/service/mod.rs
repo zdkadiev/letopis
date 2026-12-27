@@ -1659,7 +1659,7 @@ pub trait Searcher {
     /// # Errors
     ///
     /// An empty list or a blank text yields `InvalidRequest` before refresh or provider
-    /// access. Reports revision validation, refresh, storage, integrity and file failures.
+    /// access. Reports cancellation at a group boundary, revision validation, refresh, storage, integrity and file failures.
     fn search(&mut self, request: &SearchRequest) -> CommandResult<Vec<SearchLink>>;
 }
 

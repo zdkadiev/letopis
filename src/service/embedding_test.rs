@@ -805,6 +805,7 @@ fn build_overlap_search(root: &TempDir) -> OverlapSearch {
         })
     });
     SearchService {
+        is_cancelled: Default::default(),
         refresher,
         cache: std::rc::Rc::clone(&embeddings.cache),
         embeddings,

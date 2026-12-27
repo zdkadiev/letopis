@@ -200,6 +200,13 @@ pub struct CommandError {
 }
 
 impl CommandError {
+    /// Shared response for the signal handler and interrupted foreground operations.
+    pub(crate) const CANCELLED: Self = Self {
+        kind: CommandErrorKind::Cancelled,
+        message: "command cancelled",
+        cause: None,
+    };
+
     /// Creates a command error with a fixed message.
     ///
     /// # Arguments

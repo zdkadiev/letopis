@@ -36,7 +36,7 @@ use std::{
     os::fd::{AsFd, OwnedFd},
     path::Path,
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, atomic::AtomicBool},
     thread,
     time::{Duration, Instant},
 };
@@ -469,7 +469,7 @@ fn wire_checker_with_repository(git: GitRepository) -> ServiceResult<impl Checke
 pub fn wire_searcher(start_path: &Path) -> ServiceResult<impl Searcher + use<>> {
     let git = GitRepository::open(start_path, &[SERVICE_DIRECTORY])
         .map_err(map_error_to_service_search_error)?;
-    wire_searcher_with_repository(git)
+    wire_searcher_with_repository(git, Arc::default())
 }
 
 /// Builds a search service that shares its cache with document refresh and embedding
@@ -478,13 +478,17 @@ pub fn wire_searcher(start_path: &Path) -> ServiceResult<impl Searcher + use<>> 
 /// # Arguments
 ///
 /// * `git` — opened repository shared by the service and its collaborators.
+/// * `is_cancelled` — invocation flag checked before starting each query group.
 ///
 /// # Returns
 /// A search service for the worktree.
 ///
 /// # Errors
 /// Reports filesystem, storage, refresh, embedding or provenance setup failures.
-fn wire_searcher_with_repository(git: GitRepository) -> ServiceResult<impl Searcher + use<>> {
+fn wire_searcher_with_repository(
+    git: GitRepository,
+    is_cancelled: Arc<AtomicBool>,
+) -> ServiceResult<impl Searcher + use<>> {
     let filesystem =
         LocalFileSystem::new(git.worktree_root_get()).map_err(map_error_to_service_search_error)?;
     let directory = filesystem
@@ -506,6 +510,7 @@ fn wire_searcher_with_repository(git: GitRepository) -> ServiceResult<impl Searc
     let embeddings = wire_embedder(git.worktree_root_get(), Rc::clone(&cache), vector_database)
         .map_err(map_error_to_service_embedding_error)?;
     Ok(SearchService {
+        is_cancelled,
         refresher,
         cache,
         embeddings,

@@ -15,6 +15,10 @@ use std::path::Path;
 use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
     num::NonZeroUsize,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use std::{fmt, rc::Rc};
 
@@ -105,6 +109,8 @@ struct CandidateMetadata {
 ///
 /// Boundaries are independently owned; inference cannot upgrade the search read into a write.
 pub(crate) struct SearchService<D, E, F, M, P, C> {
+    /// Invocation flag checked once at each query group boundary.
+    pub(crate) is_cancelled: Arc<AtomicBool>,
     /// Canonical document publication before pinning.
     pub(crate) refresher: D,
     /// Exclusive scoped search read connection.
@@ -175,6 +181,9 @@ impl<
                     comparisons: RevisionComparisons::new(&self.provenance),
                 });
                 for texts in queries.chunks(parallelism.get()) {
+                    if self.is_cancelled.load(Ordering::SeqCst) {
+                        return Err(CommandError::CANCELLED);
+                    }
                     let embeddings = query.get_query_embeddings(captured, texts)?;
                     for (text, embedding) in texts.iter().zip(embeddings) {
                         let tokens = tokenize_query(text);
