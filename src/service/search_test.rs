@@ -2019,6 +2019,32 @@ mod filters {
     }
 
     #[test]
+    fn distinct_queries_retain_the_first_flags_admitted_by_the_filter() {
+        // Given: the source changes back after the first observation of one matching note.
+        let root = tempfile::tempdir().unwrap();
+        let Fixture {
+            mut search,
+            observations,
+            ..
+        } = build_search(root.path(), Candidate::Present, None);
+        let mut request = build_request("query");
+        request
+            .queries
+            .extend(["query first".into(), "query second".into()]);
+        request.filters.needs_recheck = RecheckFilter::Required;
+
+        // When: all three queries find the note.
+        let links = search.search(&request).unwrap();
+
+        // Then: filtering and rendering share one observation across queries.
+        let observations = observations.get();
+        assert_eq!(observations, 1);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].element_id.as_str(), "note.md");
+        assert_eq!(links[0].flags, BTreeSet::from([SearchFlag::SourceChanged]));
+    }
+
+    #[test]
     fn changing_observer_is_called_once_and_retained_flags_drive_rendering() {
         // Given
         let root = tempfile::tempdir().unwrap();
@@ -2445,20 +2471,80 @@ mod parse_reuse {
             CacheDatabase, CapturedFile, CommandError, CommandErrorKind, CommandResult,
             DocumentResult, FileError, FileErrorKind, FileStat, KnowledgeMetadata, MarkdownCodec,
             MockFileReader, NodeMetadata, ParsedFile, ProvenanceObservation, ProvenanceRequest,
-            SearchFilters, SearchFlag, SearchLink, SnapshotError, SourceProvenance,
-            SourceRevisionComparison, SourceRevisionRequest, TransactionError,
-            search::{CurrentKnowledge, RankedCandidate, RevisionComparisons, SearchEligibility},
+            RecheckFilter, SearchFilters, SearchFlag, SearchLink, SnapshotError, SourceProvenance,
+            SourceRevisionComparison, SourceRevisionRequest, StorageError, TransactionError,
+            VectorMatch,
+            search::{
+                CurrentKnowledge, RankedCandidate, RevisionComparisons, SearchEligibility,
+                SearchRanking,
+            },
         },
         storage::{TestDatabases, open_test_storage},
     };
     use std::{
         cell::Cell,
         collections::{BTreeMap, BTreeSet},
+        num::NonZeroUsize,
         path::Path,
     };
 
     struct CountedParser(Cell<usize>);
     pub(super) struct NoSources;
+
+    #[test]
+    fn interleaved_vector_hits_reuse_parses_without_reordering_ranks() {
+        // Given: distance order alternates files and the leading section has changed.
+        let bytes = build_sections(2);
+        let mut nodes_by_id = build_metadata("a.md", &bytes);
+        nodes_by_id.extend(build_metadata("b.md", &bytes));
+        let changed = KnowledgeId::parse("a.md#s0000").unwrap();
+        nodes_by_id.get_mut(&changed).unwrap().hash = Sha256::digest(b"old");
+        let parser = CountedParser(Cell::new(0));
+        let files = build_files(vec![Some(bytes); 4]);
+        let root = tempfile::tempdir().unwrap();
+        let storage =
+            open_test_storage(&root.path().join("cache"), &root.path().join("vectors")).unwrap();
+        let cache = &storage.cache_storage;
+        cache
+            .with_write_tx(|| {
+                for node in nodes_by_id.values() {
+                    cache.nodes_upsert_by_id(&NodeMetadata::Knowledge(node.clone()))?;
+                }
+                Ok::<_, StorageError>(())
+            })
+            .unwrap();
+        let matches = build_interleaved_matches(&nodes_by_id);
+        let filters = SearchFilters {
+            needs_recheck: RecheckFilter::NotRequired,
+            ..Default::default()
+        };
+
+        // When: two queries match the same sections with freshness filtering.
+        let links = cache
+            .with_read_tx(|| {
+                let mut ranking = SearchRanking::new(SearchEligibility {
+                    storage_read: cache,
+                    filters: &filters,
+                    current: CurrentKnowledge {
+                        filesystem: &files,
+                        markdown: &parser,
+                        last_parsed: None,
+                    },
+                    comparisons: RevisionComparisons::new(&NoSources),
+                });
+                ranking.add_vector_matches(matches.clone())?;
+                ranking.add_vector_matches(matches)?;
+                ranking.into_links(NonZeroUsize::new(4).unwrap())
+            })
+            .unwrap();
+
+        // Then: four captures need two parses and surviving ranks follow distance.
+        assert_eq!(parser.0.get(), 2);
+        assert_eq!(links.len(), 3);
+        assert_eq!(links[0].element_id.as_str(), "b.md#s0000");
+        assert_eq!(links[1].element_id.as_str(), "a.md#s0001");
+        assert_eq!(links[2].element_id.as_str(), "b.md#s0001");
+    }
 
     #[test]
     fn repeated_bindings_capture_every_time_but_parse_once_per_operation() {
@@ -2711,6 +2797,27 @@ mod parse_reuse {
             panic!("unfiltered search cannot compare revisions")
         }
     }
+
+    fn build_interleaved_matches(
+        nodes_by_id: &BTreeMap<KnowledgeId, KnowledgeMetadata>,
+    ) -> Vec<VectorMatch> {
+        let mut matches = Vec::new();
+        for (name, distance) in [
+            ("a.md#s0000", 0.1),
+            ("b.md#s0000", 0.2),
+            ("a.md#s0001", 0.3),
+            ("b.md#s0001", 0.4),
+        ] {
+            let id = KnowledgeId::parse(name).unwrap();
+            matches.push(VectorMatch {
+                search_hash: nodes_by_id[&id].search_hash,
+                id,
+                distance,
+            });
+        }
+        matches
+    }
+
     fn get_links(
         storage: &TestDatabases,
         files: &MockFileReader,

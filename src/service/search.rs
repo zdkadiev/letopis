@@ -208,6 +208,7 @@ impl<'a> SearchRanking<'a> {
         if matches.iter().any(|hit| !hit.bm25.is_finite()) {
             return Err(build_invalid_search_index_error());
         }
+        self.observe_new_candidates(matches.iter().map(map_text_match_to_id))?;
         self.add_channel(
             matches.into_iter().map(map_text_match_to_identity),
             FTS_WEIGHT,
@@ -218,6 +219,7 @@ impl<'a> SearchRanking<'a> {
         if matches.iter().any(|hit| !hit.distance.is_finite()) {
             return Err(build_invalid_search_index_error());
         }
+        self.observe_new_candidates(matches.iter().map(map_vector_match_to_id))?;
         self.add_channel(
             matches.into_iter().map(map_vector_match_to_identity),
             SEMANTIC_WEIGHT,
@@ -249,6 +251,27 @@ impl<'a> SearchRanking<'a> {
             links.push(self.eligibility.build_link(id, candidate, revision)?);
         }
         Ok(links)
+    }
+
+    fn observe_new_candidates<'b, I>(&mut self, ids: I) -> CommandResult<()>
+    where
+        I: Iterator<Item = &'b KnowledgeId>,
+    {
+        if self.eligibility.filters.needs_recheck == RecheckFilter::Any {
+            return Ok(());
+        }
+        // Group sections by file for bounded parse reuse. Each still gets fresh bytes,
+        // and only the original channel order determines ranks.
+        let mut unseen: Vec<_> = ids
+            .filter(|id| !self.candidates_by_id.contains_key(*id))
+            .collect();
+        unseen.sort_unstable();
+        unseen.dedup();
+        for id in unseen {
+            let candidate = self.eligibility.get_candidate_by_id(id)?;
+            self.candidates_by_id.insert(id.clone(), candidate);
+        }
+        Ok(())
     }
 
     fn add_channel<I>(&mut self, matches: I, weight: f64) -> CommandResult<()>
@@ -752,6 +775,14 @@ fn map_snapshot_error_to_command_error(cause: SnapshotError) -> CommandError {
         SnapshotErrorKind::InternalError => CommandErrorKind::InternalError,
     };
     CommandError::new_with_cause(kind, "cannot search source revisions", cause)
+}
+
+fn map_text_match_to_id(hit: &TextMatch) -> &KnowledgeId {
+    &hit.id
+}
+
+fn map_vector_match_to_id(hit: &VectorMatch) -> &KnowledgeId {
+    &hit.id
 }
 
 fn map_text_match_to_identity(hit: TextMatch) -> (KnowledgeId, MatchIdentity) {

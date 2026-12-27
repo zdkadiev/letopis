@@ -180,6 +180,7 @@ fn search_counts_the_whole_group_before_the_first_text_lookup() {
         assert_eq!(error.get_kind(), CommandErrorKind::InternalError);
         let provider = &search.embeddings.inference.provider;
         assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(provider.active.load(Ordering::SeqCst), 0);
         let stored = search
             .cache
             .with_read_tx(|| search.cache.query_error_get_by_id())

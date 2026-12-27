@@ -10,7 +10,7 @@ use letopis::{
     },
     wire_document_refresher, wire_searcher,
 };
-use std::{num::NonZeroUsize, thread};
+use std::{collections::BTreeMap, num::NonZeroUsize, thread};
 use support::{
     embedding::{FixtureReply, HttpFixture, ResponseBarrier},
     reading::{ReadingRepo, run_with_credentials},
@@ -19,6 +19,128 @@ use support::{
 struct PausedSearch {
     barrier: ResponseBarrier,
     worker: Option<thread::JoinHandle<CommandResult<Vec<SearchLink>>>>,
+}
+
+#[test]
+fn publication_between_groups_keeps_one_revision() {
+    // Given: old.md has a vector and new.md is indexed without one before the search starts.
+    let repo = ReadingRepo::new();
+    for (path, body) in [
+        ("a.md", "alpha"),
+        ("b.md", "beta"),
+        ("c.md", "gamma"),
+        ("old.md", "semantic"),
+        ("new.md", "added"),
+    ] {
+        repo.write_knowledge(path, body);
+    }
+    let barrier = ResponseBarrier::default();
+    let server = start_paused_last_query(&barrier);
+    let config = repo.write_config("ollama", &server.get_base_url(), "fixture");
+    let mut refresher = wire_document_refresher(repo.get_root()).unwrap();
+    let old_revision = refresher.refresh(&[]).unwrap().revision;
+    repo.seed_vectors(&config, &[("old.md", &[1.0, 0.0])]);
+    let queries = vec!["gamma".into(), "beta".into(), "alpha".into()];
+    let worker = PausedSearch::spawn_queries(repo.get_root(), barrier.clone(), queries.clone());
+
+    // When: another writer publishes new lines, lexical membership and vectors during the second group.
+    barrier.wait_until_entered();
+    assert_eq!(server.take_requests().len(), 3);
+    repo.write_knowledge("a.md", "alpha\nchanged");
+    std::fs::remove_file(repo.get_root().join("c.md")).unwrap();
+    std::fs::remove_file(repo.get_root().join("old.md")).unwrap();
+    repo.write_knowledge("d.md", "gamma");
+    let next_revision = refresher.refresh(&[]).unwrap().revision;
+    repo.seed_vectors(&config, &[("new.md", &[1.0, 0.0])]);
+    let links = worker.join().unwrap();
+
+    // Then: both groups use old rows and coordinates and the read is released.
+    assert!(next_revision > old_revision);
+    assert!(links.iter().all(|link| link.revision == old_revision));
+    assert!(
+        links
+            .iter()
+            .all(|link| link.lines == LineRange::new(1, 2).unwrap())
+    );
+    assert_eq!(get_link_ids(&links), ["old.md", "a.md", "b.md", "c.md"]);
+    assert_can_checkpoint(&repo);
+
+    // When: the same search opens a new view.
+    let next = wire_searcher(repo.get_root())
+        .unwrap()
+        .search(&SearchRequest {
+            filters: Default::default(),
+            queries,
+            limit: NonZeroUsize::new(10).unwrap(),
+        })
+        .unwrap();
+
+    // Then: the new publication replaces both channels and the changed coordinates.
+    assert!(next.iter().all(|link| link.revision == next_revision));
+    assert_eq!(get_link_ids(&next), ["new.md", "a.md", "b.md", "d.md"]);
+    assert_eq!(next[1].lines, LineRange::new(1, 3).unwrap());
+    assert_can_checkpoint(&repo);
+}
+
+#[test]
+fn model_reset_between_groups_keeps_only_accepted_vectors() {
+    // Given: the first group favors z.md, both pending responses favor a.md.
+    let repo = ReadingRepo::new();
+    repo.write_knowledge("z.md", "first");
+    repo.write_knowledge("a.md", "other");
+    repo.write_knowledge("pending.md", "gamma");
+    repo.write_knowledge("tail.md", "omega");
+    let barrier = ResponseBarrier::default();
+    let server = start_paused_second_group(&barrier);
+    let config = repo.write_config("ollama", &server.get_base_url(), "fixture");
+    let revision = wire_document_refresher(repo.get_root())
+        .unwrap()
+        .refresh(&[])
+        .unwrap()
+        .revision;
+    repo.seed_vectors(&config, &[("z.md", &[1.0, 0.0]), ("a.md", &[0.0, 1.0])]);
+    let queries = ["alpha", "beta", "delta", "gamma", "omega"]
+        .map(String::from)
+        .to_vec();
+    let worker = PausedSearch::spawn_queries(repo.get_root(), barrier.clone(), queries);
+
+    // When: another writer resets the model and records an unrelated error during inference.
+    barrier.wait_until_entered();
+    let next = repo.write_config("ollama", &server.get_base_url(), "next");
+    repo.seed_vectors(&next, &[("tail.md", &[1.0, 0.0, 0.0])]);
+    let storage = repo.open_storage();
+    storage
+        .vectors
+        .with_write_tx(&next.get_identity(), || {
+            storage
+                .vectors
+                .query_error_upsert_by_id(9, "new diagnostic")
+        })
+        .map(get_current)
+        .unwrap();
+    let links = worker.join().unwrap();
+
+    // Then: the earlier vector order survives and the last query contributes only text.
+    assert_eq!(
+        get_link_ids(&links),
+        ["z.md", "a.md", "pending.md", "tail.md"]
+    );
+    assert!(links.iter().all(|link| link.revision == revision));
+    let requests = server.take_requests();
+    assert_eq!(requests.len(), 4);
+    assert!(
+        requests
+            .iter()
+            .all(|request| request["input"][0] != "omega")
+    );
+    let error = storage
+        .cache
+        .with_read_tx(|| storage.cache.query_error_get_by_id())
+        .unwrap()
+        .unwrap();
+    assert_eq!(error.error, "new diagnostic");
+    assert_eq!(error.at, 9);
+    assert_can_checkpoint(&repo);
 }
 
 #[test]
@@ -364,11 +486,19 @@ fn corrupt_declared_root_releases_read_before_inference_and_allows_new_publicati
 
 impl PausedSearch {
     fn spawn(root: &std::path::Path, barrier: ResponseBarrier) -> Self {
+        Self::spawn_queries(root, barrier, vec!["sqlite".into()])
+    }
+
+    fn spawn_queries(
+        root: &std::path::Path,
+        barrier: ResponseBarrier,
+        queries: Vec<String>,
+    ) -> Self {
         let root = root.to_owned();
         let worker = thread::spawn(move || {
             wire_searcher(&root).unwrap().search(&SearchRequest {
                 filters: Default::default(),
-                queries: vec!["sqlite".into()],
+                queries,
                 limit: NonZeroUsize::new(10).unwrap(),
             })
         });
@@ -390,6 +520,66 @@ impl Drop for PausedSearch {
         }
     }
 }
+
+fn start_paused_last_query(barrier: &ResponseBarrier) -> HttpFixture {
+    let failure = FixtureReply::Status {
+        status: 500,
+        body: String::new(),
+    };
+    HttpFixture::start_by_text(BTreeMap::from([
+        ("alpha".into(), failure.clone()),
+        ("beta".into(), failure),
+        (
+            "gamma".into(),
+            FixtureReply::Barrier {
+                barrier: barrier.clone(),
+                body: r#"{"model":"fixture","embeddings":[[1,0]]}"#.into(),
+            },
+        ),
+    ]))
+}
+
+fn start_paused_second_group(barrier: &ResponseBarrier) -> HttpFixture {
+    let other = r#"{"model":"fixture","embeddings":[[0,1]]}"#;
+    HttpFixture::start_by_text(BTreeMap::from([
+        (
+            "alpha".into(),
+            FixtureReply::Status {
+                status: 200,
+                body: r#"{"model":"fixture","embeddings":[[1,0]]}"#.into(),
+            },
+        ),
+        (
+            "beta".into(),
+            FixtureReply::Status {
+                status: 500,
+                body: String::new(),
+            },
+        ),
+        (
+            "delta".into(),
+            FixtureReply::Status {
+                status: 200,
+                body: other.into(),
+            },
+        ),
+        (
+            "gamma".into(),
+            FixtureReply::Barrier {
+                barrier: barrier.clone(),
+                body: other.into(),
+            },
+        ),
+        (
+            "omega".into(),
+            FixtureReply::Status {
+                status: 200,
+                body: other.into(),
+            },
+        ),
+    ]))
+}
+
 fn start_paused(protocol: &str) -> (HttpFixture, ResponseBarrier) {
     let barrier = ResponseBarrier::default();
     let body = if protocol == "ollama" {
@@ -428,4 +618,12 @@ fn update_source_snapshot(connection: &rusqlite::Connection, snapshot: Option<&s
             .unwrap(),
         1,
     );
+}
+
+fn get_link_ids(links: &[SearchLink]) -> Vec<&str> {
+    links.iter().map(map_search_link_to_id).collect()
+}
+
+fn map_search_link_to_id(link: &SearchLink) -> &str {
+    link.element_id.as_str()
 }

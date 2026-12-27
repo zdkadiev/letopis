@@ -1,12 +1,68 @@
 mod support;
 
-use letopis::domain::TreeOid;
+use letopis::{domain::TreeOid, service::Refresher, wire_document_refresher};
 use serde_json::{Value, json};
 use std::fs;
 use support::{
+    embedding::{FixtureReply, HttpFixture},
     provenance::{build_note, create_basis},
     reading::ReadingRepo,
 };
+
+#[test]
+fn combined_filters_require_one_binding_across_text_and_vector_channels() {
+    // Given: split.md has the requested path and matching bytes on different bindings.
+    let repo = ReadingRepo::new();
+    let basis = create_basis(
+        repo.get_root(),
+        &[("a.rs", b"original"), ("b.rs", b"stable")],
+    );
+    let revision = create_basis(
+        repo.get_root(),
+        &[("a.rs", b"changed"), ("b.rs", b"stable")],
+    );
+    repo.write("a.rs", b"changed");
+    repo.write("b.rs", b"stable");
+    repo.write(
+        "split.md",
+        build_note(Some(&basis), &["a.rs", "b.rs"], "needle needle").as_bytes(),
+    );
+    write_note(&repo, "match.md", Some(&revision), &["a.rs"]);
+    repo.write(
+        "vector.md",
+        build_note(Some(&revision), &["a.rs"], "semantic").as_bytes(),
+    );
+    let server = HttpFixture::start(FixtureReply::Status {
+        status: 200,
+        body: r#"{"model":"fixture","embeddings":[[1,0]]}"#.into(),
+    });
+    let config = repo.write_config("ollama", &server.get_base_url(), "fixture");
+    wire_document_refresher(repo.get_root())
+        .unwrap()
+        .refresh(&[])
+        .unwrap();
+    repo.seed_vectors(
+        &config,
+        &[
+            ("split.md", &[1.0, 0.0]),
+            ("match.md", &[0.0, 1.0]),
+            ("vector.md", &[1.0, 1.0]),
+        ],
+    );
+
+    // When: two queries retrieve the split candidate from both channels.
+    let response = invoke(
+        &repo,
+        &json!({"queries":["needle", "absent"],"filters":{
+            "sources":["a.rs"], "source_revisions":[revision.as_str()]
+        }}),
+    );
+
+    // Then: only knowledge with both conditions on a.rs contributes to either channel.
+    assert_eq!(response["ok"], true);
+    assert_eq!(ids(&response["result"]), ["match.md", "vector.md"]);
+    assert_eq!(server.take_requests().len(), 2);
+}
 
 #[test]
 fn empty_and_duplicate_selectors_preserve_literal_ids() {

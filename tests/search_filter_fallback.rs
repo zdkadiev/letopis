@@ -8,11 +8,112 @@ use letopis::{
     wire_document_refresher,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use support::{
     embedding::{FixtureReply, HttpFixture},
     provenance::{build_note, create_basis},
     reading::ReadingRepo,
 };
+
+#[test]
+fn mixed_group_retains_success_and_reports_failure() {
+    // Given: the only lexical query fails before or after a successful peer in canonical order.
+    for failed in ["alpha needle PRIVATE", "charlie needle PRIVATE"] {
+        let (repo, server, basis) = prepare_group_search(failed);
+        let mut request = build_input(&basis);
+        request["queries"] = json!(["echo PRIVATE", "delta PRIVATE", failed, "bravo PRIVATE"]);
+
+        // When: the second group succeeds completely.
+        let links = invoke_search(&repo, &request);
+        let status = get_status(&repo);
+
+        // Then: three semantic contributions put the vector leader between the two lexical hits.
+        assert_eq!(get_ids(&links), ["a.md", "semantic.md", "b.md"]);
+        assert_eq!(get_query_problems(&status), [expected_query_problem()]);
+        assert_eq!(server.take_requests().len(), 4);
+        let storage = repo.open_storage();
+        let failure = storage
+            .cache
+            .with_read_tx(|| storage.cache.query_error_get_by_id())
+            .unwrap()
+            .unwrap();
+        assert_eq!(failure.error, "embedding provider rejected request");
+    }
+}
+
+#[test]
+fn failed_groups_preserve_one_problem_until_successful_series() {
+    // Given: every query fails and only one has lexical results.
+    let failed = "alpha needle PRIVATE";
+    let (repo, server, basis) = prepare_group_search(failed);
+    let mut request = build_input(&basis);
+    request["queries"] = json!([failed, "foxtrot PRIVATE", "golf PRIVATE"]);
+
+    // When: both groups fail.
+    let links = invoke_search(&repo, &request);
+
+    // Then: only lexical hits survive and status reports one error.
+    assert_eq!(get_ids(&links), ["a.md", "b.md"]);
+    assert_eq!(server.take_requests().len(), 3);
+    assert_eq!(
+        get_query_problems(&get_status(&repo)),
+        [expected_query_problem()]
+    );
+
+    // When: another invocation contains no searchable tokens.
+    request["queries"] = json!(["!!!", "---"]);
+    let empty = invoke_search(&repo, &request);
+
+    // Then: no inference or diagnostic change takes place.
+    assert_eq!(empty, json!([]));
+    assert!(server.take_requests().is_empty());
+    assert_eq!(
+        get_query_problems(&get_status(&repo)),
+        [expected_query_problem()]
+    );
+
+    // When: all queries succeed under the original identity.
+    request["queries"] = json!(["bravo PRIVATE", "delta PRIVATE", "echo PRIVATE"]);
+    let recovered = invoke_search(&repo, &request);
+
+    // Then: semantic results return and the error clears.
+    assert_eq!(get_ids(&recovered), ["semantic.md", "a.md", "b.md"]);
+    assert!(get_query_problems(&get_status(&repo)).is_empty());
+    assert_eq!(server.take_requests().len(), 3);
+}
+
+#[test]
+fn disabled_group_hides_but_preserves_the_previous_problem() {
+    // Given: a previous query failure under the active model.
+    let failed = "alpha needle PRIVATE";
+    let (repo, server, basis) = prepare_group_search(failed);
+    let mut request = build_input(&basis);
+    request["queries"] = json!([failed, "echo PRIVATE"]);
+    invoke_search(&repo, &request);
+    assert_eq!(server.take_requests().len(), 2);
+    assert_eq!(
+        get_query_problems(&get_status(&repo)),
+        [expected_query_problem()]
+    );
+
+    // When: the model is disabled for a query with lexical hits.
+    let path = ".letopis/config.json";
+    let config = std::fs::read(repo.get_root().join(path)).unwrap();
+    let mut disabled: Value = serde_json::from_slice(&config).unwrap();
+    disabled["embedding_model"]["enabled"] = json!(false);
+    repo.write(path, disabled.to_string().as_bytes());
+    let lexical = invoke_search(&repo, &request);
+
+    // Then: disabled search skips inference and hides the error until reenabled.
+    assert_eq!(get_ids(&lexical), ["a.md", "b.md"]);
+    assert!(server.take_requests().is_empty());
+    assert!(get_query_problems(&get_status(&repo)).is_empty());
+    repo.write(path, &config);
+    assert_eq!(
+        get_query_problems(&get_status(&repo)),
+        [expected_query_problem()]
+    );
+}
 
 #[test]
 fn filtered_failure_then_success_clears_query_error_without_identity_reset() {
@@ -286,6 +387,42 @@ fn successful_query_clears_the_query_problem() {
     assert_eq!(server.take_requests().len(), 2);
 }
 
+fn prepare_group_search(failed: &str) -> (ReadingRepo, HttpFixture, TreeOid) {
+    let repo = ReadingRepo::new();
+    let basis = prepare_notes(&repo);
+    let failure = FixtureReply::Status {
+        status: 500,
+        body: "PRIVATE provider fixture-secret".into(),
+    };
+    let success = FixtureReply::Status {
+        status: 200,
+        body: r#"{"model":"fixture","embeddings":[[1,0]]}"#.into(),
+    };
+    let server = HttpFixture::start_by_text(BTreeMap::from([
+        (failed.into(), failure.clone()),
+        ("foxtrot PRIVATE".into(), failure.clone()),
+        ("golf PRIVATE".into(), failure),
+        ("bravo PRIVATE".into(), success.clone()),
+        ("delta PRIVATE".into(), success.clone()),
+        ("echo PRIVATE".into(), success),
+    ]));
+    let config = repo.write_config("ollama", &server.get_base_url(), "fixture");
+    wire_document_refresher(repo.get_root())
+        .unwrap()
+        .refresh(&[])
+        .unwrap();
+    repo.seed_vectors(
+        &config,
+        &[
+            ("a.md", &[0.0, 1.0]),
+            ("b.md", &[0.0, 1.0]),
+            ("excluded.md", &[0.0, 1.0]),
+            ("semantic.md", &[1.0, 0.0]),
+        ],
+    );
+    (repo, server, basis)
+}
+
 fn prepare_query_scenario(replies: Vec<FixtureReply>) -> (ReadingRepo, HttpFixture, Value) {
     let repo = ReadingRepo::new();
     let basis = prepare_notes(&repo);
@@ -351,10 +488,10 @@ fn invoke_search(repo: &ReadingRepo, input: &Value) -> Value {
         assert!(!text.contains("fixture-secret"));
         assert!(!text.contains("stable"));
     }
-    let value: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(value["ok"], true, "{value}");
-    assert!(value.get("warnings").is_none(), "{value}");
-    value["result"].clone()
+    let response: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(response["ok"], true, "{response}");
+    assert!(response.get("warnings").is_none());
+    response["result"].clone()
 }
 fn get_ids(links: &Value) -> Vec<String> {
     links
