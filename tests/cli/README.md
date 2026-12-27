@@ -41,7 +41,9 @@ union. Handler responses are labelled separately from actual product outputs.
 `runtime.log` and `observers.json` retain the real socket observations for Task 3
 schedules; `locks.log` runs the Task 2 filesystem tests, including native flock
 exclusion and hardlink rejection. `product-drain.log` and `product-observations.json`
-retain actual product output, detached completion and foreground EOF observations.
+retain actual product output and process observations. The detached launch cases
+exercise the Rust library's explicit background runner through a fixture. The CLI
+never launches document embedding automatically.
 Both platforms first run `make verify` (debug checks, strict Rustdoc and release
 tests), including the merged document,
 filesystem, storage and provider regressions. Three ignored child entry helpers
@@ -129,7 +131,7 @@ From the printed repository, pass `{"element_ids":["knowledge/cache.md",
 returned snapshot with `git show <snapshot>:knowledge/cache.md`; the source
 basis is read separately with `git show <source_tree>:src/cache.rs`.
 No model configuration is required for this FTS route. With a supported config,
-the existing `embed --drain` computes missing vectors through the real provider.
+run `letopis embed` to compute missing document vectors through the real provider.
 TK-14 automatic tests use a controlled loopback Ollama HTTP fixture.
 
 TK-15 should replace the fixed input set with its seeded target-scale corpus and
@@ -137,7 +139,7 @@ use this same foreground CLI loading route. This example does not establish
 100k-item loading speed, RAM use or a real model's quality.
 
 The runner records `thin-slice.log` and `thin-slice-responses.json`: seven required
-actual-product cases cover loading, inspection, detached completion, provider
+actual-product cases cover loading, inspection, explicit embedding, provider
 failure, invalid-file isolation/current rejection, and a text edit during HTTP.
 The collector rejects missing cases, invalid command schemas, wrong exits and
 wrong error classifications. The tests additionally observe source metadata and

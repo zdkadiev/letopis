@@ -27,7 +27,7 @@ links and metadata, not the Markdown body.
 [Traversal service](../../src/service/traversal.rs "letopis:type=external;path=src/service/traversal.rs")
 
 ## Request bounds and retrieval {#request-bounds}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
 
 Pass a nonempty `queries` array. The positive `limit` defaults to 100 and caps at 100.
 Each string needs a character outside Unicode `White_Space`. U+0085 alone fails.
@@ -37,7 +37,7 @@ Only exact duplicates after decoding count once. Query count has no separate cap
 `SearchService` refreshes once, validates source revisions and captures configuration.
 The caller pins metadata, bindings and link coordinates. Each task uses `SearchReader`
 to verify that revision and read both rankings in a separate transaction. A mismatch fails search.
-Tasks can see different vectors added by background work for the same model.
+Tasks can see different vectors added by a concurrent `embed` for the same model.
 
 Strings without Unicode alphanumeric tokens skip MATCH and inference after preliminary checks.
 Each remaining string gets one task in a group of up to two. The provider receives the original

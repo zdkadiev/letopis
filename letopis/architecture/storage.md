@@ -71,7 +71,7 @@ work selection can observe each completed vector publication.
 [Application interfaces](../../src/service/mod.rs "letopis:type=external;path=src/service/mod.rs")
 
 ## Status observation and file checks {#status-observation}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
 
 Status uses an observation-only CacheStorage. Absent storage needs no connection,
 creates no durable file and skips the callback; an unpublished cache also skips

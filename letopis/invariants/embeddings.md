@@ -1,7 +1,7 @@
 # Инварианты embeddings
 
 ## Вектор запроса не расходует попытки документа {#transient}
-<!-- letopis: {"created_at":1798402109,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
 
 На одну уникальную строку с токенами при доступной модели выполняется
 одна попытка вычисления. Её вектор существует только в текущем поиске.
@@ -17,11 +17,13 @@
 увеличивает задержку и расходует бюджет фоновой обработки. Проверяй
 число HTTP-вызовов и состояние хранилища, даже если итоговая выдача верна.
 
+[Только строки запроса при наличии работы для embed](../../tests/cli_reading.rs#L168-L202 "letopis:type=external;path=tests/cli_reading.rs#L168-L202")
+
 [Успех и отказ при запросе](../../tests/embedding_service.rs#L667-L723 "letopis:type=external;path=tests/embedding_service.rs#L667-L723")
 
 [Разделение ответственности](../design/design-rules.md#srp "letopis:type=related_to;path=letopis/design/design-rules.md#srp")
 
-[Фоновая работа](embeddings.md#drain "letopis:type=related_to;path=letopis/invariants/embeddings.md#drain")
+[Векторизация документов](embeddings.md#drain "letopis:type=related_to;path=letopis/invariants/embeddings.md#drain")
 
 ## Сбой одной строки и общая диагностика поиска {#diagnostics}
 <!-- letopis: {"created_at":1798402109,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
@@ -73,7 +75,11 @@ A предшествует B, диагностикой остаётся тайм
 [Ревизия корпуса](search.md#revision "letopis:type=related_to;path=letopis/invariants/search.md#revision")
 
 ## Один активный drain и сохранённый бюджет попыток {#drain}
-<!-- letopis: {"created_at":1798402109,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
+
+В CLI только явная команда `letopis embed` вычисляет векторы документов.
+`index` публикует граф и полнотекстовый индекс. Если после обновления
+не хватает векторов, повторный поиск сам эту работу не запускает.
 
 Владение `embed.lock` исключает параллельную обработку документов двумя
 процессами. Попытка фиксируется до запроса к провайдеру. Во время сетевого
@@ -89,10 +95,12 @@ A предшествует B, диагностикой остаётся тайм
 Тест должен отдельно проверить сохранённый счётчик и отсутствие нового
 запроса после перезапуска.
 
+[Проверка команд с ожидающим документом](../../tests/status_command.rs#L298-L336 "letopis:type=external;path=tests/status_command.rs#L298-L336")
+
 [Захват блокировки](../../src/service/embedding_drain.rs#L47-L56 "letopis:type=external;path=src/service/embedding_drain.rs#L47-L56")
 
 [Резерв перед вычислением](../../src/service/embedding_drain.rs#L136-L170 "letopis:type=external;path=src/service/embedding_drain.rs#L136-L170")
 
 [Конкуренция и прерывание](../../src/service/embedding_index_test.rs#L1528-L1568 "letopis:type=external;path=src/service/embedding_index_test.rs#L1528-L1568")
 
-[Фоновое выполнение](../architecture/embedding-execution.md#drain-execution "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#drain-execution")
+[Явная векторизация](../architecture/embedding-execution.md#drain-execution "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#drain-execution")

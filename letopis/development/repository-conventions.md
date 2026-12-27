@@ -70,7 +70,7 @@ helper.
 [Reviewing changes with Letopis](repository-conventions.md#developing-with-letopis "letopis:type=related_to;path=letopis/development/repository-conventions.md#developing-with-letopis")
 
 ## How agents use Letopis during development and review {#developing-with-letopis}
-<!-- letopis: {"created_at":1798399851,"source_snapshot":"ade8650b877f6576db79b7c54b8532324a1900ea"} -->
+<!-- letopis: {"created_at":1798399851,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
 
 When developing Letopis itself, search repository knowledge with the
 bundled skill and the CLI built from the checkout under review.
@@ -100,7 +100,7 @@ both checks after editing the notes.
 
 [Review scope](../../skills/letopis/references/review.md#L17-L36 "letopis:type=external;path=skills/letopis/references/review.md#L17-L36")
 
-[Search input](../../src/cli/help.rs#L141-L152 "letopis:type=external;path=src/cli/help.rs#L141-L152")
+[Search input](../../src/cli/help.rs#L159-L174 "letopis:type=external;path=src/cli/help.rs#L159-L174")
 
 [Ranking across queries](../architecture/search-pipeline.md#request-bounds "letopis:type=related_to;path=letopis/architecture/search-pipeline.md#request-bounds")
 

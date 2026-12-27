@@ -1,7 +1,7 @@
 # Правила проектирования Letopis
 
 ## Простой и элегантный код. KISS, DRY, YAGNI и SOLID {#simplicity}
-<!-- letopis: {"created_at":1798402109,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
 
 Код должен быть простым и элегантным. Читатель должен видеть основную
 операцию, её ограничения и возможные ошибки, не восстанавливая поток
@@ -19,22 +19,22 @@
   сценарий. Для проверки одного вектора достаточно явных условий. Иерархия
   настраиваемых валидаторов для гипотетических форматов усложнила бы этот код.
 
+**Принцип наименьшего удивления.** Чтение и публикация Markdown не должны
+запускать отправку документов провайдеру. Это отдельное действие `embed`.
+Поиск может отправлять строки запроса. Обе границы видны в справке CLI.
+
 **Контрпример.** `vectors[0]` короче, но паникует при пустом ответе и молча
 игнорирует лишние векторы. При упрощении проверь оба случая.
 
 **На ревью.** Какое требование выполняет каждый слой? Что сломается, если
 его убрать? Проверь, что ошибочные входы по-прежнему дают типизированную ошибку.
 
+[Разделение команд](../../src/commands.rs#L206-L225 "letopis:type=external;path=src/commands.rs#L206-L225")
 [Правила проекта](../../AGENTS.md#L12-L13 "letopis:type=external;path=AGENTS.md#L12-L13")
-
 [Проверка одного вектора](../../src/service/embedding.rs#L21-L42 "letopis:type=external;path=src/service/embedding.rs#L21-L42")
-
 [Режим index и обработчик отмены](../../src/cli/input.rs#L130-L159 "letopis:type=external;path=src/cli/input.rs#L130-L159")
-
 [Режим index при разборе команды](../../src/cli/input.rs#L178-L183 "letopis:type=external;path=src/cli/input.rs#L178-L183")
-
 [Ответственность сервиса](design-rules.md#srp "letopis:type=related_to;path=letopis/design/design-rules.md#srp")
-
 [Структура файла](design-rules.md#service-layout "letopis:type=related_to;path=letopis/design/design-rules.md#service-layout")
 
 ## Один файл реализации сервиса — одна структура с методами {#service-layout}
@@ -185,7 +185,7 @@ let file = map_file_result_to_document_result(
 [Адреса источников](../architecture/source-addresses.md "letopis:type=related_to;path=letopis/architecture/source-addresses.md")
 
 ## ISP. Разделение интерфейсов — Interface Segregation Principle {#isp}
-<!-- letopis: {"created_at":1798402109,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
 
 Потребителю нужен минимальный набор операций для его сценария. Один объект
 может реализовать несколько узких интерфейсов.
@@ -193,7 +193,7 @@ let file = map_file_result_to_document_result(
 **Пример.** `TraversalService` получает `EmbeddingReadiness` и вызывает
 `prepare_model()`. Поиску дополнительно нужны запуск вычислений и обработка
 результатов, поэтому `SearchEmbeddings` расширяет `EmbeddingReadiness`.
-Оба потребителя обходятся без метода фоновой индексации `drain()`.
+Оба потребителя обходятся без метода векторизации документов `drain()`.
 Поисковой задаче `SearchReader` даёт только транзакцию чтения, ревизию
 и два полных списка совпадений. Запись и обход графа ей недоступны.
 

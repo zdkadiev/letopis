@@ -1,7 +1,7 @@
 # Program structure and composition
 
 ## Component boundaries {#component-boundaries}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
 Letopis uses a hexagonal structure. Domain types and pure rules live in
 `src/domain`; application-owned interfaces and services live in `src/service`.
 Technology-specific implementations live in `git`, `storage`, `filesystem`,
@@ -37,17 +37,19 @@ storage. The storage layer owns SQL aggregation and validation of persisted valu
 [Design rules and examples](../design/design-rules.md#simplicity "letopis:type=related_to;path=letopis/design/design-rules.md#simplicity")
 
 ## Command wiring {#command-wiring}
-<!-- letopis: {"created_at":1793278392,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
+<!-- letopis: {"created_at":1793278392,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
 The CLI validates arguments and decodes JSON input into a typed `Request`.
 `run_request` matches that request, constructs the collaborators needed by its
 command and returns a typed response for CLI formatting. Help can succeed when
 environment lookup fails; commands needing the environment use its result.
 
-`check`, `search`, `traverse`, `inspect` and `index` pass their successful
-foreground result through the background runner. `status`, `config` and `init`
-build their responses directly. `embed --drain` runs the drain path. The CLI
-exposes metadata, identities and diagnostics. Agents read content through Git
-or from the Markdown files.
+`index` publishes Markdown. `check`, `search`, `traverse`, `inspect` and `diff`
+refresh the graph and full-text index before their own operation. None starts
+a child process or asks the provider for document vectors. Only `embed` does
+document inference. It accepts empty input or `{}` and runs synchronously.
+`embed --drain` is an alias. `status`, `config` and `init` do not refresh the corpus.
+
+[Public command help](../../src/cli/help.rs "letopis:type=external;path=src/cli/help.rs")
 
 [CLI request parsing](../../src/cli/input.rs "letopis:type=external;path=src/cli/input.rs")
 
@@ -56,27 +58,24 @@ or from the Markdown files.
 [Process execution](#process-execution "letopis:type=related_to;path=letopis/architecture/component-boundaries.md#process-execution")
 
 ## Foreground and background processes {#process-execution}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
-After a successful `search`, `traverse`, `inspect`, `check` or `index`,
-the command asks the background runner whether work is needed. The runner checks
-readiness and probes the embedding lock before requesting a child. A launch problem
-becomes a warning, and a readiness error follows the error path.
-`build_command_response` assembles the result and any warning as data.
-`diff` refreshes the corpus and builds its response without calling the runner.
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
+Each CLI command runs in the current process. The caller chooses when to run
+`letopis embed`. For example, `letopis index` publishes edits and returns while
+documents still need vectors. A subsequent `letopis embed` processes the published
+corpus under `embed.lock`. Use `status` to check coverage and failures.
 
-Composition in `lib.rs::wire_background_runner` selects the executable, the literal
-`embed --drain` arguments and repository root as the working directory.
-`DetachedProcess` starts its supplied executable/arguments/cwd generically, with
-standard streams detached and a separate session. The parent does not wait for
-provider inference. The child acquires the embedding lock again when it actually
-drains: the earlier probe does not reserve the lock for it.
+Library clients can explicitly request an independent process through
+`wire_background_runner`. Only this opt-in path probes readiness and the lock
+before launching `embed --drain` in a separate session. The child acquires its
+own lock. A launch failure can produce a warning for the library caller.
 
-The executable installs a SIGINT listener for these foreground commands and
-for `diff`, including each supported `index` flag combination. The listener
-marks the invocation cancelled before writing the response. The writer admits
-only one response, even if its output blocks. Search checks the shared flag
-before each query group and again before asking the background runner to
-start a drain. Git write cleanup follows the cancellation response attempt.
+The CLI installs a SIGINT listener for `check`, `diff`, `search`, `traverse`,
+`inspect` and all index modes. It marks cancellation before writing a single
+response and releasing Git write resources. Search checks the shared flag
+before each group and before returning success. A separate `embed` invocation
+uses default signal handling. Interruption preserves reserved attempts.
+
+[No automatic document embedding](../../tests/status_command.rs#L298-L336 "letopis:type=external;path=tests/status_command.rs#L298-L336")
 
 [Command dispatch](../../src/commands.rs "letopis:type=external;path=src/commands.rs")
 
@@ -90,7 +89,7 @@ start a drain. Git write cleanup follows the cancellation response attempt.
 
 [Blocked output regression](../../src/commands_test.rs "letopis:type=external;path=src/commands_test.rs")
 
-[Search and background runner composition](../../src/lib.rs "letopis:type=external;path=src/lib.rs")
+[Search and optional library background runner](../../src/lib.rs "letopis:type=external;path=src/lib.rs")
 
 [Commands eligible for cancellation](../../src/cli/input.rs "letopis:type=external;path=src/cli/input.rs")
 

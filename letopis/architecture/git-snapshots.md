@@ -40,7 +40,7 @@ state of one exact root and never creates, writes or retains objects.
 [Shared-permission test oracle](#shared-permissions "letopis:type=related_to;path=letopis/architecture/git-snapshots.md#shared-permissions")
 
 ## Git write cleanup ownership {#write-cleanup}
-<!-- letopis: {"created_at":1793816837,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
+<!-- letopis: {"created_at":1793816837,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
 Composition shares one `Arc<GitWriteCleanup>` across the writing Git adapters of
 a command. It owns the actual temporary resources independently of the foreground
 stack, so a handled interruption can release them before process exit.

@@ -1,7 +1,7 @@
 # Embedding execution
 
 ## Service and query behavior {#service}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
 
 Workers share `EmbeddingService` through `Arc`. It computes and validates one vector without storage.
 `EmbeddingIndexService` checks the model and publishes diagnostics. Search depends on
@@ -28,7 +28,7 @@ separate vector write guarded by model identity. The last provider failure in st
 order keeps its actual timestamp even after a later success or read error. A complete run with at least one attempt
 and no failures clears the error. No attempts or an incomplete run without failures leave
 it unchanged. If search and publication both fail, the search error takes precedence.
-Successful foreground operations can also request a detached drain for document vectors.
+Document vectors require a separate `letopis embed` invocation.
 
 [Embedding service](../../src/service/embedding.rs "letopis:type=external;path=src/service/embedding.rs")
 [Model checks and diagnostics](../../src/service/embedding_index.rs "letopis:type=external;path=src/service/embedding_index.rs")
@@ -53,7 +53,7 @@ shared HTTP decoding.
 [Provider dispatch, protocols and HTTP transport](../../src/embedding/provider.rs "letopis:type=external;path=src/embedding/provider.rs")
 
 ## Drain execution {#drain-execution}
-<!-- letopis: {"created_at":1793728137,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
+<!-- letopis: {"created_at":1793728137,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
 
 Drain fills missing document embeddings independently of query embedding in
 `search`. The synchronous implementation processes one work item at a time.
@@ -61,23 +61,30 @@ Drain requires inactive cache and vector owners at entry. Storage rejects and
 poisons an inherited scope before configuration or work reservation; fresh reads
 on each iteration must observe the vector just published by the previous item.
 
-`embed --drain` can be launched by the foreground runner or invoked directly.
+Run `letopis index` to publish edits, then `letopis embed` to request document
+vectors. `embed --drain` has the same behavior. The command does not refresh
+Markdown. All eligible texts in the published index are considered even after
+a scoped publication. Only `search` computes transient query vectors.
 `EmbeddingDrainService` takes its own `embed.lock` lease before processing work.
 
 Drain observes configuration and reconciles vector identity. Missing, invalid
 or disabled configuration makes drain unavailable. An identity change observed
 during processing ends the run. A busy lock lets the existing drain continue.
 
+[Explicit embedding command](../../src/commands.rs#L316-L320 "letopis:type=external;path=src/commands.rs#L316-L320")
+
+[Embedding contract](../../docs/zkit/letopis/contracts/X-1-cli.md "letopis:type=external;path=docs/zkit/letopis/contracts/X-1-cli.md")
+
 [Readiness and transaction requirements](../../src/service/embedding_index.rs "letopis:type=external;path=src/service/embedding_index.rs")
 
 [Drain coordination](../../src/service/embedding_drain.rs "letopis:type=external;path=src/service/embedding_drain.rs")
 
-[Background launch and process ownership](component-boundaries.md#process-execution "letopis:type=related_to;path=letopis/architecture/component-boundaries.md#process-execution")
+[CLI and library process ownership](component-boundaries.md#process-execution "letopis:type=related_to;path=letopis/architecture/component-boundaries.md#process-execution")
 
 [Embedding execution](#service "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#service")
 
 ## Work selection and failures {#work-and-failures}
-<!-- letopis: {"created_at":1793728137,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
+<!-- letopis: {"created_at":1793728137,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
 
 Pending work is derived from current non-source knowledge nodes: select a
 `search_hash` without a stored vector and without an exhausted attempt budget.
@@ -98,8 +105,8 @@ hash. If attempts remain it waits one second before work selection resumes; an
 exhausted hash is no longer eligible. Storage failures can terminate the command.
 When no eligible work remains, drain prunes unreferenced vector keys, vectors and
 failure records under the current configuration identity. Status reports backlog
-and exhausted failures; successful foreground output does not imply the detached
-child has already completed.
+and exhausted failures. An empty successful `embed` result alone does not
+guarantee full coverage, for example when another process holds the lock.
 
 [Work selection, pruning, attempts and vector transactions](../../src/storage/vector.rs "letopis:type=external;path=src/storage/vector.rs")
 
