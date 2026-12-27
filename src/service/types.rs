@@ -515,15 +515,32 @@ pub struct InspectedElement {
     pub hash: Option<Sha256>,
 }
 
-/// Literal search text, normalized restrictions and final result limit.
+/// Independent search texts, normalized restrictions and final result limit.
 #[derive(Debug)]
 pub struct SearchRequest {
-    /// Uninterpreted user query, tokenized by the search service.
-    pub query: String,
+    /// Original nonblank strings, tokenized independently by the search service.
+    pub queries: Vec<String>,
     /// Positive final result limit; search caps it at 100.
     pub limit: NonZeroUsize,
     /// Normalized source, revision and current-flag restrictions.
     pub filters: SearchFilters,
+}
+
+impl SearchRequest {
+    /// Validates all search texts without changing their spelling.
+    ///
+    /// # Errors
+    ///
+    /// An invalid request if the list is empty or any string is blank.
+    pub fn validate_queries(&self) -> CommandResult<()> {
+        if self.queries.is_empty() || self.queries.iter().any(|query| query.trim().is_empty()) {
+            return Err(CommandError::new(
+                CommandErrorKind::InvalidRequest,
+                "search requires nonblank queries",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Observed knowledge and source freshness reasons from the existing X-1 contract.

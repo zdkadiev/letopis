@@ -342,7 +342,7 @@ fn reindex(repo: &ReadingRepo) -> Value {
     response
 }
 fn search_ids(repo: &ReadingRepo, query: &str) -> Vec<String> {
-    let input = json!({"query":query,"limit":10}).to_string();
+    let input = json!({"queries":[query],"limit":10}).to_string();
     let response = get_response(&repo.invoke(&["search"], input.as_bytes()), 0);
     let mut ids: Vec<String> = response["result"]
         .as_array()

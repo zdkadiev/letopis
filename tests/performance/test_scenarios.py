@@ -22,10 +22,26 @@ class ScenarioTests(unittest.TestCase):
             _, original = build_request("search")
             refreshed = prepare_scenario(fixture, "refresh_one", root / "changed")
             # Then: neither request can match every document through a shared token.
-            self.assertEqual(original, {"query": "000000", "limit": 10})
-            self.assertEqual(json.loads(refreshed["stdin"]), {"query": "caseX000000", "limit": 10})
+            self.assertEqual(original, {"queries": ["000000"], "limit": 10})
+            self.assertEqual(json.loads(refreshed["stdin"]), {"queries": ["caseX000000"], "limit": 10})
             document = (refreshed["repository"] / "knowledge/part-0000.md").read_text()
             self.assertEqual(document.count("caseX000000"), 1)
+
+    def test_scalar_search_for_frozen_build_refreshes_projection_and_measures_edited_token(self):
+        # Given: a copied projection for an old build that accepts only the query field.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            fixture = dict(prepare_fixture(root / "fixture", 60), binary="old", search_field="query")
+            response = SimpleNamespace(stdout=b'{"ok":true,"result":[]}')
+
+            # When: refreshing the copy precedes the measured single-file edit.
+            with patch("scenarios.subprocess.run", return_value=response) as invoke:
+                scenario = prepare_scenario(fixture, "refresh_one", root / "changed")
+
+            # Then: setup is tokenless and the measured request uses the new token only.
+            self.assertEqual(invoke.call_args.args[0], ["old", "search"])
+            self.assertEqual(json.loads(invoke.call_args.kwargs["input"]), {"query": "!!!", "limit": 1})
+            self.assertEqual(json.loads(scenario["stdin"]), {"query": "caseX000000", "limit": 10})
 
     def test_full_rebuild_uses_current_index_command(self):
         # Given: the historical reindex scenario on a fresh synthetic repository.

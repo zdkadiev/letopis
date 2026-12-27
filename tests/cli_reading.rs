@@ -42,7 +42,7 @@ fn effective_filters_initialize_repository_for_search() {
         json!({"sources":["src/x.rs"]}),
     ] {
         let repo = ReadingRepo::new();
-        let body = json!({"query":"x","limit":1,"filters":filters}).to_string();
+        let body = json!({"queries":["x"],"limit":1,"filters":filters}).to_string();
 
         // When: run search with each filter.
         let response = get_response(&repo.invoke(&["search"], body.as_bytes()), 0);
@@ -57,8 +57,8 @@ fn effective_filters_initialize_repository_for_search() {
         .unwrap()
         .tree_create(&[])
         .unwrap();
-    let body =
-        json!({"query":"x","limit":1,"filters":{"source_revisions":[tree.as_str()]}}).to_string();
+    let body = json!({"queries":["x"],"limit":1,"filters":{"source_revisions":[tree.as_str()]}})
+        .to_string();
 
     // When: search with the source-revision filter.
     let response = get_response(&repo.invoke(&["search"], body.as_bytes()), 0);
@@ -70,7 +70,7 @@ fn effective_filters_initialize_repository_for_search() {
 
 #[test]
 fn malformed_filters_fail_before_repository_initialization() {
-    // Given
+    // Given: invalid filters with otherwise valid search inputs.
     for filters in [
         json!({"sources":null}),
         json!({"needs_recheck":null}),
@@ -78,11 +78,11 @@ fn malformed_filters_fail_before_repository_initialization() {
         json!({"unknown":1}),
     ] {
         let repo = ReadingRepo::new();
-        let body = json!({"query":"x","limit":1,"filters":filters}).to_string();
-        // When
+        let body = json!({"queries":["x"],"limit":1,"filters":filters}).to_string();
+        // When: the binary parses the request.
         let response = get_response(&repo.invoke(&["search"], body.as_bytes()), 1);
         emit_reading("malformed_input", "search", 1, &response);
-        // Then
+        // Then: the request fails before initialization.
         assert_eq!(response["error"]["code"], "invalid_request");
         assert!(!repo.get_root().join(".letopis").exists());
     }
@@ -98,7 +98,9 @@ fn binary_search_refreshes_and_returns_links_with_empty_filter_equivalence() {
         r#", "filters":{}"#,
         r#", "filters":{"sources":[],"source_revisions":[]}"#,
     ] {
-        let body = format!(r#"{{"query":"SQLite OR блокировки café 42","limit":1{suffix}}}"#);
+        let body = format!(
+            r#"{{"queries":["absent","SQLite OR блокировки café 42","!!!"],"limit":1{suffix}}}"#
+        );
         // When: binary search refreshes the corpus.
         let response = get_response(&repo.invoke(&["search"], body.as_bytes()), 0);
         emit_reading("search_success", "search", 0, &response);
@@ -141,7 +143,7 @@ fn binary_search_refreshes_returns_links_and_triggers_existing_drain() {
             .stderr(Stdio::piped()),
     );
     let mut owner = drain::DetachedOwner::new(repo.get_root(), child.get_id());
-    child.send_input(br#"{"query":"sqlite","limit":1}"#);
+    child.send_input(br#"{"queries":["sqlite"],"limit":1}"#);
     // When: binary search refreshes and searches.
     let response = get_response(&child.collect_output(Duration::from_secs(10)), 0);
     // Then: links are returned and the existing drain starts.
@@ -299,7 +301,7 @@ fn binary_query_failure_is_plain_fts_success_with_safe_persisted_error() {
         repo.seed_vectors(&config, &[("knowledge.md", &[1.0, 0.0])]);
         // When: binary search uses lexical fallback.
         let response = get_response(
-            &repo.invoke(&["search"], br#"{"query":"sqlite","limit":1}"#),
+            &repo.invoke(&["search"], br#"{"queries":["sqlite"],"limit":1}"#),
             0,
         );
         // Then: search succeeds and persists a safe query error.
@@ -382,7 +384,7 @@ fn lost_output_then_retry_preserves_corpus_user_state_and_revision() {
     let before = capture_user_state(&repo);
     // When: the client retries the command.
     for (args, body) in [
-        ("search", br#"{"query":"sqlite","limit":1}"#.as_slice()),
+        ("search", br#"{"queries":["sqlite"],"limit":1}"#.as_slice()),
         ("inspect", br#"{"element_ids":["knowledge.md"]}"#.as_slice()),
     ] {
         let lost = repo.invoke_lost(&[args], body);
@@ -413,7 +415,7 @@ fn lost_output_then_retry_preserves_corpus_user_state_and_revision() {
 fn nested_read_commands_honor_root_lock_and_ignore_poisoned_child_service_path() {
     let mut warnings = Vec::new();
     for (command, input) in [
-        ("search", br#"{"query":"sqlite","limit":1}"#.as_slice()),
+        ("search", br#"{"queries":["sqlite"],"limit":1}"#.as_slice()),
         ("inspect", br#"{"element_ids":["knowledge.md"]}"#.as_slice()),
     ] {
         // Given: actual eligible work and an existing root drain lease.
@@ -465,10 +467,10 @@ fn nested_read_commands_honor_root_lock_and_ignore_poisoned_child_service_path()
 
 #[test]
 fn nested_search_and_inspect_launch_the_existing_drain_only_at_repository_root() {
-    // Given
+    // Given: a nested invocation with pending work and a blocked provider.
     let mut child_service_paths = Vec::new();
     for (command, input) in [
-        ("search", br#"{"query":"sqlite","limit":1}"#.as_slice()),
+        ("search", br#"{"queries":["sqlite"],"limit":1}"#.as_slice()),
         ("inspect", br#"{"element_ids":["knowledge.md"]}"#.as_slice()),
     ] {
         let repo = ReadingRepo::new();
@@ -482,11 +484,11 @@ fn nested_search_and_inspect_launch_the_existing_drain_only_at_repository_root()
         let mut child = spawn_nested_reading(&repo, command);
         let mut owner = drain::DetachedOwner::new(repo.get_root(), child.get_id());
         child.send_input(input);
-        // When
+        // When: the command returns and the drain reaches the provider.
         let response = get_response(&child.collect_output(Duration::from_secs(10)), 0);
         // HTTP arrival establishes ownership before inspecting the root PID receipt.
         barrier.wait_until_entered();
-        // Then
+        // Then: the root drain owns the process and completes exactly one request.
         assert!(owner.get_pid() > 0);
         barrier.release();
         owner.wait_for_exit();

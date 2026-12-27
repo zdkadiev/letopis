@@ -156,7 +156,7 @@ fn binary_search_returns_before_background_embedding_and_reuses_vectors() {
     let mut foreground = spawn_product(
         &fixture,
         &["search"],
-        Some(br#"{"query":"CacheScope","limit":10}"#),
+        Some(br#"{"queries":["CacheScope"],"limit":10}"#),
     );
     let mut owner = drain::DetachedOwner::new(fixture.get_repo().get_root(), foreground.get_id());
     // When: foreground EOF arrives while document inference is still blocked.
@@ -243,7 +243,7 @@ fn binary_invalid_file_keeps_last_projection_and_publishes_valid_neighbor() {
     let response = get_response(
         &fixture
             .get_repo()
-            .invoke(&["search"], br#"{"query":"FreshNeighbor","limit":10}"#),
+            .invoke(&["search"], br#"{"queries":["FreshNeighbor"],"limit":10}"#),
         0,
     );
     // Then: valid membership advances, invalid current inspection rejects.

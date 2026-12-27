@@ -77,7 +77,7 @@ fn init_creates_exact_private_configuration_and_usable_schemas() {
     assert_eq!(status["result"]["revision"], Value::Null);
     let checked = repo.invoke(&["check"], b"{}");
     assert!(checked.status.success(), "{checked:?}");
-    let known = repo.invoke(&["search"], br#"{"query":"searchable","limit":5}"#);
+    let known = repo.invoke(&["search"], br#"{"queries":["searchable"],"limit":5}"#);
     assert!(known.status.success(), "{known:?}");
 }
 

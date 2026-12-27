@@ -120,7 +120,7 @@ def prepare_repository(workflow):
 
 def verify_initial_read(workflow, fixture):
     check_empty(workflow)
-    found = command(workflow, 'search', {'query': 'Checked cache source', 'limit': 10})
+    found = command(workflow, 'search', {'queries': ['Checked cache source'], 'limit': 10})
     assert any(row['element_id'] == KNOWLEDGE_ID for row in found['result'])
     walked = command(workflow, 'traverse', {'element_ids': ['knowledge/referer.md'],
                      'mode': 'relations', 'direction': 'outgoing', 'depth': 1,
@@ -146,7 +146,7 @@ def verify_edited_source(workflow, fixture):
         'details': {'element_id': KNOWLEDGE_ID, 'path': 'knowledge/decision.md',
                     'targets': [SOURCE_ID], 'reason': 'source_changed'},
     }]}}, checked
-    stale = command(workflow, 'search', {'query': 'Checked cache source', 'limit': 10,
+    stale = command(workflow, 'search', {'queries': ['Checked cache source'], 'limit': 10,
                     'filters': {'needs_recheck': True}})
     matches = [row for row in stale['result'] if row['element_id'] == KNOWLEDGE_ID]
     assert len(matches) == 1 and matches[0]['flags'] == ['source_changed'], stale
@@ -163,7 +163,7 @@ def verify_edited_source(workflow, fixture):
     assert verified_tree != fixture.initial_tree
     write_knowledge(workflow.repo, verified_tree)
     check_empty(workflow)
-    resolved = command(workflow, 'search', {'query': 'Checked cache source', 'limit': 10,
+    resolved = command(workflow, 'search', {'queries': ['Checked cache source'], 'limit': 10,
                        'filters': {'needs_recheck': True}})
     assert resolved['result'] == [], resolved
     return reading, verified_tree, matches[0]['flags']

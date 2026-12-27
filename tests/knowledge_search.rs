@@ -107,8 +107,8 @@ fn fts_literals_work_on_native_tokenizer() {
     }
 }
 #[test]
-fn empty_query_never_calls_match_or_provider() {
-    // Given: an empty search expression and recorded dependencies.
+fn punctuation_never_calls_match_or_provider() {
+    // Given: punctuation-only texts and recorded dependencies.
     let repo = ReadingRepo::new();
     repo.write_knowledge("a.md", "sqlite");
     let server = HttpFixture::start(FixtureReply::Status {
@@ -122,8 +122,8 @@ fn empty_query_never_calls_match_or_provider() {
         .unwrap();
     repo.seed_vectors(&config, &[("a.md", &[1.0, 0.0])]);
     repo.write_knowledge("b.md", "new");
-    for query in ["", " * : () \" "] {
-        // When / Then: search processes the empty query; neither FTS matching nor the provider runs.
+    for query in ["!!!", " * : () \" "] {
+        // When / Then: search processes punctuation; neither FTS matching nor the provider runs.
         assert!(
             wire_searcher(repo.get_root())
                 .unwrap()
@@ -504,7 +504,7 @@ fn stale_only_vectors_allow_one_query_but_never_join_obsolete_hashes() {
 fn make_request(query: &str, limit: usize) -> SearchRequest {
     SearchRequest {
         filters: Default::default(),
-        query: query.into(),
+        queries: vec![query.into()],
         limit: NonZeroUsize::new(limit).unwrap(),
     }
 }

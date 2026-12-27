@@ -121,7 +121,7 @@ class ContentionTests(unittest.TestCase):
             with start_provider(root / "provider") as provider:
                 configure_provider(repository, provider.url, True)
                 with embed_lease(repository):
-                    invoke_cli(binary, repository, {"args": ["search"], "request": {"query": "", "limit": 1}})
+                    invoke_cli(binary, repository, {"args": ["search"], "request": {"queries": ["!!!"], "limit": 1}})
                 scenario = {"repository": repository, "argv": ["check"], "stdin": b"{}",
                             "expected": {"command": "check"}, "timeout": 5}
                 def route(argv, cwd, data, options):
@@ -204,9 +204,9 @@ class ContentionTests(unittest.TestCase):
                 with start_provider(root / f"provider-{cancelled}") as provider:
                     configure_provider(repository, provider.url, True)
                     with embed_lease(repository):
-                        invoke_cli(binary, repository, {"args": ["search"], "request": {"query": "", "limit": 1}})
+                        invoke_cli(binary, repository, {"args": ["search"], "request": {"queries": ["!!!"], "limit": 1}})
                     scenario = {"repository": repository, "argv": ["search"],
-                                "stdin": b'{"query":"alpha","limit":1}\n',
+                                "stdin": b'{"queries":["alpha"],"limit":1}\n',
                                 "expected": {"command": "search", "id": "a.md"}, "cancel_writer": cancelled}
                     # When: a reader finishes while the writer owns the inference barrier.
                     receipt = run_drain_overlap(scenario, {"executable": str(binary)}, provider,

@@ -118,7 +118,7 @@ for stem in ('cache', 'flow'):
     text = (fixture / (stem + '.md.in')).read_text().replace('__SOURCE_TREE__', tree)
     (repo / 'knowledge' / (stem + '.md')).write_text(text)
 response = subprocess.check_output([str(binary.resolve()), 'search'], cwd=repo, env=env,
-    input=b'{"query":"CacheScope","limit":10}')
+    input=b'{"queries":["CacheScope"],"limit":10}')
 print(json.dumps({'repository': str(repo), 'source_tree': tree,
                   'search': json.loads(response)}))
 PY
@@ -198,7 +198,7 @@ unfetched bytes without network or local-file reads. Missing local bytes return
 At the TK-20 checkpoint, source CLI inspect remained TK-24 work; the current
 mixed-inspect acceptance is above. Historical comparisons remained TK-21. No new CLI
 fields or source flags are exposed here. Existing `check` refresh can reconstruct
-the cache; CLI `reindex` is still pending.
+the cache. Run `index --full` for a full reparse.
 
 Existing caches require the explicit, quiescent cache-only rebuild described in
 [development guidance](../../docs/development.md#tk-20-явная-пересборка-кэша-при-обновлении).
@@ -210,12 +210,12 @@ Their service acceptance does not establish later CLI consumer behavior or G-1/G
 ## TK-25: full reindex
 
 The host/Linux runner includes `reindex_command`: full reparse of unchanged files,
-strict empty input and safe errors, invalid-owner preservation, actual Git checkout/reset
+strict input validation and safe errors, invalid-owner preservation, actual Git checkout/reset
 with changed contents/membership, observational status after cache deletion, vector reuse
 while embed.lock remains held, and author basis/index/HEAD preservation. Actual
-`PRODUCT_REINDEX` records are checked against the reindex command schema and retained
+`PRODUCT_REINDEX` records are checked against the `index` command schema and retained
 in `product-reindex-responses.json`; injected handler receipts cannot replace them.
-The transport collector also checks real reindex success and selective-input rejection.
+The transport collector checks that `index --full` accepts omitted or empty `paths` and rejects `paths: null` before initialization.
 
 Reindex process/SIGINT/WAL and late-error schedules run in the root library tests.
 These prove rollback under native signal death; the handled `cancelled` JSON protocol

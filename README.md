@@ -102,7 +102,7 @@ The agent sets `created_at` to the current Unix timestamp when creating a concep
 
 ```sh
 letopis check
-printf '%s\n' '{"query":"retry","limit":10}' | letopis search
+printf '%s\n' '{"queries":["retry"]}' | letopis search
 ```
 
 Search returns references to knowledge files and sections:
@@ -188,7 +188,7 @@ Commands work from the repository root **or any subdirectory**. Paths and elemen
 Supply **one JSON object on stdin**:
 
 ```sh
-printf '%s\n' '{"query":"retry","limit":10}' | letopis search
+printf '%s\n' '{"queries":["retry policy","PublishEvent"],"limit":10}' | letopis search
 ```
 
 Request fields belong in JSON; command names and mode flags belong in argv. Unknown fields are rejected. A terminal or empty input supplies `{}`; a pipe that sends no data within 250 ms also supplies `{}`. Once data arrives, Letopis reads until EOF.
@@ -249,17 +249,19 @@ Read `result.elements[].sources[]` for confirmed changes. A whole-file binding i
 Input:
 
 ```json
-{"query":"retry","limit":10}
+{"queries":["retry policy","PublishEvent"],"limit":10}
 ```
 
-Only `query` is required. Full-text search matches **any** Unicode letter or number token. For example, `retry budget` can find a note containing only `retry`. Punctuation separates words. Words such as `AND`, `OR` and `NEAR` are literal. A query without tokens returns an empty list and skips the embedding provider.
+Send one or more independent search strings in `queries`. For one string, use `{"queries":["retry"]}`. An empty array, a blank string or the old `query` field makes the request invalid. Exact duplicates count once after JSON decoding. Case and whitespace differences are preserved. There is no separate limit on the number of strings.
 
-The optional positive `limit` defaults to 100 and is capped at 100. Each channel selects up to that many candidates, ordered by BM25 or cosine distance. Filters apply to their union without refilling gaps. Each channel then ranks its remaining unique hits from 1. Weighted reciprocal rank fusion adds `0.425 / (5 + text_rank)` and `0.575 / (5 + semantic_rank)` for the channels where a hit appears. Higher scores come first, with exact ties ordered by element ID. If embeddings are unavailable, results follow full-text order.
+Full-text search matches **any** Unicode letter or number token. For example, `retry budget` can find a note containing only `retry`. Punctuation separates words. Words such as `AND`, `OR` and `NEAR` are literal. A string without tokens skips both matching and inference. If the model fails for one string, its text matches and the semantic results for other strings still count. Check `status` for the latest model failure.
+
+The optional positive integer `limit` defaults to 100 and is capped at 100. It applies once to the final list of unique links. No string has a reserved quota. Filters apply before ranking each complete list by BM25 or cosine distance. Weighted reciprocal rank fusion sums `0.425 / (5 + text_rank)` and `(1 - 0.425) / (5 + semantic_rank)` across all strings and available channels, starting each rank at 1. Higher scores come first, with exact ties ordered by element ID.
 
 Optional `filters` accepts `needs_recheck` (a boolean), `sources` (source addresses), and `source_revisions` (complete Git tree OIDs). For example, find knowledge that needs review:
 
 ```json
-{"query":"retry","limit":10,"filters":{"needs_recheck":true}}
+{"queries":["retry"],"limit":10,"filters":{"needs_recheck":true}}
 ```
 
 Output is an array of matching links. This is an illustrative response; line ranges and revisions depend on your files:
@@ -268,7 +270,7 @@ Output is an array of matching links. This is an illustrative response; line ran
 {"ok":true,"result":[{"element_id":"letopis/retry-budget.md","path":"letopis/retry-budget.md","lines":[1,5],"revision":1,"flags":[]}]}
 ```
 
-Each link contains its ID, path, optional inclusive `[start,end]` lines, index revision, and freshness flags. Possible flags are `stale`, `source_changed`, and `source_not_found`; an empty array means no flag was reported. `needs_recheck:false` selects results without flags; omitting it includes both. Results contain metadata, not document text. An empty result does not prove that a fact is absent from the project.
+Each link contains its ID, path, inclusive `[start,end]` lines, index revision, and freshness flags. Possible flags are `stale`, `source_changed`, and `source_not_found`; an empty array means no flag was reported. `needs_recheck:false` selects results without flags; omitting it includes both. Read the Markdown at the returned paths and line ranges to verify the evidence. An empty result does not prove that a fact is absent from the project.
 
 ### Follow connections: `traverse`
 

@@ -1634,16 +1634,22 @@ pub trait ConfigReader {
 pub trait Searcher {
     /// Returns search links from one refreshed pinned revision.
     ///
-    /// Live knowledge and source freshness are observed. Source bindings and metadata share the
-    /// ranking view; live bytes are observed separately. Flags are deduplicated X-1 values and
-    /// links contain no source text or excerpts.
+    /// Each distinct nonblank text contributes its complete filtered rankings.
+    /// A provider failure drops only the affected semantic ranking. The final limit
+    /// applies once after combining scores. Live freshness is observed separately.
     ///
     /// # Arguments
     ///
-    /// * `request` — Query, result limit and normalized filters.
+    /// * `request` — Independent search strings, final result limit and normalized filters.
+    ///
+    /// # Returns
+    ///
+    /// Unique links ordered by decreasing score and then by element identifier.
     ///
     /// # Errors
-    /// Reports refresh, storage, integrity or non-configuration filesystem failures.
+    ///
+    /// An empty list or a blank text yields `InvalidRequest` before refresh or provider
+    /// access. Reports revision validation, refresh, storage, integrity and file failures.
     fn search(&mut self, request: &SearchRequest) -> CommandResult<Vec<SearchLink>>;
 }
 

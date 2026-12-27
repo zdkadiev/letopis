@@ -197,7 +197,7 @@ fn cancels_while_provider_request_is_pending() {
     let config = repo.write_config("ollama", &provider.get_base_url(), "fixture");
     repo.seed_vectors(&config, &[("knowledge.md", &[1.0, 0.0])]);
     let mut child = spawn_reading(&repo, "search");
-    let request = json!({"query": CANCELLATION_CANARY, "limit": 1}).to_string();
+    let request = json!({"queries":[CANCELLATION_CANARY], "limit": 1}).to_string();
     child.send_input(request.as_bytes());
     // When: the fixture acknowledges the complete request before signalling.
     barrier.wait_until_entered();

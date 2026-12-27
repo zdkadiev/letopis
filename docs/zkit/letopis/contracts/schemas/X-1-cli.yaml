@@ -314,21 +314,27 @@
     "SearchInput": {
       "type": "object",
       "properties": {
-        "query": {
-          "$ref": "#/$defs/Text"
+        "queries": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "description": "Independent nonblank search strings. Exact duplicates contribute once. Strings without letters or numbers skip matching and embedding."
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "default": 100,
-          "description": "Optional positive integer; omitted defaults to 100, explicit values above 100 are clamped to 100. Each SQL channel and final output use the effective limit."
+          "description": "Optional positive integer defining the final number of unique links. Defaults to 100 and values above 100 are capped at 100."
         },
         "filters": {
           "$ref": "#/$defs/Filters"
         }
       },
       "required": [
-        "query"
+        "queries"
       ],
       "additionalProperties": false
     },
@@ -1207,7 +1213,7 @@
         "$ref": "#/$defs/Failure"
       },
       "x-idempotency": "natural",
-      "description": "Read; SQL-selected top-L per channel, L=min(limit or 100,100), then freshness/filtering/fusion within the bounded pool; no refill; FTS fallback.",
+      "description": "Filter complete text and semantic rankings for every distinct query in one read. Sum weighted reciprocal ranks and apply the limit once, without per-query quotas. A provider failure drops only that query’s semantic ranking.",
       "stdout": "one JSON",
       "exit": {
         "success": 0,

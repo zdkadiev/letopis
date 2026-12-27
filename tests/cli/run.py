@@ -93,13 +93,14 @@ def capture_transport(root, evidence, execute, binary, catalogue):
     observations = []
     cases = [
         (['check'], b'{}', None, False),
-        (['reindex'], b'{}', None, False),
-        (['reindex'], b'{"paths":[]}', 'invalid_request', True),
+        (['index', '--full'], b'{}', None, False),
+        (['index', '--full'], b'{"paths":[]}', None, False),
+        (['index', '--full'], b'{"paths":null}', 'invalid_request', True),
         (['inspect'], b'{"element_ids":["knowledge.md"]}', 'not_found', False),
         (['check'], b'{"extra":1}', 'invalid_request', True),
         (['inspect'], b'{}', 'invalid_request', True),
         (['embed', '--drain'], b'{"extra":1}', 'invalid_request', True),
-        (['search'], b'{"query":"absent","limit":1}', None, False),
+        (['search'], b'{"queries":["absent"],"limit":1}', None, False),
         (['embed', '--drain'], b'', None, False),
     ]
     for i, (args, body, error, pre_io) in enumerate(cases):
@@ -118,16 +119,18 @@ def capture_transport(root, evidence, execute, binary, catalogue):
             assert raw.endswith(b'\n') and raw.count(b'\n') == 1
             assert not Path(str(evidence / name) + '.stderr').read_bytes()
             response = json.loads(raw)
-            validate_response(catalogue, ' '.join(args), response, expected)
+            command = 'index' if args == ['index', '--full'] else ' '.join(args)
+            validate_response(catalogue, command, response, expected)
             if error:
                 assert response['error']['code'] == error
-            if args == ['reindex'] and not error:
-                assert response == {'ok': True, 'result': {'revision': 1}}
+            if args == ['index', '--full'] and not error:
+                assert response == {'ok': True, 'result': {'revision': 1, 'published': True,
+                    'files_updated': 1, 'files_removed': 0, 'invalid_files_updated': 0}}
             if args == ['check'] and not error:
                 assert response == {'ok': True, 'result': {'problems': []}}
             if pre_io:
                 assert not (repo / '.letopis').exists()
-            observations.append({'source': 'actual product executable', 'command': ' '.join(args),
+            observations.append({'source': 'actual product executable', 'command': command,
                                  'exit': expected, 'response': response})
     (evidence / 'product-transport-responses.json').write_text(json.dumps(observations, indent=2) + '\n')
 
@@ -145,7 +148,7 @@ def capture_handler_responses(evidence, catalogue):
         else:
             command = 'inspect' if 'elements' in result else 'check'
             if response.get('ok') and 'revision' in result:
-                command = 'status' if 'embedding_backlog' in result else 'reindex'
+                command = 'status' if 'embedding_backlog' in result else 'index'
             if response.get('ok') and not result:
                 command = 'embed --drain'
         validate_response(catalogue, command, response, record['exit'])
@@ -197,10 +200,10 @@ def capture_reindex_responses(evidence, catalogue):
         if 'PRODUCT_REINDEX ' not in line:
             continue
         response = json.loads(line.split('PRODUCT_REINDEX ', 1)[1])
-        validate_response(catalogue, 'reindex', response, 0)
-        responses.append({'source': 'actual product executable', 'command': 'reindex',
+        validate_response(catalogue, 'index', response, 0)
+        responses.append({'source': 'actual product executable', 'command': 'index',
                           'exit': 0, 'response': response})
-    assert responses, 'actual reindex responses missing'
+    assert responses, 'actual index --full responses missing'
     (evidence / 'product-reindex-responses.json').write_text(json.dumps(responses, indent=2) + '\n')
 
 

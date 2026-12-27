@@ -33,6 +33,8 @@ def main() -> None:
     for side in SIDES:
         parser.add_argument(f"--{side}-check-field", choices=("errors", "problems"),
                             help=f"field emitted by the {side} build (default: problems)")
+        parser.add_argument(f"--{side}-search-field", choices=("query", "queries"),
+                            help=f"search input field accepted by the {side} build (default: queries)")
     parser.add_argument("--nodes", type=int, choices=(60, 1000), default=60)
     parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS)
     parser.add_argument("--pairs", type=int)
@@ -42,7 +44,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.freeze_build:
         if (args.stage or args.before or args.after or args.pairs is not None or args.scenarios
-                or args.before_check_field or args.after_check_field):
+                or args.before_check_field or args.after_check_field
+                or args.before_search_field or args.after_search_field):
             parser.error("comparison flags cannot be used in freeze mode")
         freeze_build(args.source, args.evidence)
         return
@@ -146,9 +149,11 @@ def run_stages(args, builds: dict, evidence: Path, stream, rows: list) -> None:
     for side in SIDES:
         repository = evidence / f"initialized-{side}"
         shutil.copytree(fixture["repository"], repository)
+        search_field = getattr(args, f"{side}_search_field", None) or "queries"
         fixtures[side] = dict(fixture, repository=repository, binary=builds[side]["executable"],
+                              search_field=search_field,
                               check_field=getattr(args, f"{side}_check_field", None) or "problems")
-        command, request = build_request("search")
+        command, request = build_request("search", search_field)
         case = {"repository": repository, "argv": [command], "stdin": encode_json(request),
                 "expected": {"command": "search", "id": "knowledge/part-0000.md#node-000000",
                              "counts": fixture["counts"]}}
@@ -336,15 +341,29 @@ def summarize_comparison(before: list[dict], after: list[dict]) -> dict:
 
 def verify_equivalent_cases(before: dict, after: dict) -> None:
     """Reject mismatched requests, independent oracles or actual corpus bytes."""
-    for key in ("argv", "stdin", "expected", "state_hashes", "changed_paths"):
+    for key in ("argv", "expected", "state_hashes", "changed_paths"):
         if before[key] != after[key]:
             raise ValueError(f"unequal fixture {key}")
+    if get_comparable_stdin(before) != get_comparable_stdin(after):
+        raise ValueError("unequal fixture stdin")
     for relative in before["state_hashes"]:
         if hash_file(before["repository"] / relative) != hash_file(after["repository"] / relative):
             raise ValueError("unequal actual fixture bytes")
     for relative in (".letopis/config.json", ".gitignore"):
         if (before["repository"] / relative).read_bytes() != (after["repository"] / relative).read_bytes():
             raise ValueError("unequal fixture configuration")
+
+
+def get_comparable_stdin(case: dict) -> bytes:
+    """Normalize only the scalar search field used by older builds."""
+    if case["argv"] != ["search"]:
+        return case["stdin"]
+    request = json.loads(case["stdin"])
+    if "query" in request:
+        if "queries" in request or not isinstance(request["query"], str):
+            raise ValueError("invalid fixture stdin")
+        request["queries"] = [request.pop("query")]
+    return encode_json(request)
 
 
 def verify_frozen_build(pin: dict) -> None:

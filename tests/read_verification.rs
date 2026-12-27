@@ -29,7 +29,7 @@ fn all_commands_and_freshness_preserve_canonical_bytes() {
     let before = fs::read(repo.get_root().join("a.md")).unwrap();
     // When: every public command is executed through the actual executable.
     assert_ok(&repo.invoke(&["check"], b"{}"));
-    let found = assert_ok(&repo.invoke(&["search"], br#"{"query":"AlphaToken","limit":10}"#));
+    let found = assert_ok(&repo.invoke(&["search"], br#"{"queries":["AlphaToken"],"limit":10}"#));
     let walk = assert_ok(&repo.invoke(&["traverse"], br#"{"element_ids":["a.md"],"mode":"both","direction":"both","depth":1,"limit":10,"edge_limit":20}"#));
     let inspected = assert_ok(&repo.invoke(&["inspect"], br#"{"element_ids":["a.md"]}"#));
     assert_ok(&repo.invoke(&["index", "--full"], b"{}"));
@@ -48,17 +48,18 @@ fn all_commands_and_freshness_preserve_canonical_bytes() {
     repo.write_knowledge("new.md", "NewToken");
     // When / Then: routine search refreshes both edits and discoveries.
     assert_eq!(
-        assert_ok(&repo.invoke(&["search"], br#"{"query":"ChangedToken","limit":10}"#))["result"]
+        assert_ok(&repo.invoke(&["search"], br#"{"queries":["ChangedToken"],"limit":10}"#))["result"]
             [0]["element_id"],
         "a.md"
     );
     assert_eq!(
-        assert_ok(&repo.invoke(&["search"], br#"{"query":"NewToken","limit":10}"#))["result"][0]["element_id"],
+        assert_ok(&repo.invoke(&["search"], br#"{"queries":["NewToken"],"limit":10}"#))["result"]
+            [0]["element_id"],
         "new.md"
     );
     fs::remove_file(repo.get_root().join("new.md")).unwrap();
     assert_eq!(
-        assert_ok(&repo.invoke(&["search"], br#"{"query":"NewToken","limit":10}"#))["result"],
+        assert_ok(&repo.invoke(&["search"], br#"{"queries":["NewToken"],"limit":10}"#))["result"],
         json!([])
     );
     for args in [
@@ -87,7 +88,7 @@ fn unrelated_damage_is_deferred_but_full_audits_prevent_publication() {
     let revision = get_revision(&repo);
     damage_child(&repo, basis.as_str(), "unrelated");
     // When / Then: routine reads do not touch unrelated author bytes.
-    assert_no_source_audit(&repo, "search", br#"{"query":"AlphaToken","limit":10}"#);
+    assert_no_source_audit(&repo, "search", br#"{"queries":["AlphaToken"],"limit":10}"#);
     assert_no_source_audit(
         &repo,
         "traverse",
@@ -132,7 +133,7 @@ fn newly_declared_bases_and_markdown_edits_never_trigger_source_audit() {
         build_note(Some(&basis), &["used.rs"], "AlphaToken").as_bytes(),
     );
     // When / Then: first publication retains only the root and addressed bytes.
-    assert_no_source_audit(&repo, "search", br#"{"query":"AlphaToken","limit":10}"#);
+    assert_no_source_audit(&repo, "search", br#"{"queries":["AlphaToken"],"limit":10}"#);
     let retained = run_git(
         &repo,
         &[
@@ -147,7 +148,11 @@ fn newly_declared_bases_and_markdown_edits_never_trigger_source_audit() {
         build_note(Some(&basis), &["used.rs"], "ChangedToken").as_bytes(),
     );
     // When / Then: incremental refresh remains light; full audit still detects damage.
-    assert_no_source_audit(&repo, "search", br#"{"query":"ChangedToken","limit":10}"#);
+    assert_no_source_audit(
+        &repo,
+        "search",
+        br#"{"queries":["ChangedToken"],"limit":10}"#,
+    );
     assert_internal(&repo.invoke(&["check"], b"{}"));
 }
 
@@ -164,7 +169,7 @@ fn addressed_damage_remains_a_safe_read_failure() {
     assert_ok(&repo.invoke(&["check"], b"{}"));
     damage_child(&repo, basis.as_str(), "used.rs");
     // When / Then: search and scoped check still reject required corrupt bytes.
-    assert_internal(&repo.invoke(&["search"], br#"{"query":"AlphaToken","limit":10}"#));
+    assert_internal(&repo.invoke(&["search"], br#"{"queries":["AlphaToken"],"limit":10}"#));
     assert_internal(&repo.invoke(&["check"], br#"{"paths":["a.md"]}"#));
 }
 

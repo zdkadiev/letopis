@@ -175,6 +175,13 @@ Both `compare.py` and `historical.py` expect `result.problems` for each build's
 predates that rename. The same override is available as `--after-check-field errors`
 for a frozen candidate using the old contract. Each side must match its selected field.
 
+`compare.py` also uses `search` for first publication and for refreshing copies,
+even when measuring only `check`. The default search input is `queries`. Select
+`--before-search-field query` or `--after-search-field query` for each frozen
+build that requires the old scalar input. These options are independent of the
+check output field. For a matched pair the harness compares a scalar query as
+a one-element array and still verifies the full text, limit and other fields.
+
 ```sh
 /opt/homebrew/bin/python3.12 -B tests/performance/compare.py --freeze-build \
   --source "$PWD" --evidence "$PWD/.artifacts/issue-67/before-unique"
@@ -183,6 +190,7 @@ for a frozen candidate using the old contract. Each side must match its selected
   --before "$PWD/.artifacts/issue-67/before-unique/build.json" \
   --after "$PWD/.artifacts/issue-67/after-unique/build.json" \
   --before-check-field errors --after-check-field errors \
+  --before-search-field query --after-search-field query \
   --nodes 60 --scenarios check --pairs 10 --timeout 120 --initial-timeout 600 \
   --evidence "$PWD/.artifacts/issue-67/check60-unique"
 ```

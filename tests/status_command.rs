@@ -304,7 +304,9 @@ fn drain_start_failure_warns_and_keeps_fts() {
     // When: a real product search runs and the drain cannot start.
     let output = repo.invoke(
         &["search"],
-        json!({"query":"needle","limit":10}).to_string().as_bytes(),
+        json!({"queries":["needle"],"limit":10})
+            .to_string()
+            .as_bytes(),
     );
 
     // Then: FTS succeeds with one safe warning and no provider call.
@@ -334,7 +336,9 @@ fn drain_start_failure_is_absent_from_status() {
     let (_outside, canary, _listener) = prepare_failed_drain(&repo);
     let output = repo.invoke(
         &["search"],
-        json!({"query":"needle","limit":10}).to_string().as_bytes(),
+        json!({"queries":["needle"],"limit":10})
+            .to_string()
+            .as_bytes(),
     );
     assert!(output.status.success(), "{output:?}");
 

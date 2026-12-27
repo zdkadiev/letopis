@@ -10,7 +10,7 @@ use support::{
 
 #[test]
 fn empty_and_duplicate_selectors_preserve_literal_ids() {
-    // Given
+    // Given: two notes with different lengths and one source binding.
     let repo = ReadingRepo::new();
     repo.write("code.rs", b"old\n");
     let basis = create_basis(repo.get_root(), &[("code.rs", b"old\n")]);
@@ -18,13 +18,12 @@ fn empty_and_duplicate_selectors_preserve_literal_ids() {
     write_note(&repo, "b.md", None, &[]);
     // Each note has one query token; only a.md has an extra visible source label.
     // BM25 length normalization therefore orders the shorter b.md first.
-    // When / Then
     for filters in [json!({}), json!({"sources":[],"source_revisions":[]})] {
-        // When / Then
+        // When / Then: empty filters preserve the order of the unfiltered search.
         assert_eq!(search_ids(&repo, &filters), ["b.md", "a.md"]);
     }
     assert_eq!(
-        ids(&invoke(&repo, &json!({"query":"needle","limit":10}))["result"]),
+        ids(&invoke(&repo, &json!({"queries":["needle"],"limit":10}))["result"]),
         ["b.md", "a.md"]
     );
     for filters in [
@@ -33,7 +32,7 @@ fn empty_and_duplicate_selectors_preserve_literal_ids() {
         json!({"sources":["unknown.rs","code.rs"]}),
         json!({"source_revisions":[basis.as_str(),basis.as_str()]}),
     ] {
-        // When / Then
+        // When / Then: equivalent restrictions select the same note once.
         assert_eq!(search_ids(&repo, &filters), ["a.md"]);
     }
 }
@@ -198,9 +197,8 @@ fn current_changed_missing_and_invalid_notes_drive_all_recheck_modes() {
 
 #[test]
 fn invalid_filter_shapes_and_addresses_are_invalid_requests() {
-    // Given
+    // Given: a repository and malformed search filters.
     let repo = ReadingRepo::new();
-    // When / Then
     for filters in [
         json!(null),
         json!([]),
@@ -217,20 +215,20 @@ fn invalid_filter_shapes_and_addresses_are_invalid_requests() {
     ] {
         let value = invoke(
             &repo,
-            &json!({"query":"needle","limit":1,"filters":filters}),
+            &json!({"queries":["needle"],"limit":1,"filters":filters}),
         );
-        // When / Then
+        // When / Then: each malformed restriction rejects the request.
         assert_eq!(value["error"]["code"], "invalid_request", "{filters}");
     }
 }
 
 #[test]
 fn every_requested_root_is_validated_even_after_a_matching_tree() {
-    // Given
+    // Given: a valid basis and a missing revision ordered after it.
     let repo = ReadingRepo::new();
     let valid = create_basis(repo.get_root(), &[("code.rs", b"old\n")]);
     let missing = "f".repeat(40);
-    // When / Then
+    // When / Then: verify the second revision is absent and sorts last.
     assert!(valid.as_str() < missing.as_str());
     let mut command = std::process::Command::new("git");
     support::git::isolate_command(&mut command);
@@ -245,7 +243,7 @@ fn every_requested_root_is_validated_even_after_a_matching_tree() {
     );
     write_note(&repo, "note.md", Some(&valid), &["code.rs"]);
     for (query, sources) in [
-        ("", json!([])),
+        ("!!!", json!([])),
         (" * : ", json!([])),
         ("absent", json!([])),
         ("needle", json!(["missing.rs"])),
@@ -253,16 +251,16 @@ fn every_requested_root_is_validated_even_after_a_matching_tree() {
     ] {
         let value = invoke(
             &repo,
-            &json!({"query":query,"limit":1,"filters":{
+            &json!({"queries":[query],"limit":1,"filters":{
             "sources":sources,"source_revisions":[valid.as_str(),missing]}}),
         );
-        // When / Then
+        // When / Then: the missing revision fails even when no candidates are expected.
         assert_eq!(value["error"]["code"], "not_found", "{query:?}");
     }
     let empty = ReadingRepo::new();
     let value = invoke(
         &empty,
-        &json!({"query":"needle","limit":1,"filters":{"source_revisions":[missing]}}),
+        &json!({"queries":["needle"],"limit":1,"filters":{"source_revisions":[missing]}}),
     );
     assert_eq!(value["error"]["code"], "not_found");
 }
@@ -276,7 +274,7 @@ fn eligible_hit_after_excluded_head_fills_limit_one() {
     // When: the source filter excludes the head at limit one.
     let value = invoke(
         &repo,
-        &json!({"query":"needle","limit":1,"filters":{"sources":["code.rs"]}}),
+        &json!({"queries":["needle"],"limit":1,"filters":{"sources":["code.rs"]}}),
     );
     // Then: the only result is the lower hit with the requested source.
     assert_eq!(value["ok"], true);
@@ -292,7 +290,7 @@ fn search_ids(repo: &ReadingRepo, filters: &Value) -> Vec<String> {
 fn search(repo: &ReadingRepo, filters: &Value) -> Value {
     let value = invoke(
         repo,
-        &json!({"query":"needle","limit":10,"filters":filters}),
+        &json!({"queries":["needle"],"limit":10,"filters":filters}),
     );
     assert_eq!(value["ok"], true, "{value}");
     value["result"].clone()

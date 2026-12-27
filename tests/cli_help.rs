@@ -96,6 +96,12 @@ fn help_and_version_work_without_repository_stdin_or_files() {
         assert!(output.stderr.is_empty(), "{args:?}");
         let stdout = String::from_utf8(output.stdout).unwrap();
         assert!(!stdout.is_empty() && !stdout.starts_with('{'), "{args:?}");
+        if args == ["search", "--help"] {
+            assert!(stdout.contains(r#"{"queries":["retry policy","PublishEvent"],"limit":10}"#));
+        }
+        if args == ["--help"] {
+            assert!(stdout.contains(r#"{"queries":["retry"]}"#));
+        }
         if args == ["--version"] {
             assert_eq!(stdout, "letopis 0.6.0\n");
         }

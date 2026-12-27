@@ -78,7 +78,7 @@ struct InspectInput {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SearchInput {
-    query: String,
+    queries: Vec<String>,
     #[serde(default, deserialize_with = "non_null_option_deserialize")]
     limit: Option<u64>,
     #[serde(default, deserialize_with = "non_null_option_deserialize")]
@@ -380,11 +380,13 @@ fn search_request_parse(input: impl Read) -> CommandResult<SearchRequest> {
         .map(search_filters_parse)
         .transpose()?
         .unwrap_or_default();
-    Ok(SearchRequest {
+    let request = SearchRequest {
         filters,
-        query: dto.query,
+        queries: dto.queries,
         limit,
-    })
+    };
+    request.validate_queries()?;
+    Ok(request)
 }
 
 fn positive_limit_parse(value: u64) -> CommandResult<NonZeroUsize> {

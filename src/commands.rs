@@ -423,7 +423,7 @@ fn run_check(
 ///
 /// # Arguments
 ///
-/// * `request` — query, result limit and filters.
+/// * `request` — independent queries, final result limit and filters.
 /// * `directory` — invocation directory from which Git worktree discovery starts.
 /// * `executable` — Letopis executable used for a detached drain.
 /// * `cleanup` — owner of Git write resources shared with cancellation.

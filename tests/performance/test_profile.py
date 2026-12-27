@@ -157,7 +157,7 @@ class ProfileTests(unittest.TestCase):
                 'with gzip.open(out,"wt") as f:json.dump({"threads":[{"samples":{"length":1,"stack":[0]}}]},f)\n'
                 'print("{}")\n')
             sampler.chmod(0o755)
-            scenario = {"repository": root, "argv": ["search"], "stdin": b'{"query":"fixture"}\n'}
+            scenario = {"repository": root, "argv": ["search"], "stdin": b'{"queries":["fixture"]}\n'}
             # When: recording with the installed adapter interface.
             result = record_profile(scenario, {"executable": "/unused", "samply": str(sampler)}, root / "capture")
             # Then: sampler gets the exact request without launching any UI.

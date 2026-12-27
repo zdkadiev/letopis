@@ -109,7 +109,7 @@ fn foreground_cancel_preserves_detached_drain() {
     let barrier_read = GitReadBarrier::new(repo.get_root());
     let mut search = spawn_product(&repo, &["search"], None);
     search.send_input(
-        json!({"query":"DrainSurvivesToken","limit":1})
+        json!({"queries":["DrainSurvivesToken"],"limit":1})
             .to_string()
             .as_bytes(),
     );
@@ -293,7 +293,7 @@ fn publish(repo: &ReadingRepo) -> u64 {
 }
 
 fn assert_search_result(repo: &ReadingRepo, query: &str, revision: u64) {
-    let input = json!({"query": query, "limit": 1}).to_string();
+    let input = json!({"queries":[query], "limit": 1}).to_string();
     let response = get_success(&repo.invoke(&["search"], input.as_bytes()));
     assert_eq!(response["ok"], true);
     assert_eq!(

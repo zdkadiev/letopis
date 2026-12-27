@@ -205,7 +205,7 @@ fn assert_reading_workflow(workflow: &Workflow) {
     assert_eq!(checked, json!({"ok":true,"result":{"problems":[]}}));
     let searched = workflow.invoke_command(
         "search",
-        format!(r#"{{"query":"{CACHE_TOKEN}","limit":5}}"#).as_bytes(),
+        format!(r#"{{"queries":["{CACHE_TOKEN}"],"limit":5}}"#).as_bytes(),
         0,
     );
     let results = searched["result"].as_array().unwrap();
@@ -292,7 +292,7 @@ fn assert_invalid_configuration(workflow: &Workflow) {
     assert_problem_reason(&status, "invalid_embedding_config", true);
     let searched = workflow.invoke_command(
         "search",
-        format!(r#"{{"query":"{CACHE_TOKEN}","limit":5}}"#).as_bytes(),
+        format!(r#"{{"queries":["{CACHE_TOKEN}"],"limit":5}}"#).as_bytes(),
         0,
     );
     assert!(contains_link(&searched, DECISION_ID), "{searched}");
@@ -308,7 +308,7 @@ fn assert_malformed_discovery_preserves_publication(workflow: &Workflow) {
     // When: the actual search command reaches discovery before query inference.
     let response = workflow.invoke_command(
         "search",
-        format!(r#"{{"query":"{CACHE_TOKEN}","limit":5}}"#).as_bytes(),
+        format!(r#"{{"queries":["{CACHE_TOKEN}"],"limit":5}}"#).as_bytes(),
         1,
     );
     // Then: safe failure leaves the prior publication observable and discloses no config.
@@ -332,7 +332,7 @@ fn assert_repaired_configuration(workflow: &Workflow, endpoint: &str) {
     assert_problem_reason(&status, "invalid_embedding_config", false);
     let searched = workflow.invoke_command(
         "search",
-        format!(r#"{{"query":"{CACHE_TOKEN}","limit":5}}"#).as_bytes(),
+        format!(r#"{{"queries":["{CACHE_TOKEN}"],"limit":5}}"#).as_bytes(),
         0,
     );
     assert!(contains_link(&searched, DECISION_ID), "{searched}");

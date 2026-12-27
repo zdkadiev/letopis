@@ -334,7 +334,7 @@ fn prepare_vectors(repo: &ReadingRepo, config: &EmbeddingConfig, dimensions: usi
     );
 }
 fn build_input(basis: &TreeOid) -> Value {
-    json!({"query":"needle absent","limit":10,"filters":{
+    json!({"queries":["needle absent"],"limit":10,"filters":{
         "sources":["code.rs"],"source_revisions":[basis.as_str()],"needs_recheck":false}})
 }
 fn invoke_search(repo: &ReadingRepo, input: &Value) -> Value {

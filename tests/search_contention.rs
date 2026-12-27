@@ -117,7 +117,7 @@ fn run_during_write(
         sender
             .send(searcher.search(&SearchRequest {
                 filters: Default::default(),
-                query: "sqlite".into(),
+                queries: vec!["sqlite".into()],
                 limit: NonZeroUsize::new(5).unwrap(),
             }))
             .unwrap();

@@ -63,10 +63,7 @@ impl DocumentRepo {
         .unwrap();
         storage
             .cache
-            .with_read_tx(|| {
-                Ok::<_, StorageError>(storage.cache.text_index_get_by_any_token(&[text]))
-            })
-            .unwrap()
+            .with_read_tx(|| storage.cache.text_index_get_by_any_token(&[text]))
             .unwrap()
             .into_iter()
             .map(|row| row.id.as_str().to_owned())

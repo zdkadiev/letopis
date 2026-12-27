@@ -294,7 +294,7 @@ fn search_preserves_provider_failure_when_dimensions_recheck_fails() {
         letopis::wire_searcher(&root)
             .unwrap()
             .search(&SearchRequest {
-                query: "needle".into(),
+                queries: vec!["needle".into()],
                 limit: NonZeroUsize::MIN,
                 filters: SearchFilters::default(),
             })

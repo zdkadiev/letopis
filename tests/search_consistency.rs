@@ -332,7 +332,7 @@ fn corrupt_declared_root_releases_read_before_inference_and_allows_new_publicati
         .unwrap()
         .search(&SearchRequest {
             filters: Default::default(),
-            query: "sqlite".into(),
+            queries: vec!["sqlite".into()],
             limit: NonZeroUsize::new(10).unwrap(),
         })
         .unwrap_err();
@@ -368,7 +368,7 @@ impl PausedSearch {
         let worker = thread::spawn(move || {
             wire_searcher(&root).unwrap().search(&SearchRequest {
                 filters: Default::default(),
-                query: "sqlite".into(),
+                queries: vec!["sqlite".into()],
                 limit: NonZeroUsize::new(10).unwrap(),
             })
         });

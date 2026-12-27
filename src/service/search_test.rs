@@ -18,8 +18,10 @@ use crate::{
     storage::open_test_storage as open_storage,
 };
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     num::NonZeroUsize,
+    rc::Rc,
 };
 mockall::mock! {
     Query {}
@@ -937,6 +939,8 @@ mod scoped {
         publications: usize,
         is_publication_rejected: bool,
         calls: Rc<Cell<usize>>,
+        provider_texts: Vec<String>,
+        configuration_reads: usize,
         hook: Option<Box<dyn FnOnce()>>,
     }
     type RecordedSources = Vec<(Option<TreeOid>, BTreeSet<SourceUri>)>;
@@ -965,11 +969,191 @@ mod scoped {
     >;
     struct ScopedFixture {
         reads: Rc<Cell<usize>>,
+        refresh_count: Rc<Cell<usize>>,
         root: tempfile::TempDir,
         config: EmbeddingConfig,
         calls: Rc<Cell<usize>>,
         views: Rc<Cell<usize>>,
         observed: Rc<RefCell<RecordedSources>>,
+    }
+
+    #[test]
+    fn three_third_places_beat_disjoint_heads() {
+        // Given: equal-length documents put x.md third for every term, with disjoint leaders.
+        let fixture = ScopedFixture::new();
+        let storage = open_storage(fixture.root.path());
+        let cache = &storage.cache_storage;
+        cache
+            .with_write_tx(|| {
+                for (path, text) in [
+                    ("a.md", "one pad pad"),
+                    ("b.md", "one pad pad"),
+                    ("c.md", "two pad pad"),
+                    ("d.md", "two pad pad"),
+                    ("e.md", "three pad pad"),
+                    ("f.md", "three pad pad"),
+                    ("x.md", "one two three"),
+                ] {
+                    let id = KnowledgeId::parse(path).unwrap();
+                    cache.nodes_upsert_by_id(&super::build_ranked_node(&id, text.as_bytes()))?;
+                    cache.replace_text(&id, text)?;
+                }
+                Ok::<_, StorageError>(())
+            })
+            .unwrap();
+        let expected = ["x.md", "a.md", "c.md", "e.md", "b.md", "d.md", "f.md"];
+        for limit in [7, 1, 2, 5] {
+            fixture.views.set(0);
+            let mut search = fixture.build_search(None, None);
+            search.embeddings.state = Some(ConfigState::Missing);
+            let request = SearchRequest {
+                queries: vec!["three".into(), "two".into(), "one".into(), "two".into()],
+                limit: NonZeroUsize::new(limit).unwrap(),
+                ..build_request()
+            };
+
+            // When: one search ranks all three independent terms, including a duplicate.
+            let links = search.search(&request).unwrap();
+
+            // Then: each limit selects the same global prefix, with exact ties ordered by identity.
+            let ids: Vec<_> = links.iter().map(|link| link.element_id.as_str()).collect();
+            assert_eq!(ids, expected[..limit]);
+            assert_eq!(fixture.views.get(), 1);
+        }
+    }
+
+    #[test]
+    fn exact_query_duplicates_preserve_original_text() {
+        // Given: decoded duplicates, case and spacing variants, and punctuation in both orders.
+        for body in [
+            r#"["x","\u0078","X"," x ","!!!"]"#,
+            r#"["!!!"," x ","X","x"]"#,
+        ] {
+            let fixture = ScopedFixture::new();
+            let storage = open_storage(fixture.root.path());
+            let cache = &storage.cache_storage;
+            cache
+                .with_write_tx(|| cache.replace_text(&KnowledgeId::parse("a.md").unwrap(), "x"))
+                .unwrap();
+            let mut search = fixture.build_search(None, None);
+            let request = SearchRequest {
+                queries: serde_json::from_str(body).unwrap(),
+                ..build_request()
+            };
+
+            // When: one command runs all distinct texts.
+            let links = search.search(&request).unwrap();
+
+            // Then: only exact duplicates and tokenless texts are skipped in canonical order.
+            assert_eq!(search.embeddings.provider_texts, [" x ", "X", "x"]);
+            assert_eq!(fixture.refresh_count.get(), 1);
+            assert_eq!(search.embeddings.configuration_reads, 1);
+            assert_eq!(fixture.views.get(), 1);
+            assert_eq!(search.embeddings.publications, 1);
+            assert_eq!(links.len(), 1);
+            assert_eq!(links[0].element_id.as_str(), "a.md");
+        }
+    }
+
+    #[test]
+    fn invalid_queries_fail_before_refresh() {
+        // Given: a direct service request with no texts or a blank among valid texts.
+        for queries in [vec![], vec!["query".into(), " \n".into()]] {
+            let fixture = ScopedFixture::new();
+            let mut search = fixture.build_search(None, None);
+            let request = SearchRequest {
+                queries,
+                ..build_request()
+            };
+
+            // When: a caller bypasses transport validation.
+            let error = search.search(&request).unwrap_err();
+
+            // Then: no refresh, read or inference occurs.
+            assert_eq!(error.get_kind(), CommandErrorKind::InvalidRequest);
+            assert_eq!(fixture.refresh_count.get(), 0);
+            assert_eq!(search.embeddings.configuration_reads, 0);
+            assert_eq!(fixture.views.get(), 0);
+            assert_eq!(fixture.calls.get(), 0);
+        }
+    }
+
+    #[test]
+    fn partial_failure_keeps_successful_vectors_and_publishes_once() {
+        // Given: the first text fails and only a later semantic match can find the note.
+        use crate::service::VectorDatabase;
+        let fixture = ScopedFixture::new();
+        let storage = open_storage(fixture.root.path());
+        storage
+            .vector_storage
+            .with_write_tx(&fixture.config.get_identity(), || {
+                storage
+                    .vector_storage
+                    .store_vector(&Sha256::digest(b"query"), &[1.0, 0.0], 2)
+            })
+            .unwrap();
+        let mut search = fixture.build_search(None, None);
+        let failure = QueryError {
+            at: 7,
+            error: "embedding connection failed".into(),
+        };
+        search.embeddings.failure = Some(failure.clone());
+        let request = SearchRequest {
+            queries: vec!["b".into(), "a".into(), "c".into()],
+            ..build_request()
+        };
+
+        // When: successful inference follows the failed attempt.
+        let links = search.search(&request).unwrap();
+
+        // Then: the successful vector contributes and the original failure survives once.
+        assert_eq!(search.embeddings.provider_texts, ["a", "b", "c"]);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].element_id.as_str(), "a.md");
+        assert_eq!(search.embeddings.publications, 1);
+        assert_eq!(search.embeddings.stored, Some(failure));
+    }
+
+    #[test]
+    fn interrupted_search_only_publishes_known_failures() {
+        // Given: the first text reaches a broken text index before the next inference.
+        let previous = QueryError {
+            at: 1,
+            error: "previous".into(),
+        };
+        let failure = QueryError {
+            at: 7,
+            error: "embedding connection failed".into(),
+        };
+        for first_error in [None, Some(failure)] {
+            let fixture = ScopedFixture::new();
+            let mut search = fixture.build_search(None, None);
+            search.embeddings.stored = Some(previous.clone());
+            search.embeddings.failure = first_error.clone();
+            rusqlite::Connection::open(fixture.root.path().join("cache.db"))
+                .unwrap()
+                .execute("drop table text_index", [])
+                .unwrap();
+            let request = SearchRequest {
+                queries: vec!["a".into(), "b".into()],
+                ..build_request()
+            };
+
+            // When: the text lookup aborts the search after one provider attempt.
+            let error = search.search(&request).unwrap_err();
+
+            // Then: incomplete success keeps the previous diagnostic and failure replaces it.
+            assert_eq!(error.get_kind(), CommandErrorKind::InternalError);
+            assert_eq!(search.embeddings.provider_texts, ["a"]);
+            assert_eq!(
+                search.embeddings.publications,
+                usize::from(first_error.is_some())
+            );
+            assert_eq!(
+                search.embeddings.stored,
+                first_error.or_else(|| Some(previous.clone()))
+            );
+        }
     }
 
     #[test]
@@ -1235,6 +1419,7 @@ mod scoped {
             seed_dimension(&storage, &config, 2);
             Self {
                 reads: Rc::new(Cell::new(0)),
+                refresh_count: Rc::new(Cell::new(0)),
                 root,
                 config,
                 calls: Rc::new(Cell::new(0)),
@@ -1266,7 +1451,7 @@ mod scoped {
                     local.file_get_by_path(path)
                 });
             SearchService {
-                refresher: build_noop_refresher(),
+                refresher: build_noop_refresher(self.refresh_count.clone()),
                 cache: Rc::new(ReadOnlyStorage {
                     inner: open_storage(self.root.path()).cache_storage,
                     views: self.views.clone(),
@@ -1279,6 +1464,8 @@ mod scoped {
                     publications: 0,
                     is_publication_rejected: false,
                     calls: self.calls.clone(),
+                    provider_texts: Vec::new(),
+                    configuration_reads: 0,
                     hook,
                 },
                 filesystem,
@@ -1294,6 +1481,7 @@ mod scoped {
 
     impl Embedder for Query {
         fn get_configuration(&mut self) -> EmbeddingResult<ConfigState> {
+            self.configuration_reads += 1;
             Ok(self
                 .state
                 .take()
@@ -1321,7 +1509,8 @@ mod scoped {
             dimensions: Option<NonZeroUsize>,
             texts: &[&str],
         ) -> Result<QueryEmbeddingGroup, QueryEmbeddingGroupError> {
-            assert_eq!(texts, ["query"]);
+            assert_eq!(texts.len(), 1);
+            self.provider_texts.push(texts[0].to_owned());
             assert_eq!(dimensions, NonZeroUsize::new(2));
             assert_eq!(config.get_identity(), self.config.get_identity());
             self.calls.set(self.calls.get() + 1);
@@ -1498,7 +1687,7 @@ mod scoped {
     fn build_request() -> SearchRequest {
         SearchRequest {
             filters: Default::default(),
-            query: "query".into(),
+            queries: vec!["query".into()],
             limit: NonZeroUsize::new(10).unwrap(),
         }
     }
@@ -1653,8 +1842,35 @@ mod filters {
     }
 
     #[test]
+    fn punctuation_only_search_validates_all_revisions_without_matching_or_inference() {
+        // Given: two requested revisions and no tokens, with an unusable text index.
+        let root = tempfile::tempdir().unwrap();
+        let Fixture {
+            mut search,
+            queries,
+            validations,
+            ..
+        } = build_search(root.path(), Candidate::Present, None);
+        rusqlite::Connection::open(root.path().join("cache.db"))
+            .unwrap()
+            .execute("drop table text_index", [])
+            .unwrap();
+        let mut request = build_request("!!!");
+        request.queries.push(" ? ".into());
+        request.filters.source_revisions = BTreeSet::from([parse_tree("1"), parse_tree("f")]);
+
+        // When: the service processes the punctuation-only request.
+        let links = search.search(&request).unwrap();
+
+        // Then: both revisions reach preflight and only configuration is read from the embedder.
+        assert!(links.is_empty());
+        assert_eq!(validations.get(), 1);
+        assert_eq!(queries.get(), 1);
+    }
+
+    #[test]
     fn revision_preflight_precedes_provider_and_candidate_dependent_exits() {
-        // Given
+        // Given: missing, malformed or unreadable revisions and queries with or without matches.
         for (snapshot, command) in [
             (SnapshotErrorKind::NotFound, CommandErrorKind::NotFound),
             (
@@ -1667,7 +1883,7 @@ mod filters {
             ),
         ] {
             for (query, candidate, unmatched) in [
-                ("", Candidate::Present, false),
+                ("!!!", Candidate::Present, false),
                 (" * : ", Candidate::Present, false),
                 ("absent", Candidate::Present, false),
                 ("query", Candidate::Absent, false),
@@ -1690,10 +1906,10 @@ mod filters {
                         .insert(SourceUri::parse("missing.rs").unwrap());
                 }
 
-                // When
+                // When: search validates both revisions before examining candidates.
                 let result = search.search(&request);
 
-                // Then
+                // Then: the original failure remains visible without provider access.
                 assert_eq!(result.unwrap_err().get_kind(), command, "{query:?}");
                 assert_eq!(
                     queries.get(),
@@ -1856,7 +2072,7 @@ mod filters {
         let validations = Rc::new(Cell::new(0));
         let observations = Rc::new(Cell::new(0));
         let search = SearchService {
-            refresher: build_noop_refresher(),
+            refresher: build_noop_refresher(Rc::default()),
             cache: Rc::new(storage.cache_storage),
             embeddings: Query(queries.clone()),
             filesystem: LocalFileSystem::new(root).unwrap(),
@@ -1917,7 +2133,7 @@ mod filters {
     fn build_request(query: &str) -> SearchRequest {
         SearchRequest {
             filters: SearchFilters::default(),
-            query: query.into(),
+            queries: vec![query.into()],
             limit: NonZeroUsize::new(10).unwrap(),
         }
     }
@@ -1934,10 +2150,11 @@ mod filters {
     }
 }
 
-fn build_noop_refresher() -> MockRefresher {
+fn build_noop_refresher(refresh_count: Rc<Cell<usize>>) -> MockRefresher {
     let mut refresher = MockRefresher::new();
     refresher.expect_reindex().times(0);
-    refresher.expect_refresh().returning(|_| {
+    refresher.expect_refresh().returning_st(move |_| {
+        refresh_count.set(refresh_count.get() + 1);
         Ok(RefreshOutcome {
             revision: 1,
             is_published: false,

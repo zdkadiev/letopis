@@ -143,6 +143,8 @@ impl<
 > Searcher for SearchService<D, E, F, M, P, C>
 {
     fn search(&mut self, request: &SearchRequest) -> CommandResult<Vec<SearchLink>> {
+        request.validate_queries()?;
+        let queries = get_unique_queries(&request.queries);
         let limit = request.limit.min(MAX_SEARCH_LIMIT);
         self.refresher
             .refresh(&[])
@@ -161,10 +163,6 @@ impl<
             .with_read_tx(|| {
                 let candidates = CandidateReads { storage_read: read };
                 let captured = candidates.capture_vector_config(&config)?;
-                let tokens = tokenize_query(&request.query);
-                if tokens.is_empty() {
-                    return Ok(Vec::new());
-                }
                 let mut ranking = SearchRanking::new(SearchEligibility {
                     storage_read: read,
                     filters: &request.filters,
@@ -175,17 +173,20 @@ impl<
                     },
                     comparisons: RevisionComparisons::new(&self.provenance),
                 });
-                let embedding = query.get_query_embedding(captured, &request.query)?;
-                let text_matches = read
-                    .text_index_get_by_any_token(&tokens)
-                    .map_err(map_error_to_search_command_error)?;
-                ranking.add_text_matches(text_matches)?;
-                ranking.add_vector_matches(query.get_vector_matches(embedding)?)?;
+                for text in &queries {
+                    let embedding = query.get_query_embedding(captured, text)?;
+                    let tokens = tokenize_query(text);
+                    let text_matches = read
+                        .text_index_get_by_any_token(&tokens)
+                        .map_err(map_error_to_search_command_error)?;
+                    ranking.add_text_matches(text_matches)?;
+                    ranking.add_vector_matches(query.get_vector_matches(embedding)?)?;
+                }
                 ranking.into_links(limit)
             })
             .map_err(map_transaction_error_to_search_command_error);
         match config {
-            ConfigState::Ready(config) => query.finish_search(&config, 1, result),
+            ConfigState::Ready(config) => query.finish_search(&config, queries.len(), result),
             _ => result,
         }
     }
@@ -718,6 +719,17 @@ impl fmt::Debug for RevisionComparisons<'_> {
         f.debug_struct("RevisionComparisons")
             .finish_non_exhaustive()
     }
+}
+
+fn get_unique_queries(queries: &[String]) -> Vec<&str> {
+    let mut texts: Vec<_> = queries
+        .iter()
+        .map(String::as_str)
+        .filter(|text| text.chars().any(char::is_alphanumeric))
+        .collect();
+    texts.sort_unstable();
+    texts.dedup();
+    texts
 }
 
 fn tokenize_query(query: &str) -> Vec<&str> {

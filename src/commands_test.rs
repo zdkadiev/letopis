@@ -85,7 +85,7 @@ mod construction_tests {
         // When: a command executes from a subdirectory.
         run_command(
             "search",
-            r#"{"query":"fixture","limit":10}"#,
+            r#"{"queries":["fixture"],"limit":10}"#,
             repo.get_subdir(),
         );
         // Then: all collaborators share exactly one library discovery.
@@ -93,7 +93,7 @@ mod construction_tests {
         // When: an independent invocation executes the same command.
         run_command(
             "search",
-            r#"{"query":"fixture","limit":10}"#,
+            r#"{"queries":["fixture"],"limit":10}"#,
             repo.get_subdir(),
         );
         // Then: the new command opens fresh state instead of sharing a global cache.

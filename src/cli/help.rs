@@ -40,7 +40,7 @@ pub(super) const COMMANDS: [CommandHelp; 9] = [
         summary: "search knowledge, returning links without text",
         flags: &[],
         details: SEARCH_DETAILS,
-        example: r#"{"query":"cache","limit":10}"#,
+        example: r#"{"queries":["retry policy","PublishEvent"],"limit":10}"#,
     },
     CommandHelp {
         name: "traverse",
@@ -139,7 +139,7 @@ Result:
 "#;
 
 const SEARCH_DETAILS: &str = r#"Input (JSON object):
-  query    required string
+  queries  required non-empty array of nonblank strings
   limit    optional integer >= 1; default 100, values above 100 use 100
   filters  optional object:
     needs_recheck     true: only results with flags; false: only without
@@ -147,9 +147,14 @@ const SEARCH_DETAILS: &str = r#"Input (JSON object):
                       an http(s) URL
     source_revisions  array of full Git tree OIDs
 
+  Each distinct string contributes once. Strings without letters or numbers
+  are skipped. A model failure drops only that string's semantic matches.
+  Filters apply before ranking. One limit covers all results without quotas.
+
 Result: array of links
-  {"element_id", "path", "lines"?, "revision", "flags"}
+  {"element_id", "path", "lines", "revision", "flags"}
   flags: stale, source_changed, source_not_found
+  Read the returned paths and line ranges for evidence.
   Metadata only, never file text. An empty result is not proof of absence.
 "#;
 
@@ -224,7 +229,7 @@ Input and output:
   embedding_failed, internal_error, cancelled.
 
 Examples:
-  printf '%s\n' '{"query":"cache","limit":10}' | letopis search
+  printf '%s\n' '{"queries":["retry"]}' | letopis search
   printf '%s\n' '{}' | letopis check
   letopis traverse --help
 "#;
