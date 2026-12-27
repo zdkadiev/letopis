@@ -2973,12 +2973,10 @@ mod parse_reuse {
 mod query_workers {
     use super::super::{QueryExecutor, QueryModel};
     use super::{build_config, build_ranked_node, open_storage, seed_dimension};
-    use crate::domain::KnowledgeId;
+    use crate::domain::{KnowledgeId, Sha256};
     use crate::service::{
-        CacheDatabase, GraphRead, QueryOutcome, StorageError, StorageRead, TransactionError,
-        test_utils::{
-            build_query_reader, delegate_cache_reads, delegate_cache_writes, delegate_graph_reads,
-        },
+        CacheDatabase, QueryOutcome, StorageError, StorageResult, TextMatch, TransactionError,
+        VectorMatch, VectorOutcome, test_utils::build_query_reader,
     };
     use crate::storage::CacheStorage;
     use std::{
@@ -3067,38 +3065,32 @@ mod query_workers {
         finished: Sender<()>,
     }
 
-    impl StorageRead for QueryReader {
-        delegate_cache_reads!();
-    }
-
-    impl GraphRead for QueryReader {
-        delegate_graph_reads!();
-    }
-
-    impl CacheDatabase for QueryReader {
-        delegate_cache_writes!();
-
-        fn with_status_read_tx<T, E, F>(&self, _: F) -> Result<Option<T>, TransactionError<E>>
-        where
-            F: FnOnce() -> Result<T, E>,
-        {
-            panic!("unexpected status read")
-        }
-
+    impl crate::service::SearchReader for QueryReader {
         fn with_read_tx<T, E, F>(&self, operation: F) -> Result<T, TransactionError<E>>
         where
             F: FnOnce() -> Result<T, E>,
         {
-            let result = self.inner.with_read_tx(operation)?;
+            let result = CacheDatabase::with_read_tx(&self.inner, operation)?;
             self.finished.send(()).unwrap();
             Ok(result)
         }
 
-        fn with_write_tx<T, E, F>(&self, _: F) -> Result<T, TransactionError<E>>
-        where
-            F: FnOnce() -> Result<T, E>,
-        {
-            panic!("unexpected write")
+        fn project_get_by_id(&self) -> StorageResult<u64> {
+            self.inner.project_get_by_id()
+        }
+
+        fn text_index_get_by_any_token(&self, tokens: &[&str]) -> StorageResult<Vec<TextMatch>> {
+            self.inner.text_index_get_by_any_token(tokens)
+        }
+
+        fn vector_index_get_by_vector(
+            &self,
+            expected: &Sha256,
+            query: &[f32],
+            dimensions: usize,
+        ) -> StorageResult<VectorOutcome<Vec<VectorMatch>>> {
+            self.inner
+                .vector_index_get_by_vector(expected, query, dimensions)
         }
     }
 }

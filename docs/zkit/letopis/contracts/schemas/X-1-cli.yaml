@@ -1213,7 +1213,7 @@
         "$ref": "#/$defs/Failure"
       },
       "x-idempotency": "natural",
-      "description": "Filter complete text and semantic rankings for every distinct query in one read. Sum weighted reciprocal ranks and apply the limit once, without per-query quotas. A provider failure drops only that query’s semantic ranking.",
+      "description": "Read each distinct query in its own transaction against the same knowledge revision. Filter complete text and semantic rankings. Sum weighted reciprocal ranks and apply the limit once, without per-query quotas. A provider failure drops only that query’s semantic ranking.",
       "stdout": "one JSON",
       "exit": {
         "success": 0,

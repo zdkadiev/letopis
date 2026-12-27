@@ -55,17 +55,6 @@ impl<
         }
     }
 
-    fn get_drain(&self) -> EmbeddingDrainService<'_, C, V, F, P> {
-        EmbeddingDrainService {
-            vector_database: &self.vector_database,
-            cache: &self.cache,
-            file_reader: &self.file_reader,
-            markdown: &self.markdown,
-            inference: &self.inference,
-            clock: self.clock.as_ref(),
-        }
-    }
-
     fn is_query_model_current(&self, config: &EmbeddingConfig) -> EmbeddingResult<bool> {
         self.verify_query_scope()?;
         if self.inference.validate_configuration(config).is_err() {
@@ -239,7 +228,15 @@ impl<
     fn drain(&mut self) -> EmbeddingResult<DrainOutcome> {
         self.verify_drain_scope()?;
         match self.prepare_model()? {
-            ConfigState::Ready(config) => self.get_drain().drain(&config),
+            ConfigState::Ready(config) => EmbeddingDrainService::new(
+                self.cache.as_ref(),
+                self.vector_database.as_ref(),
+                &self.file_reader,
+                &self.markdown,
+                self.inference.as_ref(),
+                self.clock.as_ref(),
+            )
+            .drain(&config),
             ConfigState::Changed => Ok(DrainOutcome::ConfigChanged),
             ConfigState::Missing | ConfigState::Invalid(_) | ConfigState::Disabled => {
                 Ok(DrainOutcome::Unavailable)

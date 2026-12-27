@@ -153,27 +153,55 @@ struct CandidateMetadata {
 /// Each task owns its read transaction. Eligibility and link construction share the main read.
 pub(crate) struct SearchService<D, E, F, M, P, C, R = C> {
     /// Opens an independent read connection for one query.
-    pub(crate) open_reader: Box<dyn Fn() -> StorageResult<R>>,
+    open_reader: Box<dyn Fn() -> StorageResult<R>>,
     /// Invocation flag checked once at each query group boundary.
-    pub(crate) is_cancelled: Arc<AtomicBool>,
+    is_cancelled: Arc<AtomicBool>,
     /// Canonical document publication before pinning.
-    pub(crate) refresher: D,
+    refresher: D,
     /// Metadata and source bindings used for all filters and returned links.
-    pub(crate) cache: Rc<C>,
+    cache: Rc<C>,
     /// Prepares model calls and publishes one guarded diagnostic after the reads close.
-    pub(crate) embeddings: E,
+    embeddings: E,
     /// Confined live knowledge observations.
-    pub(crate) filesystem: F,
+    filesystem: F,
     /// Shared whole-file knowledge codec.
-    pub(crate) markdown: M,
+    markdown: M,
     /// Read-only observations and comparisons of candidate source bindings.
-    pub(crate) provenance: P,
+    provenance: P,
 }
 
 /// Results demanded by one eligibility computation, after requested-root validation.
 struct RevisionComparisons<'a> {
     provenance: &'a dyn SourceProvenance,
     results: BTreeMap<(Option<TreeOid>, SourceUri, TreeOid), SourceRevisionComparison>,
+}
+
+impl<D, E, F, M, P, C, R> SearchService<D, E, F, M, P, C, R> {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The composition root supplies independent dependencies without a parameter wrapper"
+    )]
+    pub(crate) fn new(
+        open_reader: Box<dyn Fn() -> StorageResult<R>>,
+        is_cancelled: Arc<AtomicBool>,
+        refresher: D,
+        cache: Rc<C>,
+        embeddings: E,
+        filesystem: F,
+        markdown: M,
+        provenance: P,
+    ) -> Self {
+        Self {
+            open_reader,
+            is_cancelled,
+            refresher,
+            cache,
+            embeddings,
+            filesystem,
+            markdown,
+            provenance,
+        }
+    }
 }
 
 impl<D, E, F, M, P, C, R> fmt::Debug for SearchService<D, E, F, M, P, C, R> {
@@ -191,7 +219,7 @@ impl<
     M: MarkdownCodec,
     P: SourceProvenance,
     C: CacheDatabase,
-    R: CacheDatabase + Send + 'static,
+    R: super::SearchReader + 'static,
 > Searcher for SearchService<D, E, F, M, P, C, R>
 {
     fn search(&mut self, request: &SearchRequest) -> CommandResult<Vec<SearchLink>> {
@@ -777,7 +805,7 @@ impl VectorConfig<'_> {
     }
 }
 
-impl<R: CacheDatabase + Send + 'static> QueryExecutor<R> {
+impl<R: super::SearchReader + 'static> QueryExecutor<R> {
     fn new(
         open_reader: &dyn Fn() -> StorageResult<R>,
         storage_read: &dyn StorageRead,
@@ -831,7 +859,7 @@ impl<R: CacheDatabase + Send + 'static> QueryExecutor<R> {
     }
 }
 
-impl<R: CacheDatabase> SearchQuery<R> {
+impl<R: super::SearchReader> SearchQuery<R> {
     /// Pins both channels before inference and returns the reader after closing its transaction.
     ///
     /// The caller can still publish a provider failure if the later text lookup failed.

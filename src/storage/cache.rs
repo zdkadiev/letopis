@@ -699,6 +699,32 @@ impl StorageRead for CacheStorage {
     }
 }
 
+impl crate::service::SearchReader for CacheStorage {
+    fn with_read_tx<T, E, F>(&self, operation: F) -> Result<T, TransactionError<E>>
+    where
+        F: FnOnce() -> Result<T, E>,
+    {
+        CacheDatabase::with_read_tx(self, operation)
+    }
+
+    fn project_get_by_id(&self) -> StorageResult<u64> {
+        StorageRead::project_get_by_id(self)
+    }
+
+    fn text_index_get_by_any_token(&self, tokens: &[&str]) -> StorageResult<Vec<TextMatch>> {
+        StorageRead::text_index_get_by_any_token(self, tokens)
+    }
+
+    fn vector_index_get_by_vector(
+        &self,
+        expected: &Sha256,
+        query: &[f32],
+        dimensions: usize,
+    ) -> StorageResult<VectorOutcome<Vec<VectorMatch>>> {
+        StorageRead::vector_index_get_by_vector(self, expected, query, dimensions)
+    }
+}
+
 impl GraphRead for CacheStorage {
     fn nodes_get_by_uri(&self, uri: &ElementAddress) -> StorageResult<Option<GraphNodeRef>> {
         let db = self.get_connection()?;

@@ -286,22 +286,22 @@ fn wire_traverser_with_repository(git: GitRepository) -> ServiceResult<impl Trav
             .map_err(map_error_to_service_embedding_error)?,
     )
     .map_err(map_error_to_service_embedding_error)?;
-    Ok(TraversalService {
-        cache: Rc::clone(&cache),
+    Ok(TraversalService::new(
+        Rc::clone(&cache),
         filesystem,
-        refresher: Box::new(refresher),
-        embeddings: Box::new(embeddings),
-        markdown: Box::new(MarkdownParser::new()),
-        sources: Box::new(
+        Box::new(refresher),
+        Box::new(embeddings),
+        Box::new(MarkdownParser::new()),
+        Box::new(
             wire_source_reader(git.worktree_root_get(), Rc::clone(&cache))
                 .map_err(map_error_to_service_traversal_error)?,
         ),
-        provenance: Box::new(
+        Box::new(
             wire_source_provenance_with_repository(git)
                 .map_err(map_error_to_service_traversal_error)?,
         ),
-        graph: Box::new(GraphService::new(cache)),
-    })
+        Box::new(GraphService::new(cache)),
+    ))
 }
 
 /// Builds a source reader for the caller's already selected Git root.
@@ -517,17 +517,16 @@ fn wire_searcher_with_repository(
         LocalFileSystem::new(git.worktree_root_get()).map_err(map_error_to_service_search_error)?,
     )
     .map_err(map_error_to_service_embedding_error)?;
-    Ok(SearchService {
-        open_reader: Box::new(move || open_search_reader(&service_directory, &directory)),
+    Ok(SearchService::new(
+        Box::new(move || open_search_reader(&service_directory, &directory)),
         is_cancelled,
         refresher,
         cache,
         embeddings,
         filesystem,
-        markdown: MarkdownParser::new(),
-        provenance: wire_source_provenance_with_repository(git)
-            .map_err(map_error_to_service_search_error)?,
-    })
+        MarkdownParser::new(),
+        wire_source_provenance_with_repository(git).map_err(map_error_to_service_search_error)?,
+    ))
 }
 
 /// Builds an inspector for knowledge and source metadata in the repository

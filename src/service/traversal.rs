@@ -17,21 +17,21 @@ use std::{collections::BTreeSet, fmt, num::NonZeroUsize, rc::Rc};
 /// Collaborators are independently owned; readiness cannot write through the pinned read view.
 pub(crate) struct TraversalService<F, C> {
     /// Exclusive owner of the scoped graph/metadata read capability.
-    pub(crate) cache: Rc<C>,
+    cache: Rc<C>,
     /// Confined live knowledge observations.
-    pub(crate) filesystem: F,
+    filesystem: F,
     /// Canonical publication before readiness and pinning.
-    pub(crate) refresher: Box<dyn Refresher>,
+    refresher: Box<dyn Refresher>,
     /// Independent configuration readiness/reset owner; no inference is requested.
-    pub(crate) embeddings: Box<dyn EmbeddingReadiness>,
+    embeddings: Box<dyn EmbeddingReadiness>,
     /// Shared whole-file knowledge parser.
-    pub(crate) markdown: Box<dyn MarkdownCodec>,
+    markdown: Box<dyn MarkdownCodec>,
     /// Live source observations constrained by the same read view.
-    pub(crate) sources: Box<dyn SourceReader>,
+    sources: Box<dyn SourceReader>,
     /// Read-only pagewise source comparisons and basis validation.
-    pub(crate) provenance: Box<dyn SourceProvenance>,
+    provenance: Box<dyn SourceProvenance>,
     /// Injected incremental graph algorithm without complete metadata access.
-    pub(crate) graph: Box<dyn GraphWalk>,
+    graph: Box<dyn GraphWalk>,
 }
 
 struct LinkObservations<'a, F, C> {
@@ -40,6 +40,34 @@ struct LinkObservations<'a, F, C> {
     markdown: &'a dyn MarkdownCodec,
     sources: &'a dyn SourceReader,
     provenance: &'a dyn SourceProvenance,
+}
+
+impl<F, C> TraversalService<F, C> {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The composition root supplies independent dependencies without a parameter wrapper"
+    )]
+    pub(crate) fn new(
+        cache: Rc<C>,
+        filesystem: F,
+        refresher: Box<dyn Refresher>,
+        embeddings: Box<dyn EmbeddingReadiness>,
+        markdown: Box<dyn MarkdownCodec>,
+        sources: Box<dyn SourceReader>,
+        provenance: Box<dyn SourceProvenance>,
+        graph: Box<dyn GraphWalk>,
+    ) -> Self {
+        Self {
+            cache,
+            filesystem,
+            refresher,
+            embeddings,
+            markdown,
+            sources,
+            provenance,
+            graph,
+        }
+    }
 }
 
 impl<F: FileReader, C: CacheDatabase> Traverser for TraversalService<F, C> {

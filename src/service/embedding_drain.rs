@@ -15,17 +15,35 @@ const RETRY_DELAY: Duration = Duration::from_secs(1);
 
 /// Processes document embeddings under the exclusive drain lock.
 pub(super) struct EmbeddingDrainService<'a, C, V, F, P> {
-    pub(super) vector_database: &'a V,
-    pub(super) cache: &'a C,
-    pub(super) file_reader: &'a F,
-    pub(super) markdown: &'a dyn MarkdownCodec,
-    pub(super) inference: &'a EmbeddingService<P>,
-    pub(super) clock: &'a dyn Clock,
+    vector_database: &'a V,
+    cache: &'a C,
+    file_reader: &'a F,
+    markdown: &'a dyn MarkdownCodec,
+    inference: &'a EmbeddingService<P>,
+    clock: &'a dyn Clock,
 }
 
-impl<C: CacheDatabase, V: VectorDatabase, F: FileReader + FileLocker, P: EmbeddingProvider>
-    EmbeddingDrainService<'_, C, V, F, P>
+impl<'a, C: CacheDatabase, V: VectorDatabase, F: FileReader + FileLocker, P: EmbeddingProvider>
+    EmbeddingDrainService<'a, C, V, F, P>
 {
+    pub(super) fn new(
+        cache: &'a C,
+        vector_database: &'a V,
+        file_reader: &'a F,
+        markdown: &'a dyn MarkdownCodec,
+        inference: &'a EmbeddingService<P>,
+        clock: &'a dyn Clock,
+    ) -> Self {
+        Self {
+            cache,
+            vector_database,
+            file_reader,
+            markdown,
+            inference,
+            clock,
+        }
+    }
+
     pub(super) fn drain(&self, config: &EmbeddingConfig) -> EmbeddingResult<DrainOutcome> {
         let Some(_guard) = self
             .file_reader
@@ -151,7 +169,7 @@ impl<C: CacheDatabase, V: VectorDatabase, F: FileReader + FileLocker, P: Embeddi
         }
     }
 
-    pub(super) fn reserve(
+    fn reserve(
         &self,
         config: &EmbeddingConfig,
         search_hash: &Sha256,
@@ -255,3 +273,7 @@ fn map_storage_error_to_embedding_invalid_response_error(cause: StorageError) ->
         EmbeddingError::new_with_cause(EmbeddingErrorKind::InternalError, cause)
     }
 }
+
+#[cfg(test)]
+#[path = "embedding_drain_test.rs"]
+mod tests;

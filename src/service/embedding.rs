@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 /// Computes one validated vector for a query or a document without touching storage.
 #[derive(Debug)]
 pub(crate) struct EmbeddingService<P> {
-    pub(super) provider: P,
+    provider: P,
 }
 
 impl<P: EmbeddingProvider> EmbeddingService<P> {

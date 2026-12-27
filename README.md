@@ -252,6 +252,8 @@ Input:
 
 Send one or more independent search strings in `queries`. For one string, use `{"queries":["retry"]}`. An empty array, a blank string or the old `query` field makes the request invalid. Exact duplicates count once after JSON decoding. Case and whitespace differences are preserved. There is no separate limit on the number of strings.
 
+**Rust API migration.** Replace `SearchRequest.query` with `SearchRequest.queries` (a `Vec<String>`). Implementors of `Embedder` must provide `embed_query_group` and `publish_query_result` so that inference and diagnostic publication can run separately. Remove the `limit` argument from calls and implementations of `StorageRead::text_index_get_by_any_token` and `StorageRead::vector_index_get_by_vector`. Both methods return complete rankings.
+
 Full-text search matches **any** Unicode letter or number token. For example, `retry budget` can find a note containing only `retry`. Punctuation separates words. Words such as `AND`, `OR` and `NEAR` are literal. A string without tokens skips both matching and inference. If the model fails for one string, its text matches and the semantic results for other strings still count. Check `status` for the latest model failure.
 
 Search refreshes the index once. Up to two tasks each read their own full-text and semantic matches. A later task can use vectors added by the background indexer. If a task sees a different knowledge revision, the command returns an error so that links from different revisions cannot be mixed.

@@ -33,9 +33,9 @@ use std::{
 
 /// Shared cancellation state for one foreground invocation.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct CommandCancellation {
+struct CommandCancellation {
     /// Git resources released after the cancellation response.
-    pub(crate) cleanup: Arc<GitWriteCleanup>,
+    cleanup: Arc<GitWriteCleanup>,
     is_cancelled: Arc<AtomicBool>,
 }
 
@@ -152,7 +152,7 @@ where
 ///
 /// # Errors
 /// Reports failure to register or start the signal listener.
-pub(crate) fn install_foreground_listener<F>(
+fn install_foreground_listener<F>(
     args: &[OsString],
     writer: &Arc<ResponseWriter>,
     cancellation: CommandCancellation,
@@ -552,6 +552,9 @@ fn map_document_error_to_command_error(cause: DocumentError) -> CommandError {
     };
     CommandError::new_with_cause(kind, "cannot rebuild corpus index", cause)
 }
+
+#[cfg(test)]
+pub(crate) use tests::install_cleanup_test_listener;
 
 #[cfg(test)]
 #[path = "commands_test.rs"]

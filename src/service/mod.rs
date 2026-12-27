@@ -1549,17 +1549,43 @@ pub trait Embedder {
     ) -> EmbeddingResult<VectorOutcome<()>>;
 }
 
+/// A query worker can pin its revision and read both complete rankings.
+/// The caller keeps all write, graph and publication capabilities.
+pub(crate) trait SearchReader: Send {
+    /// Pins the knowledge revision and vector identity for one query using [`CacheDatabase::with_read_tx`].
+    fn with_read_tx<T, E, F>(&self, operation: F) -> Result<T, TransactionError<E>>
+    where
+        F: FnOnce() -> Result<T, E>;
+
+    /// Reads the pinned revision as specified by [`StorageRead::project_get_by_id`].
+    fn project_get_by_id(&self) -> StorageResult<u64>;
+
+    /// Reads all text matches as specified by [`StorageRead::text_index_get_by_any_token`].
+    fn text_index_get_by_any_token(&self, tokens: &[&str]) -> StorageResult<Vec<TextMatch>>;
+
+    /// Reads all vector matches as specified by [`StorageRead::vector_index_get_by_vector`].
+    fn vector_index_get_by_vector(
+        &self,
+        expected: &Sha256,
+        query: &[f32],
+        dimensions: usize,
+    ) -> StorageResult<VectorOutcome<Vec<VectorMatch>>>;
+}
+
 /// Resolves the active model before a search or traversal pins its cache read.
 pub(crate) trait EmbeddingReadiness {
+    /// Resolves configuration and prepares the matching vector index before the read begins.
     fn prepare_model(&mut self) -> EmbeddingResult<ConfigState>;
 }
 
 /// Only the query operations needed by search.
 pub(crate) trait SearchEmbeddings: EmbeddingReadiness {
+    /// Limits concurrent query tasks, including tasks that use only text search.
     fn get_query_parallelism(&self) -> NonZeroUsize {
         NonZeroUsize::MIN
     }
 
+    /// Publishes one guarded diagnostic under the [`Embedder::publish_query_result`] contract.
     fn publish_query_result(
         &mut self,
         identity: &Sha256,

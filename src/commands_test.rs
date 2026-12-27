@@ -458,3 +458,20 @@ impl io::Read for PanicOnRead {
         panic!("request body must not be read");
     }
 }
+
+pub(crate) fn install_cleanup_test_listener(
+    cleanup: Arc<super::GitWriteCleanup>,
+) -> super::SigintListener {
+    let cancellation = super::CommandCancellation {
+        cleanup,
+        ..Default::default()
+    };
+    super::install_foreground_listener(
+        &["check".into()],
+        &Arc::new(super::ResponseWriter::default()),
+        cancellation,
+        super::SigintListener::signal_listener_install,
+    )
+    .unwrap()
+    .unwrap()
+}
