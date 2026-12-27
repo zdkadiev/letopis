@@ -1,7 +1,7 @@
 # Performance measurements and bottlenecks
 
 ## Check and status before historical range reuse {#check-status}
-<!-- letopis: {"created_at":1794000000,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
+<!-- letopis: {"created_at":1794000000,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
 
 On 2026-11-06, check and status on the synthetic 100k corpus were sampled
 after tree-validation reuse. Historical snapshot hashing accounted for 66.11%
@@ -31,7 +31,7 @@ and failure-order constraints.
 [Issue 108 measurements](#historical-range-reuse-2026-11-10 "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#historical-range-reuse-2026-11-10")
 
 ## Search bottlenecks {#search}
-<!-- letopis: {"created_at":1794000000,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
+<!-- letopis: {"created_at":1794000000,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
 
 For the 2026-11-07 bounded hybrid search on 100k elements, Samply observed
 3,323 usable stacks and 1.537790 s CPU. Document refresh accounted for 44.846%,
@@ -195,7 +195,7 @@ Raw captures and receipts are local ignored artifacts under
 [Earlier check and status findings](performance-bottlenecks.md#check-status "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#check-status")
 
 ## Historical range reuse after issue 108 {#historical-range-reuse-2026-11-10}
-<!-- letopis: {"created_at":1794274714,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
+<!-- letopis: {"created_at":1794274714,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
 
 The issue 108 candidate `557d8ef` was measured on synthetic embeddings-disabled
 shared-source corpora. Three alternating pairs measured check/status medians
@@ -229,7 +229,7 @@ and different paths/tree shape, so its success does not erase that limitation.
 [Measured results](../../docs/zkit/letopis/checks/issue-108/report.md#L1-L77 "letopis:type=external;path=docs/zkit/letopis/checks/issue-108/report.md#L1-L77")
 [Batch provenance](../../src/service/provenance.rs "letopis:type=external;path=src/service/provenance.rs")
 [Diagnostic batch size](../../src/service/mod.rs#L26-L26 "letopis:type=external;path=src/service/mod.rs#L26-L26")
-[Batch ownership](../../src/service/utils.rs#L374-L399 "letopis:type=external;path=src/service/utils.rs#L374-L399")
+[Batch ownership](../../src/service/utils.rs#L377-L402 "letopis:type=external;path=src/service/utils.rs#L377-L402")
 [Earlier findings](performance-bottlenecks.md#check-status "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#check-status")
 
 ## November 17 profiling method and build identity {#profiling-method-2026-11-17}
@@ -380,7 +380,7 @@ cold/warm equivalence, tail-percentile estimates or production capacity limits.
 [Publication hypothesis](#graph-publication-2026-11-17 "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#graph-publication-2026-11-17")
 
 ## Remaining status and check bottleneck at 100k {#check-status-2026-11-17}
-<!-- letopis: {"created_at":1794952486,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
+<!-- letopis: {"created_at":1794952486,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
 
 At the measured 0.3.1 revision, status/check consumed approximately ten
 CPU-seconds and 370 MiB RSS at 100k, not merely ten seconds waiting on disk.
@@ -420,8 +420,8 @@ later addressed this path; current results are in
 remain the pre-optimization baseline.
 
 [CPU findings](../../docs/research/Letopis%20comprehensive%20performance%20profiling.md#sampled-bottlenecks-and-code-locations "letopis:type=external;path=docs/research/Letopis comprehensive performance profiling.md")
-[Shared diagnostics](../../src/service/utils.rs#L354-L422 "letopis:type=external;path=src/service/utils.rs#L354-L422")
-[Provenance contract](../../src/service/mod.rs#L724-L787 "letopis:type=external;path=src/service/mod.rs#L724-L787")
+[Shared diagnostics](../../src/service/utils.rs#L357-L425 "letopis:type=external;path=src/service/utils.rs#L357-L425")
+[Provenance contract](../../src/service/mod.rs#L727-L790 "letopis:type=external;path=src/service/mod.rs#L727-L790")
 [Confined capture](../../src/filesystem/local.rs#L560-L704 "letopis:type=external;path=src/filesystem/local.rs#L560-L704")
 [Root identity check](../../src/filesystem/local.rs#L1223-L1232 "letopis:type=external;path=src/filesystem/local.rs#L1223-L1232")
 [Prior historical reuse](#historical-range-reuse-2026-11-10 "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#historical-range-reuse-2026-11-10")

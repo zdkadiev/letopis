@@ -1,7 +1,7 @@
 # Markdown indexing
 
 ## Discovery and candidate selection {#discovery}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
 
 Marked Markdown in the Git worktree is the authored knowledge; SQLite is its
 searchable projection. `GitWorktreeListing::worktree_paths_get_by_ignore_mode_and_ignore_bytes`

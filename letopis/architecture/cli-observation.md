@@ -68,7 +68,7 @@ internal error instead of reporting the newer, unaudited revision as checked.
 [CLI check contract](../../src/cli/help.rs "letopis:type=external;path=src/cli/help.rs")
 
 ## Check findings {#check-findings}
-<!-- letopis: {"created_at":1793816837,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
+<!-- letopis: {"created_at":1793816837,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
 `check` joins findings from two observers over the same pinned read view. Graph
 diagnostics report a file whose latest parse failed (`invalid_markup`, or a
 classified parser diagnostic), a knowledge link whose target is absent

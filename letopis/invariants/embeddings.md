@@ -1,0 +1,98 @@
+# Инварианты embeddings
+
+## Вектор запроса не расходует попытки документа {#transient}
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+
+На одну уникальную строку с токенами при доступной модели выполняется
+одна попытка вычисления. Её вектор существует только в текущем поиске.
+Для запроса нельзя резервировать попытку документа или сохранять его
+вектор в индексе знаний. Диагностика модели хранится отдельно.
+
+**Пример.** Тест `query_failure_is_single_attempt_without_document_reservation_or_vector`
+задаёт три повтора для документов. После ошибки запроса сервер получил
+ровно один вызов, а у документа нет сохранённого вектора и записи о попытке.
+При успешном одиночном запросе старая ошибка очищается без записи вектора.
+
+**Контрпример.** Отправка запроса через механизм повторов `drain`
+увеличивает задержку и расходует бюджет фоновой обработки. Проверяй
+число HTTP-вызовов и состояние хранилища, даже если итоговая выдача верна.
+
+[Успех и отказ при запросе](../../tests/embedding_service.rs#L667-L723 "letopis:type=external;path=tests/embedding_service.rs#L667-L723")
+
+[Разделение ответственности](../design/design-rules.md#srp "letopis:type=related_to;path=letopis/design/design-rules.md#srp")
+
+[Фоновая работа](embeddings.md#drain "letopis:type=related_to;path=letopis/invariants/embeddings.md#drain")
+
+## Сбой одной строки и общая диагностика поиска {#diagnostics}
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+
+Ошибка провайдера оставляет текстовые совпадения текущей строки и успешные
+семантические каналы остальных строк. После закрытия чтений поиск обновляет
+`query_error` максимум один раз. Среди ошибок выбирается последняя по
+каноническому порядку строк с её фактическим временем.
+
+**Пример.** Строка B завершилась с тайм-аутом в секунду 41. Строка A
+завершилась с ошибкой соединения в секунду 42. Если в порядке обработки
+A предшествует B, диагностикой остаётся тайм-аут B с временем 41.
+
+**Контрпример.** Если каждый поток обновляет `query_error`, поздний успех
+стирает чужую ошибку, а два сбоя соревнуются за последнюю запись в БД.
+Очистить старую ошибку можно после успешного завершения всех ожидаемых
+попыток. Поиск без попыток её сохраняет.
+
+[Обратный порядок завершения](../../src/service/embedding_index_test.rs#L237-L275 "letopis:type=external;path=src/service/embedding_index_test.rs#L237-L275")
+
+[Успех следующей группы](../../tests/search_filter_fallback.rs#L18-L42 "letopis:type=external;path=tests/search_filter_fallback.rs#L18-L42")
+
+[Публикация после чтений](../../src/service/search.rs#L743-L765 "letopis:type=external;path=src/service/search.rs#L743-L765")
+
+[Смена модели](embeddings.md#model-identity "letopis:type=related_to;path=letopis/invariants/embeddings.md#model-identity")
+
+[Поведение запроса](../architecture/embedding-execution.md#service "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#service")
+
+## Смена модели не должна смешивать векторы и диагностику {#model-identity}
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+
+Группа проверяется относительно модели, выбранной поиском. При смене
+идентичности модели уже принятые группы сохраняют свой вклад, а затронутая
+группа и последующие строки используют только текстовый канал. Старый
+поиск не может перезаписать или очистить диагностику новой модели.
+
+**Пример.** В `model_reset_between_groups_keeps_only_accepted_vectors`
+заключительная строка `omega` обрабатывается без вызова провайдера.
+Запись новой модели `new diagnostic` с временем 9 остаётся в БД.
+
+**Контрпример.** Два пространства векторов могут иметь одинаковую
+размерность. Проверка длины без идентичности модели пропустит такую
+замену. Сверяй идентичность и при чтении, и при публикации результата.
+
+[Замена модели между группами](../../tests/search_consistency.rs#L214-L273 "letopis:type=external;path=tests/search_consistency.rs#L214-L273")
+
+[Защищённая запись диагностики](../../src/service/embedding_index.rs#L354-L368 "letopis:type=external;path=src/service/embedding_index.rs#L354-L368")
+
+[Ревизия корпуса](search.md#revision "letopis:type=related_to;path=letopis/invariants/search.md#revision")
+
+## Один активный drain и сохранённый бюджет попыток {#drain}
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+
+Владение `embed.lock` исключает параллельную обработку документов двумя
+процессами. Попытка фиксируется до запроса к провайдеру. Во время сетевого
+вызова транзакция записи не удерживается.
+
+**Пример.** Второй процесс при занятой блокировке получает `AlreadyRunning`.
+Первый публикует один вектор. Если завершить первый процесс после резерва,
+блокировка освобождается, а попытка остаётся учтённой. При исчерпанном
+бюджете повторный запуск не отправляет HTTP-запрос.
+
+**Контрпример.** Если считать попытку только после ответа, аварийное
+завершение перед записью позволит повторять работу без ограничений.
+Тест должен отдельно проверить сохранённый счётчик и отсутствие нового
+запроса после перезапуска.
+
+[Захват блокировки](../../src/service/embedding_drain.rs#L29-L38 "letopis:type=external;path=src/service/embedding_drain.rs#L29-L38")
+
+[Резерв перед вычислением](../../src/service/embedding_drain.rs#L118-L152 "letopis:type=external;path=src/service/embedding_drain.rs#L118-L152")
+
+[Конкуренция и прерывание](../../src/service/embedding_index_test.rs#L1586-L1626 "letopis:type=external;path=src/service/embedding_index_test.rs#L1586-L1626")
+
+[Фоновое выполнение](../architecture/embedding-execution.md#drain-execution "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#drain-execution")

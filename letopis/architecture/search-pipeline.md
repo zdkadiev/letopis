@@ -1,7 +1,7 @@
 # Knowledge retrieval
 
 ## Graph model and traversal {#graph-and-traversal}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
 Knowledge elements are identified by repository path or path plus anchor. A graph
 edge is identified by the triple `(source, target, type)`; `external` targets a
 source address and other types target knowledge. Self-loops and target-kind/type
@@ -27,7 +27,7 @@ links and metadata, not the Markdown body.
 [Traversal service](../../src/service/traversal.rs "letopis:type=external;path=src/service/traversal.rs")
 
 ## Request bounds and retrieval {#request-bounds}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
 
 A single `search` call accepts one or more independent strings, for example
 `{"queries":["retry policy","PublishEvent"],"limit":10}`. The required array
@@ -83,6 +83,8 @@ by ascending ID. Each link carries `element_id`, `path`, `lines`, `revision` and
 [Parallel query design](../../docs/superpowers/specs/2026-12-27-issue-123-parallel-queries.md "letopis:type=external;path=docs/superpowers/specs/2026-12-27-issue-123-parallel-queries.md")
 [Multi-query design](../../docs/superpowers/specs/2026-12-27-issue-123-multi-query-search-design.md "letopis:type=external;path=docs/superpowers/specs/2026-12-27-issue-123-multi-query-search-design.md")
 [Embedding groups and query diagnostics](embedding-execution.md#service "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#service")
+
+[Global ranking invariant](../invariants/search.md#global-top-k "letopis:type=related_to;path=letopis/invariants/search.md#global-top-k")
 
 ## Measured search behavior {#measurements}
 <!-- letopis: {"created_at":1793278527,"source_snapshot":"331ae0dd190b2aa304e1476fe8726bd016f3d4d8"} -->

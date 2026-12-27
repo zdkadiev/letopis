@@ -1,7 +1,7 @@
 # Git snapshots and write cleanup
 
 ## Git snapshot storage {#snapshot-storage}
-<!-- letopis: {"created_at":1793278392,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
+<!-- letopis: {"created_at":1793278392,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
 `GitRepository` discovers a non-bare worktree in process through the pinned gix
 library. Product snapshot operations do not invoke the Git executable. The adapter
 rejects object stores configured with Git alternates and rechecks this condition
@@ -40,7 +40,7 @@ state of one exact root and never creates, writes or retains objects.
 [Shared-permission test oracle](#shared-permissions "letopis:type=related_to;path=letopis/architecture/git-snapshots.md#shared-permissions")
 
 ## Git write cleanup ownership {#write-cleanup}
-<!-- letopis: {"created_at":1793816837,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
+<!-- letopis: {"created_at":1793816837,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
 Composition shares one `Arc<GitWriteCleanup>` across the writing Git adapters of
 a command. It owns the actual temporary resources independently of the foreground
 stack, so a handled interruption can release them before process exit.

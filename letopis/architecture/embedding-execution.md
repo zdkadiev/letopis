@@ -1,12 +1,14 @@
 # Embedding execution
 
 ## Service and query behavior {#service}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
 
-`EmbeddingService` connects configuration, Markdown-derived search text, storage
-and an embedding provider through application interfaces. A missing, invalid,
-disabled or changed configuration can make the vector channel unavailable;
-full-text search remains available when query embeddings cannot be used.
+`EmbeddingService` computes and validates one vector without a database.
+Workers share it through `Arc`. The caller's `EmbeddingIndexService`
+owns the model checks and diagnostic publication. Search uses the
+`SearchEmbeddings` contract. Traversal only requests `EmbeddingReadiness`.
+Missing, invalid, disabled or changed model settings leave full-text
+search available.
 
 Query entry permits a pinned cache read but requires an inactive vector owner.
 An inherited cache write or any vector scope is rejected before provider calls;
@@ -26,12 +28,12 @@ Before starting each group, `SearchService` checks for cancellation.
 Already admitted blocking calls can finish while the cancellation response
 is waiting for output. No write transaction spans a provider call.
 
-The service checks vector identity before and after each group. Search accepts
+The index service checks vector identity before and after each group. Search accepts
 only finite vectors of the expected dimensions for the captured identity. On
 identity drift, earlier accepted groups retain their contributions, the affected
 group is discarded and subsequent strings use text alone.
 
-After all reads close, the service updates `query_error` at most once
+After all reads close, the index service updates `query_error` at most once
 through an identity-checked vector write. The last provider failure in string
 order keeps its actual timestamp, even if a later string succeeds or a read
 fails. Success for all requested inferences clears the previous error. With no
@@ -45,6 +47,8 @@ distinct from this background work.
 
 [Embedding service](../../src/service/embedding.rs "letopis:type=external;path=src/service/embedding.rs")
 
+[Model checks and diagnostics](../../src/service/embedding_index.rs "letopis:type=external;path=src/service/embedding_index.rs")
+
 [Query pool](../../src/service/utils.rs "letopis:type=external;path=src/service/utils.rs")
 
 [Search vector channel](../../src/service/search.rs "letopis:type=external;path=src/service/search.rs")
@@ -54,6 +58,8 @@ distinct from this background work.
 [Embedding drain](#drain-execution "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#drain-execution")
 
 [Background execution](component-boundaries.md#process-execution "letopis:type=related_to;path=letopis/architecture/component-boundaries.md#process-execution")
+
+[Search failure invariants](../invariants/embeddings.md#diagnostics "letopis:type=related_to;path=letopis/invariants/embeddings.md#diagnostics")
 
 ## Provider dispatch and HTTP {#providers}
 <!-- letopis: {"created_at":1793278527,"source_snapshot":"91961631e000754f6a0e1e589a54042248f540ee"} -->
@@ -69,7 +75,7 @@ shared HTTP decoding.
 [Provider dispatch, protocols and HTTP transport](../../src/embedding/provider.rs "letopis:type=external;path=src/embedding/provider.rs")
 
 ## Drain execution {#drain-execution}
-<!-- letopis: {"created_at":1793728137,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
+<!-- letopis: {"created_at":1793728137,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
 
 Drain fills missing document embeddings independently of query embedding in
 `search`. The synchronous implementation processes one work item at a time.
@@ -78,20 +84,22 @@ poisons an inherited scope before configuration or work reservation; fresh reads
 on each iteration must observe the vector just published by the previous item.
 
 `embed --drain` can be launched by the foreground runner or invoked directly.
-Each drain takes its own `embed.lock` lease before processing work.
+`EmbeddingDrainService` takes its own `embed.lock` lease before processing work.
 
 Drain observes configuration and reconciles vector identity. Missing, invalid
 or disabled configuration makes drain unavailable. An identity change observed
 during processing ends the run. A busy lock lets the existing drain continue.
 
-[Drain coordination](../../src/service/embedding.rs "letopis:type=external;path=src/service/embedding.rs")
+[Readiness and transaction requirements](../../src/service/embedding_index.rs "letopis:type=external;path=src/service/embedding_index.rs")
+
+[Drain coordination](../../src/service/embedding_drain.rs "letopis:type=external;path=src/service/embedding_drain.rs")
 
 [Background launch and process ownership](component-boundaries.md#process-execution "letopis:type=related_to;path=letopis/architecture/component-boundaries.md#process-execution")
 
 [Embedding execution](#service "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#service")
 
 ## Work selection and failures {#work-and-failures}
-<!-- letopis: {"created_at":1793728137,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
+<!-- letopis: {"created_at":1793728137,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
 
 Pending work is derived from current non-source knowledge nodes: select a
 `search_hash` without a stored vector and without an exhausted attempt budget.
@@ -117,4 +125,4 @@ child has already completed.
 
 [Work selection, pruning, attempts and vector transactions](../../src/storage/vector.rs "letopis:type=external;path=src/storage/vector.rs")
 
-[Drain work loop and retry policy](../../src/service/embedding.rs "letopis:type=external;path=src/service/embedding.rs")
+[Drain work loop and retry policy](../../src/service/embedding_drain.rs "letopis:type=external;path=src/service/embedding_drain.rs")
