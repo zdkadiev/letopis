@@ -1,7 +1,7 @@
 # Правила проектирования Letopis
 
 ## Простой и элегантный код. KISS, DRY, YAGNI и SOLID {#simplicity}
-<!-- letopis: {"created_at":1798402109,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
 
 Код должен быть простым и элегантным. Читатель должен видеть основную
 операцию, её ограничения и возможные ошибки, не восстанавливая поток
@@ -38,12 +38,15 @@
 [Структура файла](design-rules.md#service-layout "letopis:type=related_to;path=letopis/design/design-rules.md#service-layout")
 
 ## Один файл реализации сервиса — одна структура с методами {#service-layout}
-<!-- letopis: {"created_at":1798402109,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
 
-Файл в `src/service/` читается как один класс. Помести в него одну структуру
-сервиса, её методы и реализации трейтов. Методы работают с зависимостями
-через `self`. Локальные вспомогательные функции оставляй рядом с методами.
-Общую утилиту выноси в `service/utils.rs`, когда есть несколько потребителей.
+В одном файле держи структуру сервиса, её методы и реализации трейтов.
+Локальные функции оставляй рядом. В `service/utils.rs` выноси только
+утилиты, которые используют несколько сервисов.
+
+Передавай зависимости через конструктор и обращайся к ним через `self`.
+У `EmbeddingDrainService` приватны и поля, и метод `reserve`. Тест в дочернем
+модуле вызывает его напрямую.
 
 **Пример.** `ConfigurationService` хранит `file_reader` и `provider`.
 Метод `get_config` получает байты, разбирает конфигурацию и проверяет её.
@@ -66,16 +69,15 @@ Ok(Some(configuration))
 Контракты принадлежат `service/mod.rs`, общие типы — `service/types.rs`,
 ошибки — `service/error.rs`. Тесты реализации лежат в соседнем `*_test.rs`.
 
+[Закрытые зависимости](../../src/service/embedding_drain.rs#L16-L45 "letopis:type=external;path=src/service/embedding_drain.rs#L16-L45")
+[Тест резерва](../../src/service/embedding_drain_test.rs "letopis:type=external;path=src/service/embedding_drain_test.rs")
 [Раскладка сервисов](../../AGENTS.md#L20-L20 "letopis:type=external;path=AGENTS.md#L20-L20")
-
 [Чтение конфигурации и преобразование ошибок](../../src/service/configuration.rs#L14-L72 "letopis:type=external;path=src/service/configuration.rs#L14-L72")
-
 [Именование](../development/repository-conventions.md#naming "letopis:type=related_to;path=letopis/development/repository-conventions.md#naming")
-
 [Компоненты](../architecture/component-boundaries.md#component-boundaries "letopis:type=related_to;path=letopis/architecture/component-boundaries.md#component-boundaries")
 
 ## SRP. Единственная ответственность — Single Responsibility Principle {#srp}
-<!-- letopis: {"created_at":1798402109,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
 
 Разделяй код по причинам изменения. Формат ответа модели, политика повторов
 для документов и публикация поисковой ошибки меняются по разным причинам.
@@ -102,9 +104,9 @@ let vector = match self.inference.compute_vector(config, &text, dimensions) {
 
 [Получение вектора](../../src/service/embedding.rs#L6-L42 "letopis:type=external;path=src/service/embedding.rs#L6-L42")
 
-[Работа с документом](../../src/service/embedding_drain.rs#L118-L152 "letopis:type=external;path=src/service/embedding_drain.rs#L118-L152")
+[Работа с документом](../../src/service/embedding_drain.rs#L136-L170 "letopis:type=external;path=src/service/embedding_drain.rs#L136-L170")
 
-[Публикация диагностики](../../src/service/embedding_index.rs#L354-L368 "letopis:type=external;path=src/service/embedding_index.rs#L354-L368")
+[Публикация диагностики](../../src/service/embedding_index.rs#L351-L365 "letopis:type=external;path=src/service/embedding_index.rs#L351-L365")
 
 [Временные векторы](../invariants/embeddings.md#transient "letopis:type=related_to;path=letopis/invariants/embeddings.md#transient")
 
@@ -183,7 +185,7 @@ let file = map_file_result_to_document_result(
 [Адреса источников](../architecture/source-addresses.md "letopis:type=related_to;path=letopis/architecture/source-addresses.md")
 
 ## ISP. Разделение интерфейсов — Interface Segregation Principle {#isp}
-<!-- letopis: {"created_at":1798402109,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
 
 Потребителю нужен минимальный набор операций для его сценария. Один объект
 может реализовать несколько узких интерфейсов.
@@ -192,9 +194,12 @@ let file = map_file_result_to_document_result(
 `prepare_model()`. Поиску дополнительно нужны запуск вычислений и обработка
 результатов, поэтому `SearchEmbeddings` расширяет `EmbeddingReadiness`.
 Оба потребителя обходятся без метода фоновой индексации `drain()`.
+Поисковой задаче `SearchReader` даёт только транзакцию чтения, ревизию
+и два полных списка совпадений. Запись и обход графа ей недоступны.
 
 ```rust
 pub(crate) trait EmbeddingReadiness {
+    /// Resolves configuration and prepares the matching vector index before the read begins.
     fn prepare_model(&mut self) -> EmbeddingResult<ConfigState>;
 }
 ```
@@ -208,16 +213,17 @@ pub(crate) trait EmbeddingReadiness {
 **На ревью.** Какие методы клиент действительно вызывает? Можно ли реализовать
 его зависимость без заглушек, которые всегда паникуют?
 
-[Готовность модели и поиск](../../src/service/mod.rs#L1552-L1604 "letopis:type=external;path=src/service/mod.rs#L1552-L1604")
+[Чтение одной задачи](../../src/service/mod.rs#L1552-L1573 "letopis:type=external;path=src/service/mod.rs#L1552-L1573")
+[Готовность модели и поиск](../../src/service/mod.rs#L1575-L1630 "letopis:type=external;path=src/service/mod.rs#L1575-L1630")
 
 [Зависимость обхода](../../src/service/traversal.rs#L24-L27 "letopis:type=external;path=src/service/traversal.rs#L24-L27")
 
-[Проверка готовности перед чтением](../../src/service/traversal.rs#L45-L55 "letopis:type=external;path=src/service/traversal.rs#L45-L55")
+[Проверка готовности перед чтением](../../src/service/traversal.rs#L73-L83 "letopis:type=external;path=src/service/traversal.rs#L73-L83")
 
 [Инверсия зависимостей](design-rules.md#dip "letopis:type=related_to;path=letopis/design/design-rules.md#dip")
 
 ## DIP. Инверсия зависимостей — Dependency Inversion Principle {#dip}
-<!-- letopis: {"created_at":1798402109,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
 
 Прикладной слой формулирует нужные операции. Конкретную технологию
 подбирает корень композиции в `src/lib.rs`.
@@ -228,9 +234,11 @@ pub(crate) trait EmbeddingReadiness {
 корень композиции открывает локальную файловую систему и строит провайдера.
 
 ```rust
-pub(crate) struct ConfigurationService<'a> {
-    pub(crate) file_reader: &'a dyn FileReader,
-    pub(crate) provider: &'a dyn EmbeddingProvider,
+fn validate_configuration(&self, configuration: &Configuration) -> EmbeddingResult<()> {
+    let Some(config) = configuration.get_embedding_config() else {
+        return Ok(());
+    };
+    self.provider.config_validate(config)
 }
 ```
 

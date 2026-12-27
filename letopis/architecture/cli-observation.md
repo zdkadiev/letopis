@@ -1,7 +1,7 @@
 # Repository setup and observation
 
 ## Initialization and configuration {#initialization}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
 
 `init` discovers the repository and validates an existing configuration before
 opening service storage. It initializes storage, installs generated configuration
@@ -25,7 +25,7 @@ when the JSON root and discovery section remain valid.
 [Command dispatch](../../src/commands.rs "letopis:type=external;path=src/commands.rs")
 
 ## Status observation {#status}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"629b6f307bfd2304dd9a7a27569d8ba278166be2"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
 
 `status` observes the last published revision, diagnostics, embedding backlog and
 failures, configuration validity and lock state. It reads a status view if one is

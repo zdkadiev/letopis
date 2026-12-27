@@ -1,7 +1,7 @@
 # Knowledge retrieval
 
 ## Graph model and traversal {#graph-and-traversal}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
 Knowledge elements are identified by repository path or path plus anchor. A graph
 edge is identified by the triple `(source, target, type)`; `external` targets a
 source address and other types target knowledge. Self-loops and target-kind/type
@@ -27,52 +27,33 @@ links and metadata, not the Markdown body.
 [Traversal service](../../src/service/traversal.rs "letopis:type=external;path=src/service/traversal.rs")
 
 ## Request bounds and retrieval {#request-bounds}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
 
-A single `search` call accepts one or more independent strings, for example
-`{"queries":["retry policy","PublishEvent"],"limit":10}`. The required array
-must be nonempty. Every string must contain a character outside Unicode
-`White_Space`. For example, U+0085 alone fails validation. U+FEFF and U+001C
-pass validation but contain no searchable token on their own.
-Unknown fields including `query` and `paths` fail validation before refresh.
-The positive integer `limit` defaults to 100 and is capped at 100. It applies
-once to the final unique links. There is no separate query count limit.
+Pass a nonempty `queries` array. The positive `limit` defaults to 100 and caps at 100.
+Each string needs a character outside Unicode `White_Space`. U+0085 alone fails.
+U+FEFF and U+001C pass without tokens. Unknown fields including `query` and `paths` fail before refresh.
+Only exact duplicates after decoding count once. Query count has no separate cap.
 
-`SearchService` refreshes once, validates all requested source revisions and
-captures configuration before pinning the knowledge revision for metadata,
-bindings and link coordinates. Every task checks that revision in its own
-read transaction. A mismatch fails the command before results can mix.
-The vector snapshot can differ between tasks when background work adds
-vectors for the same model. Exact duplicates after JSON decoding count once. Distinct strings
-retain their case, whitespace and Unicode representation. Strings without
-Unicode alphanumeric tokens skip MATCH and inference. If all strings lack
-tokens, the usual preliminary checks still run and the result is empty.
+`SearchService` refreshes once, validates source revisions and captures configuration.
+The caller pins metadata, bindings and link coordinates. Each task uses `SearchReader`
+to verify that revision and read both rankings in a separate transaction. A mismatch fails search.
+Tasks can see different vectors added by background work for the same model.
 
-For each remaining string the service starts one task in a group of at
-most two. It consumes the complete text list followed by the available
-semantic list in Rust `str::Ord` order, independent of task completion. `CacheStorage`
-escapes and quotes literal tokens, including operator names, joins them with OR
-and binds the expression to MATCH. SQLite orders knowledge by ascending FTS5
-BM25 or vec1 cosine distance, then ascending URI. The provider receives the
-original string. A provider failure drops only that string's semantic list.
+Strings without Unicode alphanumeric tokens skip MATCH and inference after preliminary checks.
+Each remaining string gets one task in a group of up to two. The provider receives the original
+string. Its failure drops only that semantic list. `CacheStorage` quotes tokens including operators,
+joins with OR and binds to MATCH. SQLite sorts by ascending BM25 or cosine distance, then URI.
 
-Filters apply before ranking. When both `sources` and `source_revisions` are
-active, the address and revision must match the same binding. After source
-filtering, `needs_recheck: true` requires at least one flag and `false` requires
-none. The service reuses each ID's decision and flags across all lists.
-Without `needs_recheck`, only winners need freshness checks. With
-no filters, full metadata and bindings also wait until the winners are known.
-A required read or validation failure aborts the command at any position.
+Address and revision filters must match the same binding. `needs_recheck` selects flagged or
+unflagged links. Each ID reuses its decision and flags. Without that filter only winners need
+freshness checks. Without filters metadata and bindings also wait until winners are known.
+Required read or validation failures abort search.
 
-Each list ranks the first eligible occurrence of each ID from one. Weighted
-reciprocal rank fusion (RRF) adds `0.425 / (5 + rank)` for text and
-`(1.0 - 0.425) / (5 + rank)` for semantics directly across all strings.
-Missing contributions are zero. An ID ranked third in every list can still
-win with `limit: 2`. The service sorts by descending `f64` sum, breaking exact ties
-by ascending ID. Each link carries `element_id`, `path`, `lines`, `revision` and
-`flags`.
+In Rust `str::Ord` order, rank each eligible ID once per complete list, text before semantics.
+Apply one Weighted RRF and one final limit. Return `element_id`, `path`, `lines`, `revision` and `flags`.
 
 [Search service](../../src/service/search.rs "letopis:type=external;path=src/service/search.rs")
+[Worker read contract](../../src/service/mod.rs#L1552-L1573 "letopis:type=external;path=src/service/mod.rs#L1552-L1573")
 [CLI defaults and validation](../../src/cli/input.rs "letopis:type=external;path=src/cli/input.rs")
 [X-1 search schema](../../docs/zkit/letopis/contracts/schemas/X-1-cli.yaml "letopis:type=external;path=docs/zkit/letopis/contracts/schemas/X-1-cli.yaml")
 [Shared request limit and validation](../../src/service/types.rs "letopis:type=external;path=src/service/types.rs")
@@ -83,7 +64,6 @@ by ascending ID. Each link carries `element_id`, `path`, `lines`, `revision` and
 [Parallel query design](../../docs/superpowers/specs/2026-12-27-issue-123-parallel-queries.md "letopis:type=external;path=docs/superpowers/specs/2026-12-27-issue-123-parallel-queries.md")
 [Multi-query design](../../docs/superpowers/specs/2026-12-27-issue-123-multi-query-search-design.md "letopis:type=external;path=docs/superpowers/specs/2026-12-27-issue-123-multi-query-search-design.md")
 [Embedding groups and query diagnostics](embedding-execution.md#service "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#service")
-
 [Global ranking invariant](../invariants/search.md#global-top-k "letopis:type=related_to;path=letopis/invariants/search.md#global-top-k")
 
 ## Measured search behavior {#measurements}

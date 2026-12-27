@@ -1,5 +1,5 @@
 ## Storage layout and schemas {#schemas}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"91961631e000754f6a0e1e589a54042248f540ee"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
 
 Markdown and source files remain authoritative. `.letopis/cache.db` is the
 rebuildable graph and search projection; `.letopis/vectors.db` holds vector state
@@ -18,6 +18,14 @@ vec1 cosine-search data, failed attempts and the latest query error. Its index
 uses `search_hash` to join vectors to current knowledge nodes; identical search
 text can therefore share a vector. The schema is independent of the cache schema.
 
+On bundled SQLite 3.53.2, repeatedly replacing identical rows in the contentless
+FTS5 index can change BM25 ranks. In the ten-row example, row 2 falls from
+second to fifth after three replacements. For recall comparisons, start both
+runs from identical index copies or build both from scratch. Compare the text
+rankings before attributing a difference to fusion or parallelism.
+
+[Reproduction and control](../../docs/zkit/letopis/checks/issue-123/fts5-reindex.md "letopis:type=external;path=docs/zkit/letopis/checks/issue-123/fts5-reindex.md")
+[Text replacement](../../src/storage/cache.rs#L328-L357 "letopis:type=external;path=src/storage/cache.rs#L328-L357")
 [Cache schema](../../src/storage/cache.sql "letopis:type=external;path=src/storage/cache.sql")
 
 [Vector schema](../../src/storage/vectors.sql "letopis:type=external;path=src/storage/vectors.sql")
@@ -27,7 +35,7 @@ text can therefore share a vector. The schema is independent of the cache schema
 [Read-view and vector ranking](search-pipeline.md#request-bounds "letopis:type=related_to;path=letopis/architecture/search-pipeline.md#request-bounds")
 
 ## Transaction scopes and publication {#scopes}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
 
 `CacheStorage` owns the cache writer and combined read connection; `VectorStorage`
 owns the independent vector writer. Application-owned `CacheDatabase` and
@@ -56,19 +64,14 @@ cache read with an inactive vector owner; drain requires both owners inactive so
 work selection can observe each completed vector publication.
 
 [Cache scopes](../../src/storage/cache.rs "letopis:type=external;path=src/storage/cache.rs")
-
 [Transaction lifecycle](../../src/storage/transaction.rs "letopis:type=external;path=src/storage/transaction.rs")
-
 [Vector scopes](../../src/storage/vector.rs "letopis:type=external;path=src/storage/vector.rs")
-
 [Direct write rejection tests](../../tests/storage_read_scope_failures.rs "letopis:type=external;path=tests/storage_read_scope_failures.rs")
-
 [Search read and diagnostic publication](../../src/service/search.rs "letopis:type=external;path=src/service/search.rs")
-
 [Application interfaces](../../src/service/mod.rs "letopis:type=external;path=src/service/mod.rs")
 
 ## Status observation and file checks {#status-observation}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
 
 Status uses an observation-only CacheStorage. Absent storage needs no connection,
 creates no durable file and skips the callback; an unpublished cache also skips

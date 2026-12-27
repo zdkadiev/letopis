@@ -1,64 +1,42 @@
 # Embedding execution
 
 ## Service and query behavior {#service}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
 
-`EmbeddingService` computes and validates one vector without a database.
-Workers share it through `Arc`. The caller's `EmbeddingIndexService`
-owns the model checks and diagnostic publication. Search uses the
-`SearchEmbeddings` contract. Traversal only requests `EmbeddingReadiness`.
-Missing, invalid, disabled or changed model settings leave full-text
-search available.
+Workers share `EmbeddingService` through `Arc`. It computes and validates one vector without storage.
+`EmbeddingIndexService` checks the model and publishes diagnostics. Search depends on
+`SearchEmbeddings`. Traversal only needs `EmbeddingReadiness`. Missing, invalid, disabled
+or changed model settings leave full-text search available.
 
-Query entry permits a pinned cache read but requires an inactive vector owner.
-An inherited cache write or any vector scope is rejected before provider calls;
-that owner becomes rollback-only even when the parent catches the rejection.
-The independent vector writer remains available for query diagnostics.
+Query inference permits a pinned cache read and requires an inactive vector owner.
+An inherited cache write or active vector scope becomes rollback-only before any provider
+call, even if the caller catches the error. No write transaction spans a provider call.
 
-Search prepares a thread-safe model call for each group of up to two
-distinct token-bearing strings. A task owns one read connection. It pins a
-fresh transaction, obtains the query vector, reads all text matches and
-then reads semantic matches when the vector is available. One task can
-finish both reads while its peer is still waiting for the model. The caller
-joins the tasks in submission order, verifies the group and reuses the
-connections only after their transactions close. A library caller already
-running inside a `futures` executor uses the direct path for the same tasks.
+Before admitting up to two distinct token-bearing strings, search checks cancellation
+and prepares a thread-safe model call. Admitted tasks can finish while cancellation
+output waits. Each task pins a fresh read on its own connection, obtains the query
+vector, reads text matches and, if possible, reads semantic matches. One task can
+finish while another waits for inference. Search joins in submission order and reuses
+connections only after transactions close. Inside a `futures` executor, tasks run directly.
 
-Before starting each group, `SearchService` checks for cancellation.
-Already admitted blocking calls can finish while the cancellation response
-is waiting for output. No write transaction spans a provider call.
+The index service checks model identity before and after each group. Only finite vectors
+with the expected identity and dimensions qualify. A model change preserves accepted
+groups. The affected group and later strings keep only their text matches.
 
-The index service checks vector identity before and after each group. Search accepts
-only finite vectors of the expected dimensions for the captured identity. On
-identity drift, earlier accepted groups retain their contributions, the affected
-group is discarded and subsequent strings use text alone.
-
-After all reads close, the index service updates `query_error` at most once
-through an identity-checked vector write. The last provider failure in string
-order keeps its actual timestamp, even if a later string succeeds or a read
-fails. Success for all requested inferences clears the previous error. With no
-attempts or an incomplete run without a failure, the old diagnostic remains.
-A changed identity prevents publication into the new configuration. If both
-search and publication fail, the search error takes precedence.
-
-Document-vector work is handled by drain. Successful foreground operations can
-request a detached drain; query inference is part of the search request and is
-distinct from this background work.
+After closing all reads, the index service updates `query_error` at most once in a
+separate vector write guarded by model identity. The last provider failure in string
+order keeps its actual timestamp even after a later success or read error. A complete run with at least one attempt
+and no failures clears the error. No attempts or an incomplete run without failures leave
+it unchanged. If search and publication both fail, the search error takes precedence.
+Successful foreground operations can also request a detached drain for document vectors.
 
 [Embedding service](../../src/service/embedding.rs "letopis:type=external;path=src/service/embedding.rs")
-
 [Model checks and diagnostics](../../src/service/embedding_index.rs "letopis:type=external;path=src/service/embedding_index.rs")
-
 [Query pool](../../src/service/utils.rs "letopis:type=external;path=src/service/utils.rs")
-
 [Search vector channel](../../src/service/search.rs "letopis:type=external;path=src/service/search.rs")
-
 [Cancellation response](../../src/commands.rs "letopis:type=external;path=src/commands.rs")
-
 [Embedding drain](#drain-execution "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#drain-execution")
-
 [Background execution](component-boundaries.md#process-execution "letopis:type=related_to;path=letopis/architecture/component-boundaries.md#process-execution")
-
 [Search failure invariants](../invariants/embeddings.md#diagnostics "letopis:type=related_to;path=letopis/invariants/embeddings.md#diagnostics")
 
 ## Provider dispatch and HTTP {#providers}
@@ -75,7 +53,7 @@ shared HTTP decoding.
 [Provider dispatch, protocols and HTTP transport](../../src/embedding/provider.rs "letopis:type=external;path=src/embedding/provider.rs")
 
 ## Drain execution {#drain-execution}
-<!-- letopis: {"created_at":1793728137,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1793728137,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
 
 Drain fills missing document embeddings independently of query embedding in
 `search`. The synchronous implementation processes one work item at a time.
@@ -99,7 +77,7 @@ during processing ends the run. A busy lock lets the existing drain continue.
 [Embedding execution](#service "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#service")
 
 ## Work selection and failures {#work-and-failures}
-<!-- letopis: {"created_at":1793728137,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1793728137,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
 
 Pending work is derived from current non-source knowledge nodes: select a
 `search_hash` without a stored vector and without an exhausted attempt budget.

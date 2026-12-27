@@ -1,5 +1,5 @@
 ## Lock operations and identity checks {#operations}
-<!-- letopis: {"created_at":1793816837,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1793816837,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
 
 `LocalFileSystem` implements `FileReader`, `FileWriter` and `FileLocker`. The
 component keeps no cross-thread lock: single-owner state uses `RefCell` for the
@@ -34,7 +34,7 @@ itself, observation reports no owner.
 [Lock interface](../../src/service/mod.rs "letopis:type=external;path=src/service/mod.rs")
 
 ## Error mapping and boundaries {#errors}
-<!-- letopis: {"created_at":1793816837,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1793816837,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
 
 Aliased or non-regular coordination entries produce typed `FileError` values.
 The document lock consumer maps those kinds to invalid requests; other consumers

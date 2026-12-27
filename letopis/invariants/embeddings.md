@@ -24,7 +24,7 @@
 [Фоновая работа](embeddings.md#drain "letopis:type=related_to;path=letopis/invariants/embeddings.md#drain")
 
 ## Сбой одной строки и общая диагностика поиска {#diagnostics}
-<!-- letopis: {"created_at":1798402109,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
 
 Ошибка провайдера оставляет текстовые совпадения текущей строки и успешные
 семантические каналы остальных строк. После закрытия чтений поиск обновляет
@@ -40,18 +40,18 @@ A предшествует B, диагностикой остаётся тайм
 Очистить старую ошибку можно после успешного завершения всех ожидаемых
 попыток. Поиск без попыток её сохраняет.
 
-[Обратный порядок завершения](../../src/service/embedding_index_test.rs#L237-L275 "letopis:type=external;path=src/service/embedding_index_test.rs#L237-L275")
+[Обратный порядок завершения](../../src/service/embedding_index_test.rs#L226-L261 "letopis:type=external;path=src/service/embedding_index_test.rs#L226-L261")
 
 [Успех следующей группы](../../tests/search_filter_fallback.rs#L18-L42 "letopis:type=external;path=tests/search_filter_fallback.rs#L18-L42")
 
-[Публикация после чтений](../../src/service/search.rs#L743-L765 "letopis:type=external;path=src/service/search.rs#L743-L765")
+[Публикация после чтений](../../src/service/search.rs#L771-L793 "letopis:type=external;path=src/service/search.rs#L771-L793")
 
 [Смена модели](embeddings.md#model-identity "letopis:type=related_to;path=letopis/invariants/embeddings.md#model-identity")
 
 [Поведение запроса](../architecture/embedding-execution.md#service "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#service")
 
 ## Смена модели не должна смешивать векторы и диагностику {#model-identity}
-<!-- letopis: {"created_at":1798402109,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
 
 Группа проверяется относительно модели, выбранной поиском. При смене
 идентичности модели уже принятые группы сохраняют свой вклад, а затронутая
@@ -68,12 +68,12 @@ A предшествует B, диагностикой остаётся тайм
 
 [Замена модели между группами](../../tests/search_consistency.rs#L214-L273 "letopis:type=external;path=tests/search_consistency.rs#L214-L273")
 
-[Защищённая запись диагностики](../../src/service/embedding_index.rs#L354-L368 "letopis:type=external;path=src/service/embedding_index.rs#L354-L368")
+[Защищённая запись диагностики](../../src/service/embedding_index.rs#L351-L365 "letopis:type=external;path=src/service/embedding_index.rs#L351-L365")
 
 [Ревизия корпуса](search.md#revision "letopis:type=related_to;path=letopis/invariants/search.md#revision")
 
 ## Один активный drain и сохранённый бюджет попыток {#drain}
-<!-- letopis: {"created_at":1798402109,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
 
 Владение `embed.lock` исключает параллельную обработку документов двумя
 процессами. Попытка фиксируется до запроса к провайдеру. Во время сетевого
@@ -89,10 +89,10 @@ A предшествует B, диагностикой остаётся тайм
 Тест должен отдельно проверить сохранённый счётчик и отсутствие нового
 запроса после перезапуска.
 
-[Захват блокировки](../../src/service/embedding_drain.rs#L29-L38 "letopis:type=external;path=src/service/embedding_drain.rs#L29-L38")
+[Захват блокировки](../../src/service/embedding_drain.rs#L47-L56 "letopis:type=external;path=src/service/embedding_drain.rs#L47-L56")
 
-[Резерв перед вычислением](../../src/service/embedding_drain.rs#L118-L152 "letopis:type=external;path=src/service/embedding_drain.rs#L118-L152")
+[Резерв перед вычислением](../../src/service/embedding_drain.rs#L136-L170 "letopis:type=external;path=src/service/embedding_drain.rs#L136-L170")
 
-[Конкуренция и прерывание](../../src/service/embedding_index_test.rs#L1586-L1626 "letopis:type=external;path=src/service/embedding_index_test.rs#L1586-L1626")
+[Конкуренция и прерывание](../../src/service/embedding_index_test.rs#L1528-L1568 "letopis:type=external;path=src/service/embedding_index_test.rs#L1528-L1568")
 
 [Фоновое выполнение](../architecture/embedding-execution.md#drain-execution "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#drain-execution")
