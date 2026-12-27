@@ -1486,6 +1486,15 @@ pub trait Embedder {
         request: QueryEmbeddingRequest<'_>,
     ) -> EmbeddingResult<QueryEmbedding>;
 
+    /// Returns the number of texts search can submit together.
+    ///
+    /// # Returns
+    ///
+    /// A positive group size. Sequential implementations process one text at a time.
+    fn get_query_parallelism(&self) -> NonZeroUsize {
+        NonZeroUsize::MIN
+    }
+
     /// Computes transient vectors without publishing diagnostics.
     ///
     /// The cache may have an active read. The vector database must be inactive.
@@ -1504,7 +1513,7 @@ pub trait Embedder {
     ///
     /// # Errors
     ///
-    /// Reports incompatible transaction scopes, storage errors and clock failures.
+    /// Reports incompatible transaction scopes, worker startup, storage and clock failures.
     /// A failure after inference retains the last known provider diagnostic for publication.
     fn embed_query_group(
         &mut self,
@@ -1634,7 +1643,8 @@ pub trait ConfigReader {
 pub trait Searcher {
     /// Returns search links from one refreshed pinned revision.
     ///
-    /// Each distinct nonblank text contributes its complete filtered rankings.
+    /// Each distinct text containing a Unicode letter or number contributes its complete
+    /// filtered rankings. Other nonblank texts contribute nothing and skip the provider.
     /// A provider failure drops only the affected semantic ranking. The final limit
     /// applies once after combining scores. Live freshness is observed separately.
     ///

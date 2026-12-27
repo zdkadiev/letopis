@@ -157,6 +157,7 @@ impl<
             .get_configuration()
             .map_err(map_error_to_search_command_error)?;
         let read: &dyn StorageRead = self.cache.as_ref();
+        let parallelism = self.embeddings.get_query_parallelism();
         let mut query = QueryCandidates::new(read, &mut self.embeddings);
         let result = self
             .cache
@@ -173,14 +174,16 @@ impl<
                     },
                     comparisons: RevisionComparisons::new(&self.provenance),
                 });
-                for text in &queries {
-                    let embedding = query.get_query_embedding(captured, text)?;
-                    let tokens = tokenize_query(text);
-                    let text_matches = read
-                        .text_index_get_by_any_token(&tokens)
-                        .map_err(map_error_to_search_command_error)?;
-                    ranking.add_text_matches(text_matches)?;
-                    ranking.add_vector_matches(query.get_vector_matches(embedding)?)?;
+                for texts in queries.chunks(parallelism.get()) {
+                    let embeddings = query.get_query_embeddings(captured, texts)?;
+                    for (text, embedding) in texts.iter().zip(embeddings) {
+                        let tokens = tokenize_query(text);
+                        let text_matches = read
+                            .text_index_get_by_any_token(&tokens)
+                            .map_err(map_error_to_search_command_error)?;
+                        ranking.add_text_matches(text_matches)?;
+                        ranking.add_vector_matches(query.get_vector_matches(embedding)?)?;
+                    }
                 }
                 ranking.into_links(limit)
             })
@@ -546,20 +549,22 @@ impl<'a, E: Embedder> QueryCandidates<'a, E> {
         }
     }
 
-    fn get_query_embedding(
+    fn get_query_embeddings(
         &mut self,
         captured: Option<(&EmbeddingConfig, NonZeroUsize)>,
-        query: &str,
-    ) -> CommandResult<QueryEmbedding> {
-        let Some((config, dimensions)) = captured else {
-            return Ok(QueryEmbedding::Unavailable);
+        texts: &[&str],
+    ) -> CommandResult<Vec<QueryEmbedding>> {
+        let unavailable = || {
+            std::iter::repeat_with(|| QueryEmbedding::Unavailable)
+                .take(texts.len())
+                .collect()
         };
-        if self.is_unavailable {
-            return Ok(QueryEmbedding::Unavailable);
-        }
+        let Some((config, dimensions)) = captured.filter(|_| !self.is_unavailable) else {
+            return Ok(unavailable());
+        };
         let group = self
             .embeddings
-            .embed_query_group(config, Some(dimensions), &[query]);
+            .embed_query_group(config, Some(dimensions), texts);
         let group = match group {
             Ok(group) => group,
             Err(error) => {
@@ -575,26 +580,27 @@ impl<'a, E: Embedder> QueryCandidates<'a, E> {
         } = group
         else {
             self.is_unavailable = true;
-            return Ok(QueryEmbedding::Unavailable);
+            return Ok(unavailable());
         };
-        let Ok([embedding]) = <[_; 1]>::try_from(embeddings) else {
-            return Err(build_invalid_search_index_error());
-        };
-        if matches!(embedding, QueryEmbedding::Unavailable) != last_error.is_some() {
-            return Err(build_invalid_search_index_error());
-        }
-        if let QueryEmbedding::Available { identity, vector } = &embedding
-            && (*identity != config.get_identity()
-                || vector.len() != dimensions.get()
-                || vector.iter().any(|value| !value.is_finite()))
+        if embeddings.len() != texts.len()
+            || embeddings.contains(&QueryEmbedding::Unavailable) != last_error.is_some()
         {
             return Err(build_invalid_search_index_error());
         }
-        self.completed += 1;
+        for embedding in &embeddings {
+            if let QueryEmbedding::Available { identity, vector } = embedding
+                && (*identity != config.get_identity()
+                    || vector.len() != dimensions.get()
+                    || vector.iter().any(|component| !component.is_finite()))
+            {
+                return Err(build_invalid_search_index_error());
+            }
+        }
+        self.completed += embeddings.len();
         if last_error.is_some() {
             self.last_error = last_error;
         }
-        Ok(embedding)
+        Ok(embeddings)
     }
 
     fn get_vector_matches(&self, embedding: QueryEmbedding) -> CommandResult<Vec<VectorMatch>> {

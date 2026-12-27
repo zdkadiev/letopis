@@ -10,7 +10,7 @@ use letopis::{
     open_filesystem,
     service::{
         ConfigState, DrainOutcome, Embedder, EmbeddingConfig, EmbeddingErrorKind, EmbeddingFailure,
-        FileLocker, FileRow, KnowledgeMetadata, NodeMetadata, QueryEmbedding,
+        FileLocker, FileRow, KnowledgeMetadata, NodeMetadata, QueryEmbedding, QueryEmbeddingGroup,
         QueryEmbeddingRequest, QueryError, VectorOutcome,
     },
     wire_embedder,
@@ -1089,6 +1089,46 @@ fn captured_query_checks_identity_before_http_and_before_diagnostic_commit() {
         assert!(server.take_requests().is_empty());
         assert_eq!(fixture.get_query_error(), error);
     }
+}
+
+#[test]
+fn identity_change_during_parallel_inference_discards_the_whole_group() {
+    // Given: a model is replaced while a pair of requests is running.
+    let fixture = Fixture::new();
+    let (server, barrier) = start_paused(r#"{"model":"fixture","embeddings":[[1,2,3]]}"#);
+    let captured = fixture.write_config(&server.get_base_url(), 0);
+    fixture.open_service().get_configuration().unwrap();
+    let root = fixture.root.path().to_path_buf();
+    let worker = Operation::spawn(barrier.clone(), move || {
+        open_service_at(&root)
+            .embed_query_group(&captured, None, &["first", "second"])
+            .unwrap()
+    });
+    barrier.wait_until_entered();
+    let replacement = fixture.write_config(&server.get_base_url(), 1);
+    seed_query_error(&fixture, &replacement);
+
+    // When: both valid vectors arrive for the old model.
+    let outcome = worker.join().unwrap();
+
+    // Then: the group is discarded before publication regardless of request order.
+    assert_eq!(outcome, QueryEmbeddingGroup::Unavailable);
+    let requests = server.take_requests();
+    assert_eq!(requests.len(), 2);
+    for text in ["first", "second"] {
+        assert!(
+            requests
+                .iter()
+                .any(|body| body["input"] == serde_json::json!([text]))
+        );
+    }
+    assert_eq!(
+        fixture.get_query_error(),
+        Some(QueryError {
+            at: 7,
+            error: "replacement diagnostic".into()
+        })
+    );
 }
 
 #[test]

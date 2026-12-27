@@ -9,10 +9,17 @@ use super::{
 use crate::domain::{KnowledgeId, RepoPath, Sha256};
 use crate::service::{FileError, FileErrorKind};
 use crate::utils::{CONFIG_PATH, EMBED_LOCK_PATH, SERVICE_DIRECTORY};
+use futures::{
+    executor::{ThreadPool, ThreadPoolBuilder, block_on},
+    future::join_all,
+    task::SpawnExt,
+};
 use std::error::Error;
 use std::path::Path;
+use std::sync::Arc;
 use std::{collections::BTreeSet, num::NonZeroUsize, rc::Rc, time::Duration};
 
+const QUERY_PARALLELISM: usize = 2;
 const RETRY_DELAY: Duration = Duration::from_secs(1);
 
 /// Coordinates ready configuration, durable document work and transient queries.
@@ -22,9 +29,15 @@ pub(crate) struct EmbeddingService<C, V, F, M, P> {
     vector_database: Rc<V>,
     cache: Rc<C>,
     file_reader: F,
-    clock: Box<dyn Clock>,
     markdown: M,
-    provider: P,
+    inference: QueryInference<P>,
+    query_pool: Option<ThreadPool>,
+}
+
+#[derive(Debug)]
+struct QueryInference<P> {
+    provider: Arc<P>,
+    clock: Arc<dyn Clock + Send + Sync>,
 }
 
 impl<
@@ -32,7 +45,7 @@ impl<
     V: VectorDatabase,
     F: FileReader + FileLocker,
     M: MarkdownCodec,
-    P: EmbeddingProvider,
+    P: EmbeddingProvider + Send + Sync + 'static,
 > EmbeddingService<C, V, F, M, P>
 {
     /// Creates the service from its owned collaborators.
@@ -49,7 +62,7 @@ impl<
         cache: Rc<C>,
         vector_database: Rc<V>,
         file_reader: F,
-        clock: Box<dyn Clock>,
+        clock: Arc<dyn Clock + Send + Sync>,
         markdown: M,
         provider: P,
     ) -> Self {
@@ -57,9 +70,12 @@ impl<
             vector_database,
             cache,
             file_reader,
-            clock,
             markdown,
-            provider,
+            inference: QueryInference {
+                provider: Arc::new(provider),
+                clock,
+            },
+            query_pool: None,
         }
     }
 }
@@ -69,7 +85,7 @@ impl<
     V: VectorDatabase,
     F: FileReader + FileLocker,
     M: MarkdownCodec,
-    P: EmbeddingProvider,
+    P: EmbeddingProvider + Send + Sync + 'static,
 > EmbeddingExecutor for EmbeddingService<C, V, F, M, P>
 {
     fn is_work_available(&mut self) -> CommandResult<bool> {
@@ -109,10 +125,12 @@ impl<
     V: VectorDatabase,
     F: FileReader + FileLocker,
     M: MarkdownCodec,
-    P: EmbeddingProvider,
+    P: EmbeddingProvider + Send + Sync + 'static,
 > Embedder for EmbeddingService<C, V, F, M, P>
 {
     fn get_configuration(&mut self) -> EmbeddingResult<ConfigState> {
+        // A reused service can start a new search with a different number of texts.
+        self.query_pool = None;
         let observed = self
             .cache
             .with_read_tx(|| self.cache.meta_get_by_id())
@@ -213,6 +231,10 @@ impl<
         }
     }
 
+    fn get_query_parallelism(&self) -> NonZeroUsize {
+        NonZeroUsize::new(QUERY_PARALLELISM).unwrap_or(NonZeroUsize::MIN)
+    }
+
     fn embed_query_group(
         &mut self,
         config: &EmbeddingConfig,
@@ -220,7 +242,7 @@ impl<
         texts: &[&str],
     ) -> Result<QueryEmbeddingGroup, QueryEmbeddingGroupError> {
         self.verify_query_scope()?;
-        if self.provider.config_validate(config).is_err()
+        if self.inference.provider.config_validate(config).is_err()
             || matches!(
                 self.get_dimensions_by_config(config)?,
                 VectorOutcome::ConfigChanged
@@ -228,18 +250,80 @@ impl<
         {
             return Ok(QueryEmbeddingGroup::Unavailable);
         }
+        let outcomes = match texts {
+            [] => Vec::new(),
+            [text] => vec![self.inference.compute_query(&QueryEmbeddingRequest {
+                text,
+                config,
+                dimensions,
+            })],
+            _ => {
+                let pool = match &self.query_pool {
+                    Some(pool) => pool,
+                    None => self.query_pool.insert(
+                        ThreadPoolBuilder::new()
+                            .pool_size(self.get_query_parallelism().get().min(texts.len()))
+                            .create()
+                            .map_err(map_error_to_embedding_internal_error)?,
+                    ),
+                };
+                self.inference
+                    .compute_parallel_queries(pool, config, dimensions, texts)
+            }
+        };
+        self.build_query_group(config, outcomes)
+    }
+
+    fn publish_query_result(
+        &mut self,
+        identity: &Sha256,
+        failure: Option<&QueryError>,
+    ) -> EmbeddingResult<VectorOutcome<()>> {
+        self.query_pool = None;
+        self.verify_query_scope()?;
+        self.vector_database
+            .with_write_tx(identity, || match failure {
+                Some(failure) => self
+                    .vector_database
+                    .query_error_upsert_by_id(failure.at, &failure.error),
+                None => self.vector_database.query_error_delete_by_id(),
+            })
+            .map_err(map_storage_transaction_error_to_embedding_error)
+    }
+}
+
+impl<
+    C: CacheDatabase,
+    V: VectorDatabase,
+    F: FileReader + FileLocker,
+    M: MarkdownCodec,
+    P: EmbeddingProvider + Send + Sync + 'static,
+> EmbeddingService<C, V, F, M, P>
+{
+    fn build_query_group(
+        &self,
+        config: &EmbeddingConfig,
+        outcomes: Vec<EmbeddingResult<Result<Vec<f32>, QueryError>>>,
+    ) -> Result<QueryEmbeddingGroup, QueryEmbeddingGroupError> {
         let identity = config.get_identity();
-        let mut embeddings = Vec::with_capacity(texts.len());
+        let mut embeddings = Vec::with_capacity(outcomes.len());
         let mut last_error = None;
-        for text in texts {
-            let embedding = match self.compute_vector(config, text, dimensions) {
-                Ok(vector) => QueryEmbedding::Available { identity, vector },
-                Err(error) => {
-                    last_error = Some(self.build_query_error(&error, last_error)?);
-                    QueryEmbedding::Unavailable
+        let mut cause = None;
+        for outcome in outcomes {
+            match outcome {
+                Ok(Ok(vector)) => embeddings.push(QueryEmbedding::Available { identity, vector }),
+                Ok(Err(failure)) => {
+                    last_error = Some(failure);
+                    embeddings.push(QueryEmbedding::Unavailable);
                 }
-            };
-            embeddings.push(embedding);
+                Err(error) => {
+                    // Other workers may already have timestamped a later provider failure.
+                    cause.get_or_insert(error);
+                }
+            }
+        }
+        if let Some(cause) = cause {
+            return Err(QueryEmbeddingGroupError { cause, last_error });
         }
         let current = match self.get_dimensions_by_config(config) {
             Ok(VectorOutcome::Current(current)) => current,
@@ -260,7 +344,10 @@ impl<
             }
             if last_failure.is_none_or(|position| index > position) {
                 let error = EmbeddingError::new(EmbeddingErrorKind::InvalidResponse);
-                last_error = Some(self.build_query_error(&error, last_error)?);
+                last_error = match self.inference.build_query_error(&error) {
+                    Ok(failure) => Some(failure),
+                    Err(cause) => return Err(QueryEmbeddingGroupError { cause, last_error }),
+                };
             }
             *embedding = QueryEmbedding::Unavailable;
         }
@@ -270,31 +357,6 @@ impl<
         })
     }
 
-    fn publish_query_result(
-        &mut self,
-        identity: &Sha256,
-        failure: Option<&QueryError>,
-    ) -> EmbeddingResult<VectorOutcome<()>> {
-        self.verify_query_scope()?;
-        self.vector_database
-            .with_write_tx(identity, || match failure {
-                Some(failure) => self
-                    .vector_database
-                    .query_error_upsert_by_id(failure.at, &failure.error),
-                None => self.vector_database.query_error_delete_by_id(),
-            })
-            .map_err(map_storage_transaction_error_to_embedding_error)
-    }
-}
-
-impl<
-    C: CacheDatabase,
-    V: VectorDatabase,
-    F: FileReader + FileLocker,
-    M: MarkdownCodec,
-    P: EmbeddingProvider,
-> EmbeddingService<C, V, F, M, P>
-{
     fn verify_query_scope(&self) -> EmbeddingResult<()> {
         self.cache
             .verify_transaction_scope(TransactionRequirement::ReadOnly)
@@ -334,7 +396,7 @@ impl<
         let Some(config) = configuration.get_embedding_config() else {
             return Ok(());
         };
-        self.provider.config_validate(config)
+        self.inference.provider.config_validate(config)
     }
 
     fn drain_ready(&mut self, config: &EmbeddingConfig) -> EmbeddingResult<DrainOutcome> {
@@ -435,7 +497,7 @@ impl<
             Ok(text) => text,
             Err(error) => return self.finish_failure(config, &work.search_hash, &error),
         };
-        let vector = match self.compute_vector(config, &text, dimensions) {
+        let vector = match self.inference.compute_vector(config, &text, dimensions) {
             Ok(vector) => vector,
             Err(error) => return self.finish_failure(config, &work.search_hash, &error),
         };
@@ -500,7 +562,8 @@ impl<
             VectorOutcome::Current(Some(failure))
                 if failure.attempts < config.get_max_attempts() =>
             {
-                self.clock
+                self.inference
+                    .clock
                     .clock_wait(RETRY_DELAY)
                     .map_err(map_error_to_embedding_internal_error)?;
             }
@@ -524,30 +587,6 @@ impl<
             .map_err(map_storage_transaction_error_to_embedding_error)
     }
 
-    fn compute_vector(
-        &self,
-        config: &EmbeddingConfig,
-        text: &str,
-        dimensions: Option<NonZeroUsize>,
-    ) -> EmbeddingResult<Vec<f32>> {
-        let requested = config.get_dimensions_by_parameters().or(dimensions);
-        let mut vector_database =
-            self.provider
-                .vectors_compute_by_texts(config, &[text], requested)?;
-        if vector_database.len() != 1 {
-            return Err(EmbeddingError::new(EmbeddingErrorKind::InvalidResponse));
-        }
-        let vector = vector_database.remove(0);
-        if vector.is_empty()
-            || vector.iter().any(|value| !value.is_finite())
-            || requested.is_some_and(|size| vector.len() != size.get())
-            || dimensions.is_some_and(|size| vector.len() != size.get())
-        {
-            return Err(EmbeddingError::new(EmbeddingErrorKind::InvalidResponse));
-        }
-        Ok(vector)
-    }
-
     fn publish_vector(
         &self,
         config: &EmbeddingConfig,
@@ -563,21 +602,87 @@ impl<
             })
             .map_err(map_embedding_transaction_error_to_embedding_error)
     }
+}
 
-    fn build_query_error(
+impl<P> Clone for QueryInference<P> {
+    fn clone(&self) -> Self {
+        Self {
+            provider: Arc::clone(&self.provider),
+            clock: Arc::clone(&self.clock),
+        }
+    }
+}
+
+impl<P: EmbeddingProvider + Send + Sync + 'static> QueryInference<P> {
+    fn compute_parallel_queries(
         &self,
-        error: &EmbeddingError,
-        last_error: Option<QueryError>,
-    ) -> Result<QueryError, QueryEmbeddingGroupError> {
-        let at = match self.clock.clock_get_time_secs() {
-            Ok(at) => at,
-            Err(error) => {
-                return Err(QueryEmbeddingGroupError {
-                    cause: map_error_to_embedding_internal_error(error),
-                    last_error,
-                });
+        pool: &ThreadPool,
+        config: &EmbeddingConfig,
+        dimensions: Option<NonZeroUsize>,
+        texts: &[&str],
+    ) -> Vec<EmbeddingResult<Result<Vec<f32>, QueryError>>> {
+        let mut handles = Vec::with_capacity(texts.len());
+        for text in texts {
+            let text = (*text).to_owned();
+            let config = config.clone();
+            let inference = self.clone();
+            let task = async move {
+                inference.compute_query(&QueryEmbeddingRequest {
+                    text: &text,
+                    config: &config,
+                    dimensions,
+                })
+            };
+            match pool.spawn_with_handle(task) {
+                Ok(handle) => handles.push(handle),
+                Err(error) => {
+                    let mut outcomes = block_on(join_all(handles));
+                    outcomes.push(Err(map_error_to_embedding_internal_error(error)));
+                    return outcomes;
+                }
             }
+        }
+        block_on(join_all(handles))
+    }
+
+    fn compute_query(
+        &self,
+        request: &QueryEmbeddingRequest<'_>,
+    ) -> EmbeddingResult<Result<Vec<f32>, QueryError>> {
+        match self.compute_vector(request.config, request.text, request.dimensions) {
+            Ok(vector) => Ok(Ok(vector)),
+            Err(error) => Ok(Err(self.build_query_error(&error)?)),
+        }
+    }
+
+    fn compute_vector(
+        &self,
+        config: &EmbeddingConfig,
+        text: &str,
+        dimensions: Option<NonZeroUsize>,
+    ) -> EmbeddingResult<Vec<f32>> {
+        let requested = config.get_dimensions_by_parameters().or(dimensions);
+        let vectors = self
+            .provider
+            .vectors_compute_by_texts(config, &[text], requested)?;
+        let Ok([vector]) = <[_; 1]>::try_from(vectors) else {
+            return Err(EmbeddingError::new(EmbeddingErrorKind::InvalidResponse));
         };
+        if vector.is_empty()
+            || vector.iter().any(|component| !component.is_finite())
+            || requested.is_some_and(|size| vector.len() != size.get())
+            || dimensions.is_some_and(|size| vector.len() != size.get())
+        {
+            return Err(EmbeddingError::new(EmbeddingErrorKind::InvalidResponse));
+        }
+        Ok(vector)
+    }
+
+    fn build_query_error(&self, error: &EmbeddingError) -> EmbeddingResult<QueryError> {
+        let at = self
+            .clock
+            .clock_get_time_secs()
+            .map_err(map_error_to_embedding_internal_error)?;
         Ok(QueryError {
             at,
             error: error.to_string(),

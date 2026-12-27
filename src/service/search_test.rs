@@ -391,7 +391,10 @@ fn malformed_query_vectors_and_embedding_infrastructure_errors_fail_closed() {
                     build_query(Some(Ok(QueryEmbedding::Available { identity, vector })));
                 // When: vector candidates are requested.
                 let error = QueryCandidates::new(read, &mut embeddings)
-                    .get_query_embedding(Some((&config, NonZeroUsize::new(2).unwrap())), "query")
+                    .get_query_embeddings(
+                        Some((&config, NonZeroUsize::new(2).unwrap())),
+                        &["query"],
+                    )
                     .unwrap_err();
                 // Then: invalid index data and infrastructure failures propagate.
                 assert_eq!(error.get_kind(), CommandErrorKind::InternalError);
@@ -404,7 +407,10 @@ fn malformed_query_vectors_and_embedding_infrastructure_errors_fail_closed() {
             // When / Then: vector candidates are requested; invalid index data and infrastructure failures propagate.
             assert!(
                 QueryCandidates::new(read, &mut embeddings)
-                    .get_query_embedding(Some((&config, NonZeroUsize::new(2).unwrap())), "query",)
+                    .get_query_embeddings(
+                        Some((&config, NonZeroUsize::new(2).unwrap())),
+                        &["query"],
+                    )
                     .is_err()
             );
 
@@ -437,13 +443,69 @@ fn unavailable_or_changed_vector_channel_keeps_fts_fallback() {
                 (&mut unused, None),
             ] {
                 let mut candidates = QueryCandidates::new(read, provider);
-                let embedding = candidates.get_query_embedding(captured, "query").unwrap();
+                let embedding = candidates
+                    .get_query_embeddings(captured, &["query"])
+                    .unwrap()
+                    .pop()
+                    .unwrap();
                 assert!(candidates.get_vector_matches(embedding).unwrap().is_empty());
             }
 
             Ok::<_, StorageError>(())
         })
         .unwrap();
+}
+
+#[test]
+fn malformed_second_embedding_rejects_the_entire_group() {
+    // Given: a valid first result and a missing, invalid or unexplained second result.
+    let root = tempfile::TempDir::new().unwrap();
+    let storage = open_storage(&root.path().join("cache"), &root.path().join("vectors")).unwrap();
+    let config = build_config(2);
+    let captured = Some((&config, NonZeroUsize::new(2).unwrap()));
+    let identity = config.get_identity();
+    for second in [
+        None,
+        Some(QueryEmbedding::Available {
+            identity: Sha256::digest(b"other"),
+            vector: vec![1.0, 0.0],
+        }),
+        Some(QueryEmbedding::Available {
+            identity,
+            vector: vec![1.0],
+        }),
+        Some(QueryEmbedding::Available {
+            identity,
+            vector: vec![1.0, f32::INFINITY],
+        }),
+        Some(QueryEmbedding::Unavailable),
+    ] {
+        let mut query = MockQuery::new();
+        let mut embeddings = vec![QueryEmbedding::Available {
+            identity,
+            vector: vec![0.0, 1.0],
+        }];
+        embeddings.extend(second);
+        query
+            .expect_embed_query_group()
+            .times(1)
+            .return_once(move |_, _, _| {
+                Ok(QueryEmbeddingGroup::Ready {
+                    embeddings,
+                    last_error: None,
+                })
+            });
+        let mut candidates = QueryCandidates::new(&storage.cache_storage, &mut query);
+
+        // When: search validates the pair before running any channel.
+        let error = candidates
+            .get_query_embeddings(captured, &["a", "b"])
+            .unwrap_err();
+
+        // Then: neither text counts as complete.
+        assert_eq!(error.get_message(), "invalid search index data");
+        assert_eq!(candidates.completed, 0);
+    }
 }
 
 #[test]
@@ -457,15 +519,19 @@ fn unavailable_group_stops_inference_and_skips_publication() {
     let mut candidates = QueryCandidates::new(&storage.cache_storage, &mut embeddings);
 
     // When: another text is processed and the search finishes.
-    let first = candidates.get_query_embedding(captured, "query").unwrap();
-    let second = candidates.get_query_embedding(captured, "next").unwrap();
+    let first = candidates
+        .get_query_embeddings(captured, &["query"])
+        .unwrap();
+    let second = candidates
+        .get_query_embeddings(captured, &["next"])
+        .unwrap();
     let links = candidates
         .finish_search(&config, 2, Ok(Vec::new()))
         .unwrap();
 
     // Then: both texts use lexical search with one group call and no diagnostic write.
-    assert_eq!(first, QueryEmbedding::Unavailable);
-    assert_eq!(second, QueryEmbedding::Unavailable);
+    assert_eq!(first, [QueryEmbedding::Unavailable]);
+    assert_eq!(second, [QueryEmbedding::Unavailable]);
     assert!(links.is_empty());
 }
 
@@ -516,12 +582,14 @@ fn interrupted_group_publishes_last_known_failure_once() {
         let mut candidates = QueryCandidates::new(&storage.cache_storage, &mut embeddings);
 
         // When: the second group fails before completing its post-inference checks.
-        let unavailable = candidates.get_query_embedding(captured, "a").unwrap();
-        let error = candidates.get_query_embedding(captured, "b").unwrap_err();
+        let unavailable = candidates.get_query_embeddings(captured, &["a"]).unwrap();
+        let error = candidates
+            .get_query_embeddings(captured, &["b"])
+            .unwrap_err();
         let result = candidates.finish_search(&config, 2, Err(error));
 
         // Then: the single publication follows text order and the primary failure is returned.
-        assert_eq!(unavailable, QueryEmbedding::Unavailable);
+        assert_eq!(unavailable, [QueryEmbedding::Unavailable]);
         assert_eq!(result.unwrap_err().get_message(), "cannot search knowledge");
     }
 }
@@ -1210,7 +1278,9 @@ mod scoped {
         let mut candidates = QueryCandidates::new(search.cache.as_ref(), &mut search.embeddings);
         let config = &fixture.config;
         let captured = Some((config, NonZeroUsize::new(2).unwrap()));
-        candidates.get_query_embedding(captured, "query").unwrap();
+        candidates
+            .get_query_embeddings(captured, &["query"])
+            .unwrap();
         let result = Err(super::super::build_invalid_search_index_error());
 
         // When: the incomplete search finalizes without a provider failure.
@@ -1248,7 +1318,9 @@ mod scoped {
                 QueryCandidates::new(search.cache.as_ref(), &mut search.embeddings);
             let config = &fixture.config;
             let captured = Some((config, NonZeroUsize::new(2).unwrap()));
-            candidates.get_query_embedding(captured, "query").unwrap();
+            candidates
+                .get_query_embeddings(captured, &["query"])
+                .unwrap();
             let result = if is_search_failed {
                 Err(super::super::build_invalid_search_index_error())
             } else {

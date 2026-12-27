@@ -711,7 +711,7 @@ fn wire_embedding_executor_at_root(
         Rc::new(cache),
         Rc::new(vector_database),
         filesystem,
-        Box::new(SystemClock::new()),
+        Arc::new(SystemClock::new()),
         MarkdownParser::new(),
         build_embedding_provider().map_err(map_error_to_service_embedding_error)?,
     ))
@@ -774,7 +774,7 @@ pub fn wire_embedder<C: service::CacheDatabase, V: service::VectorDatabase>(
         cache,
         vector_database,
         filesystem,
-        Box::new(SystemClock::new()),
+        Arc::new(SystemClock::new()),
         MarkdownParser::new(),
         build_embedding_provider()?,
     ))

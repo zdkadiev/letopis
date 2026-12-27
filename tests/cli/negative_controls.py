@@ -24,8 +24,8 @@ CONTROLS = [
 
 READING_CONTROLS = [
     ('captured-config', 'src/service/embedding.rs',
-     '        if self.provider.config_validate(config).is_err()',
-     '        let _ = self.get_configuration();\n        if self.provider.config_validate(config).is_err()',
+     '        if self.inference.provider.config_validate(config).is_err()',
+     '        let _ = self.get_configuration();\n        if self.inference.provider.config_validate(config).is_err()',
      ['--lib'], 'service::embedding::tests::captured_query_never_rereads_or_resets_configuration',
      'left: 1'),
     ('candidate-hash', 'src/service/search.rs',
