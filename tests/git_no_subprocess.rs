@@ -1,7 +1,7 @@
 //! Product-only denial/tracing intervals; Git fixtures and oracles run outside them.
 
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead};
+use letopis::service::{CacheDatabase, StorageReader};
 mod support;
 
 use letopis::{
@@ -306,7 +306,7 @@ fn nonempty_direct_drain_uses_owned_local_provider_without_git_helpers() {
                 .unwrap();
             assert_eq!(work, VectorOutcome::Current(None));
             let id = EdgeTarget::Knowledge(KnowledgeId::parse("note.md").unwrap());
-            let node = StorageRead::nodes_get_by_uri(read, &id).unwrap().unwrap();
+            let node = StorageReader::nodes_get_by_uri(read, &id).unwrap().unwrap();
             let NodeMetadata::Knowledge(node) = node.metadata else {
                 panic!("knowledge node")
             };

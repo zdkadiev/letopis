@@ -2,7 +2,7 @@ use super::git::{ObjectFormat, OwnedChild, TempRepo, isolate_command};
 use super::storage::Databases;
 use crate::support::storage::get_current;
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead, VectorDatabase};
+use letopis::service::{CacheDatabase, StorageReader, VectorDatabase};
 use letopis::{
     domain::{EdgeTarget, KnowledgeId},
     service::{EmbeddingConfig, NodeMetadata},

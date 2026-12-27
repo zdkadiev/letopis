@@ -7,7 +7,7 @@ use support::{Databases, open_storage};
 mod support;
 use letopis::{
     domain::Sha256,
-    service::{StorageErrorKind, StorageRead, VectorOutcome},
+    service::{StorageErrorKind, StorageReader, VectorOutcome},
 };
 use tempfile::TempDir;
 
@@ -576,7 +576,7 @@ fn publish_hash<C: CacheDatabase, V: VectorDatabase>(storage: &Databases<C, V>, 
         .unwrap();
 }
 
-fn assert_nearest(read: &dyn StorageRead, identity: &Sha256, query: &[f32]) {
+fn assert_nearest(read: &dyn StorageReader, identity: &Sha256, query: &[f32]) {
     let matches = unwrap_current(
         read.vector_index_get_by_vector(identity, query, query.len())
             .unwrap(),

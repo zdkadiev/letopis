@@ -3,7 +3,7 @@ use super::{
     DocumentErrorKind, DocumentResult, EmbeddingConfig, EmbeddingError, EmbeddingErrorKind,
     FileReader, GitIgnoreMode, GitWorktreeListing, GraphDiagnostics, KnowledgeMetadata,
     PROVENANCE_BATCH_SIZE, ParsedFile, ProvenanceIssue, ProvenanceRequest, SourceProvenance,
-    StorageError, StorageRead, TransactionError, VectorDatabase, VectorOutcome,
+    StorageError, StorageReader, TransactionError, VectorDatabase, VectorOutcome,
 };
 use crate::domain::{KnowledgeId, RepoPath, SourceUri};
 use crate::service::{FileError, FileErrorKind, FileResult};
@@ -70,7 +70,7 @@ pub(super) struct CandidateObservation {
 
 /// Borrows graph and provenance observers for one pinned check/status operation.
 pub(super) struct CheckObservations<'a> {
-    pub(super) storage_read: &'a dyn StorageRead,
+    pub(super) storage_reader: &'a dyn StorageReader,
     /// Graph-only diagnostics over the same supplied read view.
     pub(super) graph: &'a dyn GraphDiagnostics,
     /// Source observations with bounded batching for the selected knowledge elements.
@@ -365,11 +365,11 @@ impl CheckObservations<'_> {
 
     fn find_source_problems(&self, paths: &[RepoPath]) -> CommandResult<Vec<CommandProblem>> {
         let knowledge_provenance = self
-            .storage_read
+            .storage_reader
             .nodes_get_provenance_by_kind()
             .map_err(map_storage_error_to_check_corpus_command_error)?;
         let source_uris_by_source_id = self
-            .storage_read
+            .storage_reader
             .edges_get_by_type()
             .map_err(map_storage_error_to_check_corpus_command_error)?;
         let selected: BTreeSet<&str> = paths.iter().map(RepoPath::as_str).collect();

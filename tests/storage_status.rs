@@ -3,7 +3,7 @@ use letopis::service::{CacheDatabase, VectorDatabase};
 use support::{Databases, open_storage};
 #[path = "support/storage.rs"]
 mod support;
-use letopis::{domain::Sha256, open_status_storage, service::StorageRead};
+use letopis::{domain::Sha256, open_status_storage, service::StorageReader};
 use rusqlite::Connection;
 use std::{
     fs::{self, File},

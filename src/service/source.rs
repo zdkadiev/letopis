@@ -3,7 +3,7 @@ use super::utils::{
 };
 use super::{
     CacheDatabase, DocumentResult, FileReader, NodeMetadata, SourceAvailability, SourceObservation,
-    SourceReader, StorageRead,
+    SourceReader, StorageReader,
 };
 use crate::domain::{EdgeTarget, Sha256, SourceUri};
 use std::path::Path;
@@ -24,7 +24,7 @@ impl<F: FileReader, C: CacheDatabase> SourceReader for SourceService<F, C> {
     fn get_source_by_uri(&self, uri: &SourceUri) -> DocumentResult<Option<SourceObservation>> {
         self.cache
             .with_read_tx(|| {
-                let Some(row) = StorageRead::nodes_get_by_uri(
+                let Some(row) = StorageReader::nodes_get_by_uri(
                     self.cache.as_ref(),
                     &EdgeTarget::Source(uri.clone()),
                 )?

@@ -3,7 +3,7 @@ use letopis::service::CacheDatabase;
 use letopis::service::TransactionError;
 use letopis::{
     domain::Sha256,
-    service::{Configuration, EmbeddingConfig, NodeMetadata, StorageRead, VectorOutcome},
+    service::{Configuration, EmbeddingConfig, NodeMetadata, StorageReader, VectorOutcome},
 };
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
@@ -146,7 +146,7 @@ fn verify_regular_file(path: &Path) -> ObservationResult<()> {
 }
 
 fn observe_snapshot(
-    snapshot: &dyn StorageRead,
+    snapshot: &dyn StorageReader,
     request: &Request,
     config: &EmbeddingConfig,
 ) -> ObservationResult<Receipt> {
@@ -212,7 +212,7 @@ fn verify_dimensions(config: &EmbeddingConfig, dimensions: Option<usize>) -> Obs
     Ok(())
 }
 
-fn get_hashes(snapshot: &dyn StorageRead) -> ObservationResult<(Vec<(Sha256, usize)>, usize)> {
+fn get_hashes(snapshot: &dyn StorageReader) -> ObservationResult<(Vec<(Sha256, usize)>, usize)> {
     let mut hashes = BTreeMap::new();
     let mut sources = 0;
     for node in snapshot.nodes_get()? {
@@ -230,7 +230,7 @@ fn get_hashes(snapshot: &dyn StorageRead) -> ObservationResult<(Vec<(Sha256, usi
 }
 
 fn get_coverage(
-    snapshot: &dyn StorageRead,
+    snapshot: &dyn StorageReader,
     config: &EmbeddingConfig,
     dimensions: Option<usize>,
     hashes: &[(Sha256, usize)],

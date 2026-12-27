@@ -518,7 +518,7 @@ fn wire_searcher_with_repository(
     )
     .map_err(map_error_to_service_embedding_error)?;
     Ok(SearchService::new(
-        Box::new(move || open_search_reader(&service_directory, &directory)),
+        Box::new(move || open_search_index_reader(&service_directory, &directory)),
         is_cancelled,
         refresher,
         cache,
@@ -989,7 +989,7 @@ fn open_confined_databases(
     ))
 }
 
-/// Opens an independent search reader on the databases initialized by this invocation.
+/// Opens a search index reader with its own read-only database connection.
 ///
 /// # Arguments
 ///
@@ -1001,7 +1001,7 @@ fn open_confined_databases(
 ///
 /// # Errors
 /// Reports missing, aliased or replaced files and database open failures.
-fn open_search_reader(directory: &Path, pinned: &impl AsFd) -> StorageResult<CacheStorage> {
+fn open_search_index_reader(directory: &Path, pinned: &impl AsFd) -> StorageResult<CacheStorage> {
     with_verified_database_paths(directory, pinned, |_, _| {
         let read = storage::open_observed_database(&directory.join("cache.db"))?;
         storage::attach_read_only_vectors(&read, &directory.join("vectors.db"))?;

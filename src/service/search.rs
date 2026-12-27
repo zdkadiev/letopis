@@ -8,9 +8,9 @@ use super::{
     EmbeddingConfig, FileReader, KnowledgeMetadata, MarkdownCodec, NodeMetadata, ParsedFile,
     ProvenanceRequest, QueryEmbedding, QueryEmbeddingGroup, QueryEmbeddingGroupError, QueryEncoder,
     QueryError, QueryOutcome, RecheckFilter, Refresher, SearchEmbeddings, SearchFilters,
-    SearchFlag, SearchLink, SearchRequest, Searcher, SnapshotError, SnapshotErrorKind,
-    SourceProvenance, SourceRevisionComparison, SourceRevisionRequest, StorageRead, StorageResult,
-    TextMatch, TransactionError, VectorMatch, VectorOutcome,
+    SearchFlag, SearchIndexReader, SearchLink, SearchRequest, Searcher, SnapshotError,
+    SnapshotErrorKind, SourceProvenance, SourceRevisionComparison, SourceRevisionRequest,
+    StorageReader, StorageResult, TextMatch, TransactionError, VectorMatch, VectorOutcome,
 };
 use crate::domain::{EdgeTarget, KnowledgeId, LineRange, RepoPath, Sha256, SourceUri, TreeOid};
 use std::{
@@ -50,7 +50,7 @@ struct ParsedKnowledge {
 
 /// Tracks the model available to the next group and the diagnostics for the whole search.
 struct SearchInference<'a> {
-    storage_read: &'a dyn StorageRead,
+    storage_reader: &'a dyn StorageReader,
     embeddings: &'a mut dyn SearchEmbeddings,
     active: Option<VectorConfig<'a>>,
     completed: usize,
@@ -65,7 +65,7 @@ struct VectorConfig<'a> {
 
 /// One reader per concurrent task. Each group starts fresh transactions on the same connections.
 struct QueryExecutor<R> {
-    readers: Vec<R>,
+    index_readers: Vec<R>,
     pool: QueryPool,
     revision: u64,
 }
@@ -78,7 +78,7 @@ struct QueryModel {
 }
 
 struct SearchQuery<R> {
-    cache: R,
+    index_reader: R,
     text: String,
     model: Option<QueryModel>,
     revision: u64,
@@ -91,7 +91,7 @@ struct QueryGroup {
 }
 
 struct QueryResult<R> {
-    cache: R,
+    index_reader: R,
     outcome: Option<QueryOutcome>,
     channels: CommandResult<QueryChannels>,
 }
@@ -137,7 +137,7 @@ enum SearchDecision {
 }
 
 struct SearchEligibility<'a> {
-    storage_read: &'a dyn StorageRead,
+    storage_reader: &'a dyn StorageReader,
     filters: &'a SearchFilters,
     current: CurrentKnowledge<'a>,
     comparisons: RevisionComparisons<'a>,
@@ -153,7 +153,7 @@ struct CandidateMetadata {
 /// Each task owns its read transaction. Eligibility and link construction share the main read.
 pub(crate) struct SearchService<D, E, F, M, P, C, R = C> {
     /// Opens an independent read connection for one query.
-    open_reader: Box<dyn Fn() -> StorageResult<R>>,
+    open_search_index_reader: Box<dyn Fn() -> StorageResult<R>>,
     /// Invocation flag checked once at each query group boundary.
     is_cancelled: Arc<AtomicBool>,
     /// Canonical document publication before pinning.
@@ -182,7 +182,7 @@ impl<D, E, F, M, P, C, R> SearchService<D, E, F, M, P, C, R> {
         reason = "The composition root supplies independent dependencies without a parameter wrapper"
     )]
     pub(crate) fn new(
-        open_reader: Box<dyn Fn() -> StorageResult<R>>,
+        open_search_index_reader: Box<dyn Fn() -> StorageResult<R>>,
         is_cancelled: Arc<AtomicBool>,
         refresher: D,
         cache: Rc<C>,
@@ -192,7 +192,7 @@ impl<D, E, F, M, P, C, R> SearchService<D, E, F, M, P, C, R> {
         provenance: P,
     ) -> Self {
         Self {
-            open_reader,
+            open_search_index_reader,
             is_cancelled,
             refresher,
             cache,
@@ -219,7 +219,7 @@ impl<
     M: MarkdownCodec,
     P: SourceProvenance,
     C: CacheDatabase,
-    R: super::SearchReader + 'static,
+    R: SearchIndexReader + 'static,
 > Searcher for SearchService<D, E, F, M, P, C, R>
 {
     fn search(&mut self, request: &SearchRequest) -> CommandResult<Vec<SearchLink>> {
@@ -237,11 +237,11 @@ impl<
             .prepare_model()
             .map_err(map_error_to_search_command_error)?;
 
-        let storage_read: &dyn StorageRead = self.cache.as_ref();
+        let storage_reader: &dyn StorageReader = self.cache.as_ref();
         let parallelism = self.embeddings.get_query_parallelism().get();
-        let mut inference = SearchInference::new(storage_read, &mut self.embeddings);
+        let mut inference = SearchInference::new(storage_reader, &mut self.embeddings);
         let mut ranking = SearchRanking::new(SearchEligibility {
-            storage_read,
+            storage_reader,
             filters: &request.filters,
             current: CurrentKnowledge {
                 filesystem: &self.filesystem,
@@ -256,7 +256,8 @@ impl<
             .with_read_tx(|| {
                 inference.capture_vector_config(&config)?;
                 let width = parallelism.min(queries.len());
-                let mut executor = QueryExecutor::new(&self.open_reader, storage_read, width)?;
+                let mut executor =
+                    QueryExecutor::new(&self.open_search_index_reader, storage_reader, width)?;
                 for texts in queries.chunks(parallelism) {
                     if self.is_cancelled.load(Ordering::SeqCst) {
                         return Err(CommandError::CANCELLED);
@@ -334,7 +335,7 @@ impl<'a> SearchRanking<'a> {
         }
         let revision = self
             .eligibility
-            .storage_read
+            .storage_reader
             .project_get_by_id()
             .map_err(map_error_to_search_command_error)?;
         let mut links = Vec::with_capacity(limit.get().min(ranked.len()));
@@ -555,7 +556,7 @@ impl SearchEligibility<'_> {
 
     fn get_candidate_metadata_by_id(&self, id: &KnowledgeId) -> CommandResult<CandidateMetadata> {
         let stored = self
-            .storage_read
+            .storage_reader
             .nodes_get_by_uri(&EdgeTarget::Knowledge(id.clone()))
             .map_err(map_error_to_search_command_error)?
             .ok_or_else(build_invalid_search_index_error)?;
@@ -573,7 +574,7 @@ impl SearchEligibility<'_> {
 
     fn get_source_bindings_by_id(&self, id: &KnowledgeId) -> CommandResult<BTreeSet<SourceUri>> {
         Ok(self
-            .storage_read
+            .storage_reader
             .edges_get_by_source_id(Some(id))
             .map_err(map_error_to_search_command_error)?
             .into_iter()
@@ -656,9 +657,12 @@ impl CurrentKnowledge<'_> {
 }
 
 impl<'a> SearchInference<'a> {
-    fn new(storage_read: &'a dyn StorageRead, embeddings: &'a mut dyn SearchEmbeddings) -> Self {
+    fn new(
+        storage_reader: &'a dyn StorageReader,
+        embeddings: &'a mut dyn SearchEmbeddings,
+    ) -> Self {
         Self {
-            storage_read,
+            storage_reader,
             embeddings,
             active: None,
             completed: 0,
@@ -672,7 +676,7 @@ impl<'a> SearchInference<'a> {
             return Ok(());
         };
         let VectorOutcome::Current(Some(dimensions)) = self
-            .storage_read
+            .storage_reader
             .vector_index_config_get_by_id(&config.get_identity())
             .map_err(map_error_to_search_command_error)?
         else {
@@ -805,22 +809,23 @@ impl VectorConfig<'_> {
     }
 }
 
-impl<R: super::SearchReader + 'static> QueryExecutor<R> {
+impl<R: SearchIndexReader + 'static> QueryExecutor<R> {
     fn new(
-        open_reader: &dyn Fn() -> StorageResult<R>,
-        storage_read: &dyn StorageRead,
+        open_search_index_reader: &dyn Fn() -> StorageResult<R>,
+        storage_reader: &dyn StorageReader,
         width: usize,
     ) -> CommandResult<Self> {
-        let revision = storage_read
+        let revision = storage_reader
             .project_get_by_id()
             .map_err(map_error_to_search_command_error)?;
         let pool = QueryPool::new(width).map_err(map_error_to_search_command_error)?;
-        let mut readers = Vec::with_capacity(width);
+        let mut index_readers = Vec::with_capacity(width);
         for _ in 0..width {
-            readers.push(open_reader().map_err(map_error_to_search_command_error)?);
+            index_readers
+                .push(open_search_index_reader().map_err(map_error_to_search_command_error)?);
         }
         Ok(Self {
-            readers,
+            index_readers,
             pool,
             revision,
         })
@@ -833,12 +838,12 @@ impl<R: super::SearchReader + 'static> QueryExecutor<R> {
     ) -> CommandResult<QueryGroup> {
         let mut tasks = Vec::with_capacity(texts.len());
         for &text in texts {
-            let cache = self
-                .readers
+            let index_reader = self
+                .index_readers
                 .pop()
                 .ok_or_else(build_invalid_search_index_error)?;
             let query = SearchQuery {
-                cache,
+                index_reader,
                 text: text.to_owned(),
                 model: model.cloned(),
                 revision: self.revision,
@@ -848,7 +853,7 @@ impl<R: super::SearchReader + 'static> QueryExecutor<R> {
         let mut outcomes = Vec::with_capacity(tasks.len());
         let mut channels = Vec::with_capacity(tasks.len());
         for result in self.pool.run(tasks) {
-            self.readers.push(result.cache);
+            self.index_readers.push(result.index_reader);
             outcomes.extend(result.outcome);
             channels.push(result.channels);
         }
@@ -859,14 +864,14 @@ impl<R: super::SearchReader + 'static> QueryExecutor<R> {
     }
 }
 
-impl<R: super::SearchReader> SearchQuery<R> {
+impl<R: SearchIndexReader> SearchQuery<R> {
     /// Pins both channels before inference and returns the reader after closing its transaction.
     ///
     /// The caller can still publish a provider failure if the later text lookup failed.
     fn run(self) -> QueryResult<R> {
         let mut outcome = None;
         let channels = self
-            .cache
+            .index_reader
             .with_read_tx(|| {
                 self.verify_revision()?;
                 if let Some(model) = &self.model {
@@ -874,7 +879,7 @@ impl<R: super::SearchReader> SearchQuery<R> {
                 }
                 let tokens = tokenize_query(&self.text);
                 let text = self
-                    .cache
+                    .index_reader
                     .text_index_get_by_any_token(&tokens)
                     .map_err(map_error_to_search_command_error)?;
                 let semantic = self.get_vector_matches(outcome.as_ref())?;
@@ -882,7 +887,7 @@ impl<R: super::SearchReader> SearchQuery<R> {
             })
             .map_err(map_transaction_error_to_search_command_error);
         QueryResult {
-            cache: self.cache,
+            index_reader: self.index_reader,
             outcome,
             channels,
         }
@@ -890,7 +895,7 @@ impl<R: super::SearchReader> SearchQuery<R> {
 
     fn verify_revision(&self) -> CommandResult<()> {
         let revision = self
-            .cache
+            .index_reader
             .project_get_by_id()
             .map_err(map_error_to_search_command_error)?;
         if revision != self.revision {
@@ -911,7 +916,7 @@ impl<R: super::SearchReader> SearchQuery<R> {
         };
         verify_query_vector(vector, model.dimensions)?;
         match self
-            .cache
+            .index_reader
             .vector_index_get_by_vector(&model.identity, vector, model.dimensions.get())
             .map_err(map_error_to_search_command_error)?
         {

@@ -1,6 +1,6 @@
 use crate::support::storage::get_current;
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead, VectorDatabase};
+use letopis::service::{CacheDatabase, StorageReader, VectorDatabase};
 use support::reading::ReadingRepo;
 use support::storage::{Databases, open_storage};
 mod support;
@@ -1006,7 +1006,7 @@ fn cleanup_retains_skipped_and_exhausted_references_and_removes_orphans() {
     assert!(
         storage
             .cache
-            .with_read_tx(|| StorageRead::nodes_get_by_uri(&storage.cache, &id))
+            .with_read_tx(|| StorageReader::nodes_get_by_uri(&storage.cache, &id))
             .unwrap()
             .is_some()
     );

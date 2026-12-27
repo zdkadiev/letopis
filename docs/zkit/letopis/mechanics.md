@@ -161,9 +161,10 @@ HTTP/HTTPS — непрозрачные адреса: сохраняются н�
 и локального чтения; `hash=NULL`, lines отсутствуют, состояние `Unfetched`.
 Минимум `created_at` вычисляется по авторским timestamp знаний с эффективными
 external-ссылками. Невалидный referrer сохраняет последнюю валидную проекцию.
-Текущий SourceReader использует переданный pinned StorageRead, проверяет членство
-до I/O и наблюдает live bytes локального файла; не обновляет кэш и не возвращает
-source text. Недоступный файл/полный диапазон — SourceNotFound, инфраструктурная
+`SourceReader::get_source_by_uri` работает через переданный сервису `CacheDatabase`.
+В области `with_read_tx` сервис проверяет наличие источника через `StorageReader`
+до обращения к файловой системе. Он наблюдает текущие локальные байты,
+возвращает только метаданные и доступность, не обновляя индекс. Недоступный файл/полный диапазон — SourceNotFound, инфраструктурная
 ошибка — typed Result error. Исторические алгоритмы ниже уточнены реализованной границей TK-21.
 При upgrade старых URL нужна [явная пересборка производного кэша](../../development.md#tk-20-явная-пересборка-кэша-при-обновлении),
 с сохранением Markdown/Git/vectors/config/lock files; CLI reindex пока не реализован.
@@ -259,7 +260,10 @@ TK-28 UI, пилоты и gates этой проверкой не сертифи�
 в порядке Rust `str::Ord`, сохраняя регистр и пробелы. Токены — непрерывные
 последовательности букв и цифр Unicode. Строку без токенов пропускаем без MATCH
 и обращения к провайдеру. Если таких строк весь массив, результат пуст.
-`StorageRead::text_index_get_by_any_token` принимает литеральные токены.
+Задача строки получает узкий интерфейс `SearchIndexReader`. В одной транзакции
+она проверяет ревизию, читает текстовые совпадения и при наличии вектора
+запрашивает семантические. Метод `text_index_get_by_any_token` принимает
+литеральные токены.
 `CacheStorage` экранирует двойные кавычки, заключает каждый токен в кавычки,
 соединяет их через OR и передаёт выражение параметром MATCH. AND, OR и NEAR
 остаются словами. Источник доступен в inspect/traverse, отдельного поискового
@@ -303,7 +307,7 @@ O(U + P × M) записей. Одновременно могут существ
 
 Traverse — BFS от уникальных ID; все старты проверяются до обхода, неизвестный ID отклоняет вызов. Рёбра к отсутствующей цели пропускаются; посещённые узлы повторно не расширяются, поэтому includes-цикл, о котором сообщает check, не зацикливает обход ([D-95](decisions.md#D-95)). Соседи упорядочены по (тип, ID цели); relations исключает includes, containment оставляет includes, both объединяет. Direction применяется отдельно: outgoing/incoming/both; includes также один шаг глубины. Посещённые ID возвращаются один раз, старты исключены, но расширяются. Depth=0 возвращает пустые элементы/рёбра. Limit ограничивает суммарные vertex/metavertex/source по X-1; edge_limit независимо ограничивает возвращённые фактически пройденные edges, не прекращает поиск элементов. При отсутствии edge_limit edges не включается. Рёбра добавляются только при фактическом рассмотрении перехода в допустимой глубине; альтернативный путь к уже посещённой вершине тоже пройден, но не дублирует элемент. Когда достигнут node limit, новые переходы не выполняются; никакого induced graph всех связей между результатами не строится.
 
-Уточнение TK-23: чистый domain Graph содержит выбранные identities/edges; GraphService выполняет инкрементальный BFS через object-safe GraphRead. FIFO использует компактные discovery IDs; visited/результат/optional edges ограничены starts и лимитами, плюс не более двух страниц по 32 neighbor records. Для incoming ID порядка — достигнутый сосед, тройка сохраняет исходную ориентацию. Strict per-direction keysets используют directional indexes, endpoint joins и filters до LIMIT. Прогретый refresh читает отдельный distinct набор source roots вместо metadata всех nodes. Bindings выбранного знания наблюдаются page→provenance→next page, не собираются целиком. Traversal не вызывает query embedding; readiness остаётся до единственного pin. Первоначальная/изменённая публикация, file/root sets, parsing и JSON не входят в обещание BFS bound. [Evidence, host/Linux native receipts и завершённые reviews](checks/TK-23/report.md).
+Уточнение TK-23: чистый domain Graph содержит выбранные identities/edges; GraphService выполняет инкрементальный BFS через объектно-безопасный интерфейс `GraphReader`. FIFO использует компактные discovery IDs; visited/результат/optional edges ограничены starts и лимитами, плюс не более двух страниц по 32 neighbor records. Для incoming ID порядка — достигнутый сосед, тройка сохраняет исходную ориентацию. Strict per-direction keysets используют directional indexes, endpoint joins и filters до LIMIT. Прогретый refresh читает отдельный distinct набор source roots вместо metadata всех nodes. Bindings выбранного знания наблюдаются page→provenance→next page, не собираются целиком. Traversal не вызывает query embedding; readiness остаётся до единственного pin. Первоначальная/изменённая публикация, file/root sets, parsing и JSON не входят в обещание BFS bound. [Evidence, host/Linux native receipts и завершённые reviews](checks/TK-23/report.md).
 
 Inspect пакетно получает у B-2 один Git snapshot текущих файлов для element_ids знаний и source ([D-93](decisions.md#D-93)); рёбра inspect не адресует. I-12 возвращает Map<ElementId, InspectedElement> с path/lines/hash; для знания кодек находит элемент в этом tree, для source берутся адресованные байты. Отсутствующий в текущем tree ID отклоняет всю группу, дубли выдаются один раз. Индексные stale координаты не подставляются. JSON содержит только метаданные/ссылки. Агент, которому нужен согласованный набор содержимого, читает все пути из этого же tree по [D-77](decisions.md#D-77).
 

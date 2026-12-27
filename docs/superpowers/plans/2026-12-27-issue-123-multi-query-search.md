@@ -53,7 +53,7 @@
 перечислить командой ниже.
 
 **Interfaces:**
-`StorageRead::text_index_get_by_any_token(&self, tokens: &[&str]) -> StorageResult<Vec<TextMatch>>` и
+`StorageReader::text_index_get_by_any_token(&self, tokens: &[&str]) -> StorageResult<Vec<TextMatch>>` и
 `vector_index_get_by_vector(&self, expected: &Sha256, query: &[f32], dimensions: usize) -> StorageResult<VectorOutcome<Vec<VectorMatch>>>`.
 Сохранить поля существующих типов совпадений для проверки ID, row_id, search_hash и метрик. Прежний лимит
 исчезает из методов хранилища и их документации. В `search.rs` один приватный `SearchRanking` на вызов с

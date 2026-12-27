@@ -1,6 +1,6 @@
 use super::storage::open_storage;
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead};
+use letopis::service::{CacheDatabase, StorageReader};
 use letopis::{
     domain::{Edge, EdgeTarget, KnowledgeId, RepoPath, SourceUri},
     service::{FileRow, NodeMetadata, StoredNode},

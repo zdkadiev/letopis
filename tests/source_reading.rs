@@ -6,8 +6,8 @@ use letopis::{
     domain::{LineRange, Sha256, SourceUri},
     open_cache_storage,
     service::{
-        CacheDatabase, DocumentErrorKind, Refresher, SourceAvailability, SourceReader, StorageRead,
-        StorageResult,
+        CacheDatabase, DocumentErrorKind, Refresher, SourceAvailability, SourceReader,
+        StorageReader, StorageResult,
     },
     wire_document_refresher, wire_source_reader,
 };

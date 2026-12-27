@@ -60,7 +60,7 @@ impl<D: Refresher, P: SourceProvenance, C: CacheDatabase> Checker for CheckServi
         .map_err(map_check_document_error_to_command_error)?;
         self.cache
             .with_read_tx(|| {
-                let view: &dyn super::StorageRead = self.cache.as_ref();
+                let view: &dyn super::StorageReader = self.cache.as_ref();
                 if paths.is_empty()
                     && view
                         .project_get_by_id()
@@ -73,7 +73,7 @@ impl<D: Refresher, P: SourceProvenance, C: CacheDatabase> Checker for CheckServi
                     ));
                 }
                 let observations = CheckObservations {
-                    storage_read: self.cache.as_ref(),
+                    storage_reader: self.cache.as_ref(),
                     graph: self.diagnostics.as_ref(),
                     provenance: &self.provenance,
                 };

@@ -4,7 +4,7 @@ use super::{
     DiffReport, DiffRequest, DiffSource, DiffSourceState, DocumentError, FileErrorKind, FileReader,
     GitRevisionError, GitRevisions, KnowledgeMetadata, NodeMetadata, Refresher, ResolvedRevision,
     SnapshotError, SnapshotErrorKind, SnapshotFileContent, SnapshotState, SourceDiffer,
-    StorageError, StorageRead, TransactionError, VerifiedGitSnapshots,
+    StorageError, StorageReader, TransactionError, VerifiedGitSnapshots,
 };
 use crate::domain::{
     CommitOid, Edge, EdgeTarget, KnowledgeId, LocalSource, RepoPath, Sha256, SourceChange,
@@ -178,7 +178,7 @@ impl<C: CacheDatabase> DiffService<C> {
         &self,
         ids: &BTreeSet<KnowledgeId>,
     ) -> CommandResult<BTreeMap<KnowledgeId, KnowledgeMetadata>> {
-        let storage: &dyn StorageRead = self.cache.as_ref();
+        let storage: &dyn StorageReader = self.cache.as_ref();
         let nodes = if ids.is_empty() {
             storage
                 .nodes_get()

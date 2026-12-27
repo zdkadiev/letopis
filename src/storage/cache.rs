@@ -17,9 +17,9 @@ use crate::{
     },
     service::{
         CacheDatabase, ElementAddress, EmbeddingFailure, EmbeddingWork, FileRow, GraphNeighbor,
-        GraphNodeKey, GraphNodeRef, GraphRead, KnowledgeMetadata, KnowledgeProvenance,
+        GraphNodeKey, GraphNodeRef, GraphReader, KnowledgeMetadata, KnowledgeProvenance,
         NEIGHBOR_PAGE_QUANTUM, NeighborDirection, NeighborPageRequest, NodeMetadata, QueryError,
-        SourceMetadata, StorageError, StorageErrorKind, StorageRead, StorageResult, StoredNode,
+        SourceMetadata, StorageError, StorageErrorKind, StorageReader, StorageResult, StoredNode,
         TextMatch, TransactionError, TransactionRequirement, TraversalMode, VectorMatch,
         VectorOutcome,
     },
@@ -416,7 +416,7 @@ impl CacheDatabase for CacheStorage {
     }
 }
 
-impl StorageRead for CacheStorage {
+impl StorageReader for CacheStorage {
     fn nodes_get_by_kind(&self) -> StorageResult<u64> {
         nodes_get_by_kind(self.get_connection()?)
     }
@@ -699,7 +699,7 @@ impl StorageRead for CacheStorage {
     }
 }
 
-impl crate::service::SearchReader for CacheStorage {
+impl crate::service::SearchIndexReader for CacheStorage {
     fn with_read_tx<T, E, F>(&self, operation: F) -> Result<T, TransactionError<E>>
     where
         F: FnOnce() -> Result<T, E>,
@@ -708,11 +708,11 @@ impl crate::service::SearchReader for CacheStorage {
     }
 
     fn project_get_by_id(&self) -> StorageResult<u64> {
-        StorageRead::project_get_by_id(self)
+        StorageReader::project_get_by_id(self)
     }
 
     fn text_index_get_by_any_token(&self, tokens: &[&str]) -> StorageResult<Vec<TextMatch>> {
-        StorageRead::text_index_get_by_any_token(self, tokens)
+        StorageReader::text_index_get_by_any_token(self, tokens)
     }
 
     fn vector_index_get_by_vector(
@@ -721,11 +721,11 @@ impl crate::service::SearchReader for CacheStorage {
         query: &[f32],
         dimensions: usize,
     ) -> StorageResult<VectorOutcome<Vec<VectorMatch>>> {
-        StorageRead::vector_index_get_by_vector(self, expected, query, dimensions)
+        StorageReader::vector_index_get_by_vector(self, expected, query, dimensions)
     }
 }
 
-impl GraphRead for CacheStorage {
+impl GraphReader for CacheStorage {
     fn nodes_get_by_uri(&self, uri: &ElementAddress) -> StorageResult<Option<GraphNodeRef>> {
         let db = self.get_connection()?;
         let (sql, values) = build_query(

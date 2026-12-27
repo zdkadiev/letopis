@@ -5,7 +5,7 @@ use letopis::{
     open_cache_storage,
     service::{
         CacheDatabase, CommandErrorKind, CommandProblem, GraphDiagnostics, NodeMetadata, Refresher,
-        StorageRead, StorageResult,
+        StorageReader, StorageResult,
     },
     wire_document_refresher, wire_graph_diagnostics,
 };

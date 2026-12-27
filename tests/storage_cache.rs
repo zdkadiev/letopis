@@ -1,6 +1,6 @@
 use letopis::service::StorageError;
 use letopis::service::TransactionError;
-use letopis::service::{CacheDatabase, GraphRead, StorageRead, VectorDatabase};
+use letopis::service::{CacheDatabase, GraphReader, StorageReader, VectorDatabase};
 use storage_support::{Databases, open_storage};
 #[path = "support/storage.rs"]
 mod storage_support;
@@ -57,7 +57,7 @@ fn shared_read_exposes_graph_and_metadata_in_one_scope() {
     // When: one closure reads metadata and graph identity through the same owner.
     storage.cache.with_read_tx(|| -> letopis::service::StorageResult<()> {
         let nodes = storage.cache.nodes_get()?;
-        let reference = GraphRead::nodes_get_by_uri(&storage.cache, &ElementAddress::parse("a.md").unwrap())?.unwrap();
+        let reference = GraphReader::nodes_get_by_uri(&storage.cache, &ElementAddress::parse("a.md").unwrap())?.unwrap();
         // Then: both roles observe the known node at publication revision one.
         assert_eq!(storage.cache.project_get_by_id()?,1);
         assert_eq!(nodes.len(),1);
@@ -98,7 +98,7 @@ fn closure_commit_abort_and_identity_guards() {
             assert_eq!(storage.cache.project_get_by_id()?, 1);
             assert_eq!(storage.cache.nodes_get()?.len(), 1);
             assert!(
-                StorageRead::nodes_get_by_uri(&storage.cache, &build_target("b.md"))?.is_none()
+                StorageReader::nodes_get_by_uri(&storage.cache, &build_target("b.md"))?.is_none()
             );
             Ok(())
         })
@@ -167,7 +167,7 @@ fn cache_commit_preserves_node_row_id() {
             assert!(alpha.is_empty());
             assert_eq!(beta.len(), 1);
             assert_eq!(
-                StorageRead::nodes_get_by_uri(
+                StorageReader::nodes_get_by_uri(
                     read,
                     &EdgeTarget::Knowledge(KnowledgeId::parse("a.md").unwrap())
                 )
@@ -218,7 +218,7 @@ fn source_missing_bytes_and_declared_targets_round_trip() {
             let read = &db.cache;
             // When / Then: the metadata is published and retrieved; source identities and optional data round-trip unchanged.
             assert_eq!(
-                StorageRead::nodes_get_by_uri(read, &id)
+                StorageReader::nodes_get_by_uri(read, &id)
                     .unwrap()
                     .unwrap()
                     .metadata,
@@ -229,7 +229,7 @@ fn source_missing_bytes_and_declared_targets_round_trip() {
                 vec![external, dangling]
             );
             assert!(
-                StorageRead::nodes_get_by_uri(read, &build_target("missing.md"))
+                StorageReader::nodes_get_by_uri(read, &build_target("missing.md"))
                     .unwrap()
                     .is_none()
             );
@@ -282,7 +282,7 @@ fn incoming_edges_survive_target_delete_and_reappear() {
                 vec![declared.clone()]
             );
             assert!(
-                StorageRead::nodes_get_by_uri(read, &build_target("b.md"))
+                StorageReader::nodes_get_by_uri(read, &build_target("b.md"))
                     .unwrap()
                     .is_none()
             );
@@ -301,7 +301,7 @@ fn incoming_edges_survive_target_delete_and_reappear() {
         .with_read_tx(|| {
             let read = &db.cache;
             assert!(
-                StorageRead::nodes_get_by_uri(read, &build_target("b.md"))
+                StorageReader::nodes_get_by_uri(read, &build_target("b.md"))
                     .unwrap()
                     .is_some()
             );
@@ -366,7 +366,7 @@ fn source_projection_can_be_recomputed_and_removed() {
             let read = &db.cache;
             // Then: stored source data follows the published projection.
             assert_eq!(
-                StorageRead::nodes_get_by_uri(read, &id)
+                StorageReader::nodes_get_by_uri(read, &id)
                     .unwrap()
                     .unwrap()
                     .metadata,
@@ -395,7 +395,11 @@ fn source_projection_can_be_recomputed_and_removed() {
         .with_read_tx(|| {
             let read = &db.cache;
             // Then: stored source data follows the published projection.
-            assert!(StorageRead::nodes_get_by_uri(read, &id).unwrap().is_none());
+            assert!(
+                StorageReader::nodes_get_by_uri(read, &id)
+                    .unwrap()
+                    .is_none()
+            );
             assert!(read.edges_get_by_source_id(None).unwrap().is_empty());
             Ok::<_, StorageError>(())
         })
@@ -614,7 +618,7 @@ fn revision_overflow_rolls_back() {
             let read = &db.cache;
             assert_eq!(read.project_get_by_id().unwrap(), i64::MAX as u64);
             assert!(
-                StorageRead::nodes_get_by_uri(read, &build_target("a.md"))
+                StorageReader::nodes_get_by_uri(read, &build_target("a.md"))
                     .unwrap()
                     .is_none()
             );
@@ -888,7 +892,7 @@ fn malformed_persisted_values_return_internal_errors() {
         // When / Then: typed storage reads decode the rows; malformed values return internal errors.
         assert_eq!(
             db.cache
-                .with_read_tx(|| Ok::<_, StorageError>(StorageRead::nodes_get_by_uri(
+                .with_read_tx(|| Ok::<_, StorageError>(StorageReader::nodes_get_by_uri(
                     &db.cache,
                     &build_target("a.md")
                 )))
@@ -963,14 +967,14 @@ fn knowledge_and_source_optional_fields_survive_reopen() {
             let read = &reopened.cache;
             // Then: optional metadata fields survive intact.
             assert_eq!(
-                StorageRead::nodes_get_by_uri(read, &build_target("a.md#Section"))
+                StorageReader::nodes_get_by_uri(read, &build_target("a.md#Section"))
                     .unwrap()
                     .unwrap()
                     .metadata,
                 knowledge
             );
             assert_eq!(
-                StorageRead::nodes_get_by_uri(read, &source_id)
+                StorageReader::nodes_get_by_uri(read, &source_id)
                     .unwrap()
                     .unwrap()
                     .metadata,
@@ -1078,7 +1082,7 @@ fn deleting_node_removes_fts_and_refuses_remaining_outgoing_edges() {
             );
             assert!(read.edges_get_by_source_id(None).unwrap().is_empty());
             assert!(
-                StorageRead::nodes_get_by_uri(read, &build_target("a.md"))
+                StorageReader::nodes_get_by_uri(read, &build_target("a.md"))
                     .unwrap()
                     .is_none()
             );
@@ -1273,7 +1277,7 @@ fn get_nodes_preserves_metadata_and_row_ids() {
     let original = db
         .cache
         .with_read_tx(|| {
-            Ok::<_, StorageError>(StorageRead::nodes_get_by_uri(
+            Ok::<_, StorageError>(StorageReader::nodes_get_by_uri(
                 &db.cache,
                 &build_target("a%b.md"),
             ))
@@ -1350,7 +1354,7 @@ fn assert_empty<C: CacheDatabase, V: VectorDatabase>(db: &Databases<C, V>) {
             let read = &db.cache;
             assert_eq!(read.project_get_by_id().unwrap(), 0);
             assert!(
-                StorageRead::nodes_get_by_uri(read, &build_target("a.md"))
+                StorageReader::nodes_get_by_uri(read, &build_target("a.md"))
                     .unwrap()
                     .is_none()
             );

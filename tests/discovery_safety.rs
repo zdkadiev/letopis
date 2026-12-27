@@ -1,7 +1,7 @@
 //! Discovery file failures and non-refreshing command isolation.
 mod support;
 
-use letopis::service::{CacheDatabase, FileRow, StorageRead};
+use letopis::service::{CacheDatabase, FileRow, StorageReader};
 use serde_json::Value;
 use std::{
     fs,

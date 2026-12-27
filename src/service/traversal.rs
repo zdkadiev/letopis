@@ -2,10 +2,10 @@ use super::utils::map_document_error_to_command_error;
 use super::utils::map_file_result_to_document_result;
 use super::{
     CacheDatabase, CommandError, CommandErrorKind, CommandResult, DocumentError, ElementAddress,
-    ElementLocation, EmbeddingReadiness, FileReader, GraphNeighbor, GraphNodeKey, GraphRead,
+    ElementLocation, EmbeddingReadiness, FileReader, GraphNeighbor, GraphNodeKey, GraphReader,
     GraphWalk, KnowledgeMetadata, MarkdownCodec, NEIGHBOR_PAGE_QUANTUM, NeighborCursor,
     NeighborDirection, NeighborPageRequest, NodeMetadata, ProvenanceRequest, Refresher, SearchFlag,
-    SourceAvailability, SourceProvenance, SourceReader, StorageRead, TransactionError, Traversal,
+    SourceAvailability, SourceProvenance, SourceReader, StorageReader, TransactionError, Traversal,
     TraversalLink, TraversalMode, TraversalRequest, Traverser, utils::is_current_knowledge,
 };
 use crate::domain::{EXTERNAL_EDGE_TYPE, EdgeTarget, EdgeType, Graph, RepoPath, SourceUri};
@@ -35,7 +35,7 @@ pub(crate) struct TraversalService<F, C> {
 }
 
 struct LinkObservations<'a, F, C> {
-    storage_read: &'a C,
+    storage_reader: &'a C,
     filesystem: &'a F,
     markdown: &'a dyn MarkdownCodec,
     sources: &'a dyn SourceReader,
@@ -82,7 +82,7 @@ impl<F: FileReader, C: CacheDatabase> Traverser for TraversalService<F, C> {
             .with_read_tx(|| {
                 let graph = self.graph.traverse(request)?;
                 let observations = LinkObservations {
-                    storage_read: self.cache.as_ref(),
+                    storage_reader: self.cache.as_ref(),
                     filesystem: &self.filesystem,
                     markdown: self.markdown.as_ref(),
                     sources: self.sources.as_ref(),
@@ -94,7 +94,7 @@ impl<F: FileReader, C: CacheDatabase> Traverser for TraversalService<F, C> {
     }
 }
 
-impl<F: FileReader, C: StorageRead + GraphRead> LinkObservations<'_, F, C> {
+impl<F: FileReader, C: StorageReader + GraphReader> LinkObservations<'_, F, C> {
     fn get_traversal(&self, graph: Graph) -> CommandResult<Traversal> {
         let (elements, edges) = graph.into_parts();
         let elements = elements
@@ -131,7 +131,7 @@ impl<F: FileReader, C: StorageRead + GraphRead> LinkObservations<'_, F, C> {
             path: ElementLocation::Local(path),
             lines: Some(node.lines),
             revision: self
-                .storage_read
+                .storage_reader
                 .project_get_by_id()
                 .map_err(map_error_to_traversal_command_error)?,
             flags,
@@ -150,7 +150,7 @@ impl<F: FileReader, C: StorageRead + GraphRead> LinkObservations<'_, F, C> {
         &self,
         element: &EdgeTarget,
     ) -> CommandResult<KnowledgeMetadata> {
-        let stored = StorageRead::nodes_get_by_uri(self.storage_read, element)
+        let stored = StorageReader::nodes_get_by_uri(self.storage_reader, element)
             .map_err(map_error_to_traversal_command_error)?;
         let Some(stored) = stored else {
             return Err(CommandError::new(
@@ -202,7 +202,7 @@ impl<F: FileReader, C: StorageRead + GraphRead> LinkObservations<'_, F, C> {
             path,
             lines,
             revision: self
-                .storage_read
+                .storage_reader
                 .project_get_by_id()
                 .map_err(map_error_to_traversal_command_error)?,
             flags,
@@ -210,7 +210,7 @@ impl<F: FileReader, C: StorageRead + GraphRead> LinkObservations<'_, F, C> {
     }
 }
 
-impl<F: FileReader, C: GraphRead> LinkObservations<'_, F, C> {
+impl<F: FileReader, C: GraphReader> LinkObservations<'_, F, C> {
     /// Observes outgoing source bindings in bounded pages.
     ///
     /// Traversal filters do not apply.
@@ -221,7 +221,7 @@ impl<F: FileReader, C: GraphRead> LinkObservations<'_, F, C> {
     fn observe_bindings(&self, node: &KnowledgeMetadata) -> CommandResult<BTreeSet<SearchFlag>> {
         let id = ElementAddress::parse(node.id.as_str())?;
         let handle = self
-            .storage_read
+            .storage_reader
             .nodes_get_by_uri(&id)
             .map_err(map_error_to_traversal_command_error)?
             .ok_or_else(build_invalid_traversal_index_error)?;
@@ -274,7 +274,7 @@ impl<F: FileReader, C: GraphRead> LinkObservations<'_, F, C> {
         types: &BTreeSet<EdgeType>,
         after: Option<&NeighborCursor>,
     ) -> CommandResult<Vec<GraphNeighbor>> {
-        self.storage_read
+        self.storage_reader
             .edges_get_by_row_id_and_type(&NeighborPageRequest {
                 node: key,
                 direction: NeighborDirection::Outgoing,

@@ -114,7 +114,7 @@ CLI-обработчики команд образуют отдельный вх
 
 Уточнение пользователя 2026-10-22: Storage, Service, Git, Embedding и остальные ответственности разделены модулями и связаны явными интерфейсами. В Rust интерфейсы — `trait`, конкретные сервисы/адаптеры — `struct` с `impl` соответствующего trait.
 
-Application-owned interfaces, including `CacheDatabase`, `VectorDatabase`, `StorageRead` and `GraphRead`, are declared directly in `service/mod.rs`. Shared service values live in `service/types.rs`, and service failures in `service/error.rs`; concrete services remain flat files in `service/`.
+Application-owned interfaces, including `CacheDatabase`, `VectorDatabase`, `StorageReader`, `GraphReader` and `SearchIndexReader`, are declared directly in `service/mod.rs`. Shared service values live in `service/types.rs`, and service failures in `service/error.rs`; concrete services remain flat files in `service/`.
 
 Уточнение пользователя 2026-11-01: все application-owned traits, включая Storage и scoped transaction interfaces, объявлены непосредственно в `service/mod.rs`. Отдельные trait-файлы удалены. Конкретные сервисы сохраняют собственные файлы, общие публичные значения собраны в `service/types.rs`, а ошибки/diagnostics/result aliases — в `service/error.rs`, с явными реэкспортами прежних имён из service. Для центрального файла интерфейсов допустим размер свыше обычного ориентира; runtime, публичные пути, сигнатуры и lifetime-контракты не меняются.
 
@@ -140,9 +140,18 @@ CLI вызывает интерфейсы сервисов; сервисы по�
 
 Эта раскладка описывает текущую реализацию. Во время фиксации D-99 код использовал имена TK-8; перенос и переименование выполнены в TK-9. Исторические спецификации, планы и evidence TK-7/TK-8 сохраняют исходные пути своего снимка, а действующие инструкции и новые документы используют D-99.
 
-Уточнение пользователя 2026-11-01: Storage и StatusStorage возвращают обычные boxed transaction interfaces с lifetime `'_` от `&mut self`, вместо Read<'a>/CacheWrite<'a>/VectorWrite<'a>. ReadTransaction объединяет StorageRead и GraphRead; status сохраняет более узкий StorageRead. Commit потребляет Box, drop/ошибка откатывают write unit. Конкретные SQLite transactions по-прежнему заимствуют connection. Это осознанный обмен GAT/части service generics на heap allocation и dynamic dispatch; схемы, CLI/JSON и ownership блокировок не меняются.
+Область чтения принадлежит `CacheDatabase`. В ней `StorageReader` читает данные кэша,
+а `GraphReader` разрешает адреса вершин и читает соседей страницами. Для задачи
+одной поисковой строки достаточно внутреннего `SearchIndexReader`. Он открывает
+транзакцию чтения, получает ревизию знаний и возвращает полные текстовые
+и векторные совпадения. Операции записи и обхода графа ему недоступны.
 
-Интерфейсы задаются потребностями сценариев и владением данными. По [D-98](decisions.md#D-98) Storage — один прикладной интерфейс к кэшу и vectors.db; write unit/read view остаются явными типизированными возможностями с собственным временем жизни и границами транзакций, а не произвольным SQL API. Публичные интерфейсы сервисов добавляются вместе с реализацией сценариев; пустые каталоги, forwarding-сервисы и набор будущих traits заранее не создаются. Существующий чистый Markdown-parser подключается через адаптер, когда у сервиса появляется соответствующая потребность. Это конкретизация уже принятой hexagonal-архитектуры, без новых процессов, wire-протоколов или Cargo crates.
+Реализация `CacheStorage` поддерживает все три интерфейса. Записью векторов
+владеет `VectorStorage` через `VectorDatabase`. Сервисы получают зависимости
+через конструкторы и сохраняют их в приватных полях. Правила именования и
+проверки структуры описаны в [AGENTS.md](../../../AGENTS.md#types-modules-and-files).
+
+Публичные интерфейсы сервисов добавляются вместе с реализацией сценариев; пустые каталоги, forwarding-сервисы и набор будущих traits заранее не создаются. Существующий чистый Markdown-parser подключается через адаптер, когда у сервиса появляется соответствующая потребность. Это конкретизация уже принятой hexagonal-архитектуры, без новых процессов, wire-протоколов или Cargo crates.
 
 
 Уточнение пользователя 2026-11-06 — flat service files (заменяет правило inline helper-модулей от 2026-11-01): подкаталогов в `src/service/` нет. Production-модули объявляются через `mod name;` в отдельных файлах; inline-блоки `mod name { ... }` разрешены только для тестов. Helpers одного сервиса остаются обычными приватными items его файла, без дополнительных модулей. Production-код расположен перед тестами. Большой размер файлов сервисов с inline-тестами — согласованное исключение из рекомендации по длине файла в [AGENTS.md](../../../AGENTS.md).

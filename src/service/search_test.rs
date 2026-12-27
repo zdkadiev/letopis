@@ -14,7 +14,7 @@ use crate::{
         CacheDatabase, CommandErrorKind, CommandResult, ConfigState, EmbeddingConfig,
         EmbeddingError, EmbeddingErrorKind, EmbeddingReadiness, EmbeddingResult, KnowledgeMetadata,
         MockFileReader, MockRefresher, NodeMetadata, QueryEmbedding, QueryEmbeddingGroup,
-        QueryEmbeddingGroupError, QueryError, RefreshOutcome, SearchFilters, StorageRead,
+        QueryEmbeddingGroupError, QueryError, RefreshOutcome, SearchFilters, StorageReader,
         TextMatch, VectorDatabase, VectorMatch, VectorOutcome,
     },
     storage::open_test_storage as open_storage,
@@ -425,7 +425,8 @@ fn unavailable_or_changed_vector_channel_keeps_fts_fallback() {
             cache.project_get_revision()
         })
         .unwrap();
-    let reader = crate::service::test_utils::build_query_reader(root.path(), "cache", "vectors");
+    let open_search_index_reader =
+        crate::service::test_utils::build_search_index_opener(root.path(), "cache", "vectors");
     let ready = super::QueryModel {
         identity: build_config(2).get_identity(),
         dimensions: NonZeroUsize::new(2).unwrap(),
@@ -442,7 +443,7 @@ fn unavailable_or_changed_vector_channel_keeps_fts_fallback() {
     };
     for model in [Some(ready), Some(failed), None] {
         let query = super::SearchQuery {
-            cache: reader().unwrap(),
+            index_reader: open_search_index_reader().unwrap(),
             text: "query".into(),
             revision,
             model,
@@ -671,7 +672,7 @@ fn rank_matches(
 }
 
 fn rank_channel_matches(
-    storage_read: &dyn StorageRead,
+    storage_reader: &dyn StorageReader,
     filters: &SearchFilters,
     fts: Vec<TextMatch>,
     vectors: Vec<VectorMatch>,
@@ -681,7 +682,7 @@ fn rank_channel_matches(
     files.expect_file_get_by_path().returning(|_| Ok(None));
     let markdown = MarkdownParser::new();
     let mut ranking = SearchRanking::new(SearchEligibility {
-        storage_read,
+        storage_reader,
         filters,
         current: CurrentKnowledge {
             filesystem: &files,
@@ -741,7 +742,7 @@ mod scoped {
         use crate::{
             domain::{Edge, EdgeTarget, EdgeType, KnowledgeId, Sha256, SourceUri, TreeOid},
             service::{
-                CacheDatabase, CommandErrorKind, NodeMetadata, Searcher, StorageRead,
+                CacheDatabase, CommandErrorKind, NodeMetadata, Searcher, StorageReader,
                 VectorDatabase,
             },
         };
@@ -959,7 +960,7 @@ mod scoped {
             MockRefresher, NodeMetadata, ProvenanceObservation, ProvenanceRequest, QueryEmbedding,
             QueryEmbeddingGroup, QueryEmbeddingGroupError, QueryError, RecheckFilter,
             SearchFilters, SearchFlag, SearchRequest, Searcher, SnapshotError, SourceProvenance,
-            SourceRevisionComparison, SourceRevisionRequest, StorageRead, VectorOutcome,
+            SourceRevisionComparison, SourceRevisionRequest, StorageReader, VectorOutcome,
             search::SearchService,
         },
         storage::TestDatabases,
@@ -1553,7 +1554,7 @@ mod scoped {
                     local.file_get_by_path(path)
                 });
             SearchService {
-                open_reader: crate::service::test_utils::build_query_reader(
+                open_search_index_reader: crate::service::test_utils::build_search_index_opener(
                     self.root.path(),
                     "cache.db",
                     "vectors.db",
@@ -1714,11 +1715,11 @@ mod scoped {
         delegate_cache_reads, delegate_cache_writes, delegate_graph_reads,
     };
 
-    impl crate::service::StorageRead for ReadOnlyStorage {
+    impl crate::service::StorageReader for ReadOnlyStorage {
         delegate_cache_reads!();
     }
 
-    impl crate::service::GraphRead for ReadOnlyStorage {
+    impl crate::service::GraphReader for ReadOnlyStorage {
         delegate_graph_reads!();
     }
 
@@ -2204,7 +2205,7 @@ mod filters {
         let validations = Rc::new(Cell::new(0));
         let observations = Rc::new(Cell::new(0));
         let search = SearchService {
-            open_reader: crate::service::test_utils::build_query_reader(
+            open_search_index_reader: crate::service::test_utils::build_search_index_opener(
                 root,
                 "cache.db",
                 "vectors.db",
@@ -2563,7 +2564,7 @@ mod parse_reuse {
         let links = cache
             .with_read_tx(|| {
                 let mut ranking = SearchRanking::new(SearchEligibility {
-                    storage_read: cache,
+                    storage_reader: cache,
                     filters: &filters,
                     current: CurrentKnowledge {
                         filesystem: &files,
@@ -2884,7 +2885,7 @@ mod parse_reuse {
         cache
             .with_read_tx(|| {
                 let mut eligibility = SearchEligibility {
-                    storage_read: cache,
+                    storage_reader: cache,
                     filters: &SearchFilters::default(),
                     current: CurrentKnowledge {
                         filesystem: files,
@@ -2976,7 +2977,7 @@ mod query_workers {
     use crate::domain::{KnowledgeId, Sha256};
     use crate::service::{
         CacheDatabase, QueryOutcome, StorageError, StorageResult, TextMatch, TransactionError,
-        VectorMatch, VectorOutcome, test_utils::build_query_reader,
+        VectorMatch, VectorOutcome, test_utils::build_search_index_opener,
     };
     use crate::storage::CacheStorage;
     use std::{
@@ -3008,10 +3009,10 @@ mod query_workers {
             })
             .unwrap();
         let (finished, completed) = mpsc::channel();
-        let open = build_query_reader(root.path(), "cache", "vectors");
-        let open_reader = || {
-            Ok(QueryReader {
-                inner: open()?,
+        let open_index = build_search_index_opener(root.path(), "cache", "vectors");
+        let open_search_index_reader = || {
+            Ok(NotifyingSearchIndexReader {
+                inner: open_index()?,
                 finished: finished.clone(),
             })
         };
@@ -3024,7 +3025,7 @@ mod query_workers {
         // When: alpha waits inside the model until beta has closed its database read.
         let group = cache
             .with_read_tx(|| {
-                let mut executor = QueryExecutor::new(&open_reader, cache, 2)?;
+                let mut executor = QueryExecutor::new(&open_search_index_reader, cache, 2)?;
                 executor.search_group(&["alpha", "beta"], Some(&model))
             })
             .unwrap();
@@ -3060,12 +3061,12 @@ mod query_workers {
         })
     }
 
-    struct QueryReader {
+    struct NotifyingSearchIndexReader {
         inner: CacheStorage,
         finished: Sender<()>,
     }
 
-    impl crate::service::SearchReader for QueryReader {
+    impl crate::service::SearchIndexReader for NotifyingSearchIndexReader {
         fn with_read_tx<T, E, F>(&self, operation: F) -> Result<T, TransactionError<E>>
         where
             F: FnOnce() -> Result<T, E>,

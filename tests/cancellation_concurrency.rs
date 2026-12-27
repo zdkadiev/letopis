@@ -1,6 +1,6 @@
 use letopis::service::StorageError;
 use letopis::service::TransactionError;
-use letopis::service::{CacheDatabase, StorageRead};
+use letopis::service::{CacheDatabase, StorageReader};
 #[expect(
     dead_code,
     reason = "Shared cancellation fixtures expose unrelated wait observers"
@@ -315,7 +315,7 @@ fn get_search_hash(repo: &ReadingRepo) -> Sha256 {
         .with_read_tx(|| {
             Ok::<_, StorageError>({
                 let read = &storage.cache;
-                let node = StorageRead::nodes_get_by_uri(
+                let node = StorageReader::nodes_get_by_uri(
                     read,
                     &EdgeTarget::Knowledge(
                         KnowledgeId::parse("knowledge.md").expect("knowledge id"),

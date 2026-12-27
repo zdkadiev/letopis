@@ -10,7 +10,7 @@ mod bindings {
         markdown::MarkdownParser,
         service::{
             DocumentError, DocumentErrorKind, DocumentResult, ElementAddress, GraphNeighbor,
-            GraphNodeKey, GraphNodeRef, GraphRead, KnowledgeMetadata, NeighborPageRequest,
+            GraphNodeKey, GraphNodeRef, GraphReader, KnowledgeMetadata, NeighborPageRequest,
             ProvenanceObservation, ProvenanceRequest, SearchFlag, SnapshotError, SourceProvenance,
             SourceRevisionComparison, SourceRevisionRequest, SourceService, StorageResult,
         },
@@ -33,7 +33,7 @@ mod bindings {
     fn observes_large_source_bindings_pagewise() {
         // Given: source bindings and provenance observations have recorded call order.
         let events = Rc::new(RefCell::new(Vec::new()));
-        let read = BindingRead {
+        let read = BindingGraphReader {
             events: events.clone(),
             count: 70,
             fail_at: None,
@@ -51,7 +51,7 @@ mod bindings {
             LocalFileSystem::new(root.path()).unwrap(),
         );
         let observations = LinkObservations {
-            storage_read: &read,
+            storage_reader: &read,
             filesystem: &filesystem,
             markdown: &MarkdownParser,
             sources: &sources,
@@ -93,7 +93,7 @@ mod bindings {
     fn observes_empty_bindings_once_to_preserve_basis_validation() {
         // Given: source bindings and provenance observations have recorded call order.
         let events = Rc::new(RefCell::new(Vec::new()));
-        let read = BindingRead {
+        let read = BindingGraphReader {
             events: events.clone(),
             count: 0,
             fail_at: None,
@@ -111,7 +111,7 @@ mod bindings {
             LocalFileSystem::new(root.path()).unwrap(),
         );
         let observations = LinkObservations {
-            storage_read: &read,
+            storage_reader: &read,
             filesystem: &filesystem,
             markdown: &MarkdownParser,
             sources: &sources,
@@ -128,7 +128,7 @@ mod bindings {
     fn propagates_late_provenance_failure_without_partial_flags_or_further_pages() {
         // Given: source bindings and provenance observations have recorded call order.
         let events = Rc::new(RefCell::new(Vec::new()));
-        let read = BindingRead {
+        let read = BindingGraphReader {
             events: events.clone(),
             count: 70,
             fail_at: None,
@@ -146,7 +146,7 @@ mod bindings {
             LocalFileSystem::new(root.path()).unwrap(),
         );
         let observations = LinkObservations {
-            storage_read: &read,
+            storage_reader: &read,
             filesystem: &filesystem,
             markdown: &MarkdownParser,
             sources: &sources,
@@ -169,7 +169,7 @@ mod bindings {
     fn reports_late_binding_page_failure_after_completed_observations() {
         // Given: source bindings and provenance observations have recorded call order.
         let events = Rc::new(RefCell::new(Vec::new()));
-        let read = BindingRead {
+        let read = BindingGraphReader {
             events: events.clone(),
             count: 70,
             fail_at: Some(64),
@@ -186,7 +186,7 @@ mod bindings {
             LocalFileSystem::new(root.path()).unwrap(),
         );
         let observations = LinkObservations {
-            storage_read: &read,
+            storage_reader: &read,
             filesystem: &filesystem,
             markdown: &MarkdownParser,
             sources: &sources,
@@ -214,7 +214,7 @@ mod bindings {
         );
     }
 
-    struct BindingRead {
+    struct BindingGraphReader {
         events: Rc<RefCell<Vec<String>>>,
         count: usize,
         fail_at: Option<usize>,
@@ -225,7 +225,7 @@ mod bindings {
         observed: RefCell<Vec<String>>,
     }
 
-    impl GraphRead for BindingRead {
+    impl GraphReader for BindingGraphReader {
         fn nodes_get_by_uri(&self, uri: &ElementAddress) -> StorageResult<Option<GraphNodeRef>> {
             assert_eq!(uri.as_str(), "b.md");
             self.events.borrow_mut().push("resolve".into());
@@ -360,7 +360,7 @@ mod scoped {
             EmbeddingResult, GraphService, KnowledgeMetadata, NodeMetadata, ProvenanceObservation,
             ProvenanceRequest, RefreshOutcome, Refresher, SearchFlag, SnapshotError,
             SourceMetadata, SourceObservation, SourceProvenance, SourceReader,
-            SourceRevisionComparison, SourceRevisionRequest, SourceService, StorageRead,
+            SourceRevisionComparison, SourceRevisionRequest, SourceService, StorageReader,
             TraversalDirection, TraversalMode, TraversalRequest, Traverser,
         },
         storage::TestDatabases,
@@ -832,8 +832,8 @@ mod traced_storage {
         domain::{Edge, EdgeTarget, KnowledgeId, RepoPath, Sha256, TreeOid},
         service::{
             ElementAddress, EmbeddingFailure, EmbeddingWork, FileRow, GraphNeighbor, GraphNodeRef,
-            GraphRead, NeighborPageRequest, QueryError, StorageError, StorageErrorKind,
-            StorageRead, StorageResult, StoredNode, TextMatch, VectorMatch, VectorOutcome,
+            GraphReader, NeighborPageRequest, QueryError, StorageError, StorageErrorKind,
+            StorageReader, StorageResult, StoredNode, TextMatch, VectorMatch, VectorOutcome,
         },
     };
     use std::{cell::RefCell, collections::BTreeSet, num::NonZeroUsize, rc::Rc};
@@ -884,12 +884,12 @@ mod traced_storage {
         }
     }
 
-    impl GraphRead for TracedStorage {
+    impl GraphReader for TracedStorage {
         fn nodes_get_by_uri(&self, uri: &ElementAddress) -> StorageResult<Option<GraphNodeRef>> {
             self.events
                 .borrow_mut()
                 .push(format!("resolve:{}", uri.as_str()));
-            GraphRead::nodes_get_by_uri(&self.inner, uri)
+            GraphReader::nodes_get_by_uri(&self.inner, uri)
         }
 
         fn edges_get_by_row_id_and_type(
@@ -916,7 +916,7 @@ mod traced_storage {
         }
     }
 
-    impl StorageRead for TracedStorage {
+    impl StorageReader for TracedStorage {
         fn nodes_get_by_kind(&self) -> StorageResult<u64> {
             self.inner.nodes_get_by_kind()
         }
@@ -937,7 +937,7 @@ mod traced_storage {
             self.events
                 .borrow_mut()
                 .push(format!("metadata:{}", uri.as_str()));
-            StorageRead::nodes_get_by_uri(&self.inner, uri)
+            StorageReader::nodes_get_by_uri(&self.inner, uri)
         }
 
         fn project_get_by_id(&self) -> StorageResult<u64> {

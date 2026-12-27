@@ -11,7 +11,7 @@ mod database_tests {
     use tempfile::TempDir;
 
     #[test]
-    fn search_readers_keep_both_databases_read_only_and_close_independently() {
+    fn search_index_readers_keep_both_databases_read_only_and_close_independently() {
         // Given: the service directory already contains both databases.
         let root = TempDir::new().unwrap();
         let directory = root.path().canonicalize().unwrap();
@@ -19,8 +19,8 @@ mod database_tests {
         let storage = crate::storage::open_confined_test_storage(&directory, &pinned).unwrap();
 
         // When: two workers open their own connections and one starts a transaction.
-        let first = crate::open_search_reader(&directory, &pinned).unwrap();
-        let second = crate::open_search_reader(&directory, &pinned).unwrap();
+        let first = crate::open_search_index_reader(&directory, &pinned).unwrap();
+        let second = crate::open_search_index_reader(&directory, &pinned).unwrap();
         first
             .get_test_reader()
             .execute_batch("begin deferred")
@@ -42,7 +42,7 @@ mod database_tests {
         // When / Then: a missing attachment fails the read without recreating the file.
         let vectors = directory.join("vectors.db");
         fs::remove_file(&vectors).unwrap();
-        assert!(crate::open_search_reader(&directory, &pinned).is_err());
+        assert!(crate::open_search_index_reader(&directory, &pinned).is_err());
         assert!(!vectors.exists());
     }
 
@@ -194,7 +194,7 @@ mod database_tests {
         use crate::storage::TestDatabases;
         use crate::{
             domain::Sha256,
-            service::{CacheDatabase, StorageError, StorageRead, VectorDatabase},
+            service::{CacheDatabase, StorageError, StorageReader, VectorDatabase},
         };
         use std::fs::File;
         use tempfile::TempDir;

@@ -3,7 +3,7 @@ use crate::support::{
     reading::ReadingRepo,
 };
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead};
+use letopis::service::{CacheDatabase, StorageReader};
 use letopis::{
     domain::{EdgeTarget, TreeOid},
     service::{KnowledgeMetadata, NodeMetadata, SourceMetadata},

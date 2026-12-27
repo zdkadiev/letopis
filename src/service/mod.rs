@@ -279,7 +279,7 @@ pub trait FileLocker {
 /// that leaves a transaction active disables later scopes on that owner.
 /// Observation-only owners cannot write; absent status skips its callback
 /// without opening a connection or creating a durable file.
-pub trait CacheDatabase: StorageRead + GraphRead {
+pub trait CacheDatabase: StorageReader + GraphReader {
     /// Verifies a use case's entry requirement without opening a transaction.
     ///
     /// An incompatible active scope becomes rollback-only, even if the caller catches the
@@ -699,7 +699,7 @@ pub trait GraphDiagnostics {
 /// remote addresses are never fetched. Reads do not refresh, reopen storage,
 /// publish metadata, change vector state or create a Git snapshot.
 pub trait SourceReader {
-    /// Returns current bytes or typed availability for one source.
+    /// Returns metadata and availability for one source.
     ///
     /// Unknown addresses and knowledge nodes return `None` without filesystem I/O.
     /// A local observation has no cross-file or historical snapshot guarantee.
@@ -840,7 +840,7 @@ pub trait SnapshotRefsUpdater {
 /// limit. No complete node metadata is decoded for neighbor enumeration.
 /// A cursor sequence fixes node, direction, mode and types. Only an empty page
 /// ends a stream; a short nonempty page does not guarantee exhaustion.
-pub trait GraphRead {
+pub trait GraphReader {
     /// Returns the node for one normalized identity.
     ///
     /// The stored classification resolves the identity.
@@ -893,7 +893,7 @@ pub trait GraphWalk {
 ///
 /// Every implementation answers all methods from one consistent view, so results
 /// never mix revisions, and never modifies stored data.
-pub trait StorageRead {
+pub trait StorageReader {
     /// Returns the count of distinct non-source knowledge search hashes.
     ///
     /// The active cache scope supplies the count.
@@ -1549,21 +1549,21 @@ pub trait Embedder {
     ) -> EmbeddingResult<VectorOutcome<()>>;
 }
 
-/// A query worker can pin its revision and read both complete rankings.
-/// The caller keeps all write, graph and publication capabilities.
-pub(crate) trait SearchReader: Send {
+/// Reads both complete search rankings in one query's pinned transaction.
+/// The worker verifies the knowledge revision before using either index.
+pub(crate) trait SearchIndexReader: Send {
     /// Pins the knowledge revision and vector identity for one query using [`CacheDatabase::with_read_tx`].
     fn with_read_tx<T, E, F>(&self, operation: F) -> Result<T, TransactionError<E>>
     where
         F: FnOnce() -> Result<T, E>;
 
-    /// Reads the pinned revision as specified by [`StorageRead::project_get_by_id`].
+    /// Reads the pinned revision as specified by [`StorageReader::project_get_by_id`].
     fn project_get_by_id(&self) -> StorageResult<u64>;
 
-    /// Reads all text matches as specified by [`StorageRead::text_index_get_by_any_token`].
+    /// Reads all text matches as specified by [`StorageReader::text_index_get_by_any_token`].
     fn text_index_get_by_any_token(&self, tokens: &[&str]) -> StorageResult<Vec<TextMatch>>;
 
-    /// Reads all vector matches as specified by [`StorageRead::vector_index_get_by_vector`].
+    /// Reads all vector matches as specified by [`StorageReader::vector_index_get_by_vector`].
     fn vector_index_get_by_vector(
         &self,
         expected: &Sha256,
@@ -1843,6 +1843,10 @@ pub trait Traverser {
     /// partial output. The pinned view is released on every return path.
     fn traverse(&mut self, request: &TraversalRequest) -> CommandResult<Traversal>;
 }
+
+/// Earlier public names remain available to existing Rust callers.
+#[doc(hidden)]
+pub use {GraphReader as GraphRead, StorageReader as StorageRead};
 
 #[cfg(test)]
 #[path = "test_utils.rs"]

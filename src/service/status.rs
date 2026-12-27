@@ -66,7 +66,7 @@ impl<C: CacheDatabase> StatusReader for StatusService<'_, C> {
             .cache
             .with_status_read_tx(|| {
                 let observations = CheckObservations {
-                    storage_read: self.cache.as_ref(),
+                    storage_reader: self.cache.as_ref(),
                     graph: self.graph,
                     provenance: self.provenance,
                 };

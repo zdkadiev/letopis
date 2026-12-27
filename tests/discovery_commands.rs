@@ -1,7 +1,7 @@
 //! Actual command coverage for author-controlled discovery policy.
 mod support;
 
-use letopis::service::{CacheDatabase, GitIgnoreMode, StorageRead};
+use letopis::service::{CacheDatabase, GitIgnoreMode, StorageReader};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 use support::{git::isolate_command, reading::ReadingRepo};

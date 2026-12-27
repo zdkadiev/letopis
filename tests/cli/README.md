@@ -191,7 +191,9 @@ model quality, resource targets, handled cancellation or other platforms.
 ## TK-20 source-service handoff
 
 The 2026-10-25 [approved source contract](../../docs/superpowers/specs/2026-10-25-tk-20-source-identity-design.md)
-is implemented through `SourceReader` with the caller's pinned `StorageRead`.
+is implemented by `SourceService` through `SourceReader::get_source_by_uri`.
+The service uses its injected cache to join a compatible transaction or open
+a pinned read. `StorageReader` supplies the stored metadata within that scope.
 HTTP/HTTPS identities preserve original spelling/query/fragment and return unknown,
 unfetched bytes without network or local-file reads. Missing local bytes return
 `hash=None` and `SourceNotFound`; storage/unsafe-read failures remain typed errors.

@@ -25,7 +25,7 @@ use crate::{
         ProvenanceObservation, ProvenanceRequest, QueryEmbedding, QueryEmbeddingGroup,
         QueryEmbeddingRequest, QueryError, RefreshOutcome, SearchFilters, SearchRequest,
         SearchService, Searcher, SnapshotError, SourceProvenance, SourceRevisionComparison,
-        SourceRevisionRequest, StorageRead, VectorDatabase, VectorOutcome,
+        SourceRevisionRequest, StorageReader, VectorDatabase, VectorOutcome,
     },
     storage::{CacheStorage, TestDatabases, VectorStorage},
 };
@@ -795,13 +795,14 @@ fn build_overlap_search(
             invalid_files_updated: 0,
         })
     });
-    let open = crate::service::test_utils::build_query_reader(root.path(), "cache", "vectors");
-    let open_reader = Box::new(move || {
+    let open =
+        crate::service::test_utils::build_search_index_opener(root.path(), "cache", "vectors");
+    let open_search_index_reader = Box::new(move || {
         opened.set(opened.get() + 1);
         open()
     });
     SearchService::new(
-        open_reader,
+        open_search_index_reader,
         Default::default(),
         refresher,
         std::rc::Rc::clone(&embeddings.cache),
@@ -1243,7 +1244,7 @@ mod process {
         markdown::file_parse,
         service::{
             CacheDatabase, ConfigState, DrainOutcome, Embedder, EmbeddingConfig, EmbeddingExecutor,
-            QueryEmbedding, StorageRead, VectorDatabase, VectorOutcome,
+            QueryEmbedding, StorageReader, VectorDatabase, VectorOutcome,
         },
     };
     use rusqlite::{Connection, types::Value};

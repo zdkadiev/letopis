@@ -1,5 +1,5 @@
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead};
+use letopis::service::{CacheDatabase, StorageReader};
 #[expect(
     dead_code,
     reason = "Shared child supervision also offers unrelated runtime fixture helpers"

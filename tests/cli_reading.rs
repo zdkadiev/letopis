@@ -1,5 +1,5 @@
 use letopis::service::StorageError;
-use letopis::service::{CacheDatabase, StorageRead};
+use letopis::service::{CacheDatabase, StorageReader};
 #[expect(
     dead_code,
     reason = "Shared process fixture also exposes unrelated runtime helpers"

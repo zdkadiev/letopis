@@ -7,7 +7,8 @@ use super::{
     CacheDatabase, CapturedFile, DocumentError, DocumentErrorKind, DocumentResult, FileError,
     FileErrorKind, FileReader, FileRow, FileStat, GitWorktreeListing, KnowledgeMetadata,
     MarkdownCodec, NodeMetadata, PROVENANCE_BATCH_SIZE, ParsedFile, ProvenanceRequest,
-    RefreshOutcome, Refresher, SnapshotRefsUpdater, SourceMetadata, SourceProvenance, StorageRead,
+    RefreshOutcome, Refresher, SnapshotRefsUpdater, SourceMetadata, SourceProvenance,
+    StorageReader,
 };
 use super::{Clock, FileLocker};
 use crate::domain::{
@@ -904,7 +905,7 @@ impl PreparedProjection {
 }
 
 impl EffectiveGraph {
-    fn from_storage(cache: &dyn StorageRead) -> DocumentResult<Self> {
+    fn from_storage(cache: &dyn StorageReader) -> DocumentResult<Self> {
         let knowledge_by_id: BTreeMap<_, _> = cache
             .nodes_get()?
             .into_iter()

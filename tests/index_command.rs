@@ -13,7 +13,7 @@ mod cli;
 mod support;
 
 use cancellation::{WAIT, observation::observe_index_flock};
-use letopis::service::{CacheDatabase, StorageRead};
+use letopis::service::{CacheDatabase, StorageReader};
 use letopis::{open_filesystem, service::FileLocker};
 use serde_json::{Value, json};
 use std::process::{Command, Stdio};

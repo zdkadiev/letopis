@@ -6,7 +6,7 @@ use storage_support::{Databases, open_storage};
 mod storage_support;
 use letopis::{
     domain::Sha256,
-    service::{StorageErrorKind, StorageRead, VectorOutcome},
+    service::{StorageErrorKind, StorageReader, VectorOutcome},
 };
 use rusqlite::{Connection, types::Value};
 use tempfile::TempDir;
@@ -184,7 +184,7 @@ fn seed_state<C: CacheDatabase, V: VectorDatabase>(storage: &Databases<C, V>, id
         .unwrap();
 }
 
-fn assert_state(read: &dyn StorageRead, identity: &Sha256) {
+fn assert_state(read: &dyn StorageReader, identity: &Sha256) {
     assert_eq!(
         read.vector_keys_get_by_search_hash(identity, &Sha256::digest(b"vector"))
             .unwrap(),

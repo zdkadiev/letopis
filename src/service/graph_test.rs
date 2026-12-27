@@ -6,8 +6,9 @@ use crate::{
     domain::{Edge, EdgeTarget, EdgeType, Graph, KnowledgeId, SourceUri},
     service::{
         CacheDatabase, CommandErrorKind, ElementAddress, GraphNeighbor, GraphNodeKey, GraphNodeRef,
-        GraphRead, GraphWalk, NeighborDirection, NeighborPageRequest, NodeMetadata, SourceMetadata,
-        StorageRead, StorageResult, TraversalDirection, TraversalMode, TraversalRequest,
+        GraphReader, GraphWalk, NeighborDirection, NeighborPageRequest, NodeMetadata,
+        SourceMetadata, StorageReader, StorageResult, TraversalDirection, TraversalMode,
+        TraversalRequest,
     },
 };
 use std::{
@@ -102,7 +103,7 @@ fn traverses_each_mode_and_direction_in_bfs_order() {
         ),
     ];
     for (mode, direction, expected) in cases {
-        let read = GeneratedRead::build_fixed();
+        let read = GeneratedGraphReader::build_fixed();
         let mut request = make_request();
         request.mode = mode;
         request.direction = direction;
@@ -116,7 +117,7 @@ fn traverses_each_mode_and_direction_in_bfs_order() {
 #[test]
 fn keeps_edge_budget_independent_from_node_budget() {
     // Given
-    let read = GeneratedRead::build_fixed();
+    let read = GeneratedGraphReader::build_fixed();
     let mut request = make_request();
     request.edge_limit = NonZeroUsize::new(1);
     // When
@@ -140,7 +141,7 @@ fn keeps_edge_budget_independent_from_node_budget() {
 #[test]
 fn includes_consumes_one_depth_step() {
     // Given
-    let read = GeneratedRead::build_fixed();
+    let read = GeneratedGraphReader::build_fixed();
     let mut request = make_request();
     request.mode = TraversalMode::Containment;
     request.depth = 1;
@@ -153,7 +154,7 @@ fn includes_consumes_one_depth_step() {
 #[test]
 fn validates_all_starts_even_at_depth_zero() {
     // Given
-    let mut read = GeneratedRead::build_fixed();
+    let mut read = GeneratedGraphReader::build_fixed();
     read.expected_roots = 2;
     let mut request = make_request();
     request.element_ids.insert(parse_address("unknown.md"));
@@ -169,7 +170,7 @@ fn validates_all_starts_even_at_depth_zero() {
 #[test]
 fn returns_requested_empty_edges_after_validating_depth_zero() {
     // Given
-    let read = GeneratedRead::build_fixed();
+    let read = GeneratedGraphReader::build_fixed();
     let mut request = make_request();
     request.depth = 0;
     request.edge_limit = NonZeroUsize::new(5);
@@ -185,7 +186,7 @@ fn returns_requested_empty_edges_after_validating_depth_zero() {
 #[test]
 fn stops_buffered_transitions_and_queries_at_node_cap() {
     // Given
-    let read = GeneratedRead::build_fixed();
+    let read = GeneratedGraphReader::build_fixed();
     let mut request = make_request();
     request.limit = NonZeroUsize::new(2).unwrap();
     request.edge_limit = NonZeroUsize::new(20);
@@ -207,7 +208,7 @@ fn stops_buffered_transitions_and_queries_at_node_cap() {
 #[test]
 fn previsits_multiple_starts_and_deduplicates_cycles_at_max_depth() {
     // Given
-    let mut read = GeneratedRead::build_fixed();
+    let mut read = GeneratedGraphReader::build_fixed();
     read.expected_roots = 2;
     let mut request = make_request();
     request.element_ids.insert(parse_address("c.md"));
@@ -230,7 +231,7 @@ fn previsits_multiple_starts_and_deduplicates_cycles_at_max_depth() {
 #[test]
 fn terminates_includes_cycle_without_returning_start_twice() {
     // Given
-    let mut read = GeneratedRead::build_fixed();
+    let mut read = GeneratedGraphReader::build_fixed();
     read.is_cyclic = true;
     let mut request = make_request();
     request.mode = TraversalMode::Containment;
@@ -245,7 +246,7 @@ fn terminates_includes_cycle_without_returning_start_twice() {
 #[test]
 fn preserves_original_incoming_edges_and_considered_back_edges() {
     // Given
-    let read = GeneratedRead::build_fixed();
+    let read = GeneratedGraphReader::build_fixed();
     let mut request = make_request();
     request.direction = TraversalDirection::Incoming;
     request.edge_limit = NonZeroUsize::new(20);
@@ -261,7 +262,7 @@ fn preserves_original_incoming_edges_and_considered_back_edges() {
         ]
     );
     // Given
-    let read = GeneratedRead::build_fixed();
+    let read = GeneratedGraphReader::build_fixed();
     request.direction = TraversalDirection::Outgoing;
     request.depth = u64::MAX;
     // When
@@ -274,7 +275,7 @@ fn preserves_original_incoming_edges_and_considered_back_edges() {
 #[test]
 fn intersects_open_types_and_omits_edges_when_not_requested() {
     // Given
-    let read = GeneratedRead::build_fixed();
+    let read = GeneratedGraphReader::build_fixed();
     let mut request = make_request();
     request
         .edge_types
@@ -289,7 +290,7 @@ fn intersects_open_types_and_omits_edges_when_not_requested() {
 #[test]
 fn merges_page_crossing_ties_without_skips_and_bounds_high_degree_reads() {
     // Given
-    let read = GeneratedRead::build_star(100_000);
+    let read = GeneratedGraphReader::build_star(100_000);
     let mut request = make_request();
     request.direction = TraversalDirection::Both;
     request.limit = NonZeroUsize::new(35).unwrap();
@@ -316,7 +317,7 @@ fn merges_page_crossing_ties_without_skips_and_bounds_high_degree_reads() {
 #[test]
 fn continues_short_nonempty_pages_until_the_node_cap() {
     // Given
-    let mut read = GeneratedRead::build_star(100_000);
+    let mut read = GeneratedGraphReader::build_star(100_000);
     read.page_size = 7;
     let mut request = make_request();
     request.limit = NonZeroUsize::new(35).unwrap();
@@ -331,7 +332,7 @@ fn continues_short_nonempty_pages_until_the_node_cap() {
 #[test]
 fn rejects_a_late_page_error_without_returning_partial_graph() {
     // Given
-    let mut read = GeneratedRead::build_star(100_000);
+    let mut read = GeneratedGraphReader::build_star(100_000);
     read.fail_on_page = Some(2);
     let mut request = make_request();
     request.limit = NonZeroUsize::new(35).unwrap();
@@ -345,7 +346,7 @@ fn rejects_a_late_page_error_without_returning_partial_graph() {
 #[test]
 fn rejects_empty_typed_starts_without_any_read() {
     // Given
-    let read = GeneratedRead::build_fixed();
+    let read = GeneratedGraphReader::build_fixed();
     let mut request = make_request();
     request.element_ids.clear();
     // When
@@ -360,7 +361,7 @@ fn rejects_empty_typed_starts_without_any_read() {
 fn traversal_work_does_not_scale_with_unrelated_nodes_or_hub_degree() {
     for degree in [64, 100_000_000] {
         // Given a lazy source: neither degree nor unrelated identities are collected.
-        let read = GeneratedRead::build_star(degree);
+        let read = GeneratedGraphReader::build_star(degree);
         let mut request = make_request();
         request.limit = NonZeroUsize::new(3).unwrap();
         request.edge_limit = NonZeroUsize::new(1);
@@ -379,7 +380,7 @@ fn traversal_work_does_not_scale_with_unrelated_nodes_or_hub_degree() {
     }
 }
 
-struct GeneratedRead {
+struct GeneratedGraphReader {
     degree: Option<usize>,
     page_size: usize,
     fail_on_page: Option<usize>,
@@ -390,7 +391,7 @@ struct GeneratedRead {
     expanded: RefCell<Vec<i64>>,
 }
 
-impl GeneratedRead {
+impl GeneratedGraphReader {
     fn build_fixed() -> Self {
         Self {
             degree: None,
@@ -429,7 +430,7 @@ impl GeneratedRead {
     }
 }
 
-impl GraphRead for GeneratedRead {
+impl GraphReader for GeneratedGraphReader {
     fn nodes_get_by_uri(&self, uri: &ElementAddress) -> StorageResult<Option<GraphNodeRef>> {
         self.resolved.borrow_mut().push(uri.as_str().to_owned());
         let key = match uri.as_str() {
@@ -612,7 +613,7 @@ fn generate_star_page(
 }
 
 fn traverse_graph(
-    read: &dyn GraphRead,
+    read: &dyn GraphReader,
     request: &TraversalRequest,
 ) -> crate::service::CommandResult<Graph> {
     let mut discovery = super::Discovery::resolve_starts(read, request)?;
