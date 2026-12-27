@@ -97,18 +97,21 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse((self.root / "input-drift/observer-process.json").exists())
 
     def test_timeout_observes_partial_coverage_and_resume_preserves_vectors(self) -> None:
-        # Given: fixture prepared by setUp
-        # When / Then
+        # Given: the worker records three vectors, then deliberately blocks for 30 seconds.
         self.assertEqual(self._run("load", "load"), 0)
         with patch.dict(os.environ, {"CONTROL": "partial"}):
-            # When / Then
-            self.assertEqual(self._run("drain", "partial", "--max-seconds", "0.1"), 1)
+            # When: allow interpreter startup under load, then time out the blocked worker.
+            self.assertEqual(self._run("drain", "partial", "--max-seconds", "2"), 1)
+
+        # Then: the observer sees the partial results before a retry.
         partial = self._read("partial/runner-receipt.json")
         self.assertEqual(partial["observation"]["covered_nodes"], 3)
         self.assertEqual(self._read("partial/drain-process.json")["outcome"], "timeout")
         saved = (self.root / "partial/observation.json").read_bytes()
-        # When / Then
+
+        # When: the next invocation finishes the work.
         self.assertEqual(self._run("drain", "complete"), 0)
+        # Then: the previous observation and the three vectors survive.
         self.assertEqual(self._read("complete/runner-receipt.json")["verdict"], "populated")
         self.assertEqual((self.root / "partial/observation.json").read_bytes(), saved)
         self.assertEqual((self.repository / ".letopis/preserved").read_text(), "three-vectors")
