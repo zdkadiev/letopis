@@ -678,12 +678,9 @@ fn reject_candidate_reappearing_before_publication() {
             assert_eq!(read.project_get_by_id().unwrap(), 1);
             assert_eq!(read.files_get().unwrap().len(), 1);
             assert_eq!(
-                read.text_index_get_by_any_token(
-                    &["AlphaToken"],
-                    std::num::NonZeroUsize::new(100).unwrap(),
-                )
-                .unwrap()
-                .len(),
+                read.text_index_get_by_any_token(&["AlphaToken"])
+                    .unwrap()
+                    .len(),
                 1
             );
 
@@ -717,12 +714,9 @@ fn fatal_read_is_not_an_invalid_markdown_publication() {
             assert_eq!(read.project_get_by_id().unwrap(), 1);
             assert_eq!(read.files_get().unwrap(), before);
             assert_eq!(
-                read.text_index_get_by_any_token(
-                    &["AlphaToken"],
-                    std::num::NonZeroUsize::new(100).unwrap(),
-                )
-                .unwrap()
-                .len(),
+                read.text_index_get_by_any_token(&["AlphaToken"])
+                    .unwrap()
+                    .len(),
                 1
             );
 
@@ -813,11 +807,7 @@ fn build_service() -> (TempDir, TestService) {
 fn get_matches(service: &mut TestService, text: &str) -> Vec<String> {
     service
         .cache
-        .with_read_tx(|| {
-            service
-                .cache
-                .text_index_get_by_any_token(&[text], std::num::NonZeroUsize::new(100).unwrap())
-        })
+        .with_read_tx(|| service.cache.text_index_get_by_any_token(&[text]))
         .unwrap()
         .into_iter()
         .map(|row| row.id.as_str().to_owned())
@@ -2664,12 +2654,8 @@ mod reading {
             self.inner.files_get()
         }
 
-        fn text_index_get_by_any_token(
-            &self,
-            tokens: &[&str],
-            limit: NonZeroUsize,
-        ) -> StorageResult<Vec<TextMatch>> {
-            self.inner.text_index_get_by_any_token(tokens, limit)
+        fn text_index_get_by_any_token(&self, tokens: &[&str]) -> StorageResult<Vec<TextMatch>> {
+            self.inner.text_index_get_by_any_token(tokens)
         }
 
         fn vector_keys_get_by_search_hash(
@@ -2686,10 +2672,9 @@ mod reading {
             expected: &Sha256,
             query: &[f32],
             dimensions: usize,
-            limit: NonZeroUsize,
         ) -> StorageResult<VectorOutcome<Vec<VectorMatch>>> {
             self.inner
-                .vector_index_get_by_vector(expected, query, dimensions, limit)
+                .vector_index_get_by_vector(expected, query, dimensions)
         }
 
         fn embed_failures_get_by_search_hash(
@@ -2837,11 +2822,7 @@ mod reindex {
                 assert_eq!(read.project_get_by_id().unwrap(), 1);
                 assert_eq!(read.files_get().unwrap(), before);
                 assert_eq!(
-                    read.text_index_get_by_any_token(
-                        &["AlphaToken"],
-                        std::num::NonZeroUsize::new(100).unwrap(),
-                    )
-                    .unwrap()[0]
+                    read.text_index_get_by_any_token(&["AlphaToken"]).unwrap()[0]
                         .id
                         .as_str(),
                     "note.md"

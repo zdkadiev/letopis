@@ -1,7 +1,6 @@
 use letopis::service::StorageError;
 use letopis::service::TransactionError;
 use letopis::service::{CacheDatabase, GraphRead, StorageRead, VectorDatabase};
-use std::num::NonZeroUsize;
 use storage_support::{Databases, open_storage};
 #[path = "support/storage.rs"]
 mod storage_support;
@@ -12,7 +11,7 @@ use letopis::{
 use storage_support::{build_file, build_knowledge, build_source};
 use tempfile::TempDir;
 #[test]
-fn fts_limits_rows_in_sql_before_decoding() {
+fn fts_returns_all_ties_in_identity_order() {
     // Given: equally scored matches inserted in reverse identity order.
     let root = TempDir::new().unwrap();
     let storage = open_storage(&root.path().join("c"), &root.path().join("v")).unwrap();
@@ -30,19 +29,15 @@ fn fts_limits_rows_in_sql_before_decoding() {
             Ok::<_, StorageError>(())
         })
         .unwrap();
-    // When: SQL selects a single highest-scoring knowledge hit.
+    // When: the index returns all matching knowledge.
     let hits = storage
         .cache
-        .with_read_tx(|| {
-            storage
-                .cache
-                .text_index_get_by_any_token(&["alpha"], NonZeroUsize::MIN)
-        })
+        .with_read_tx(|| storage.cache.text_index_get_by_any_token(&["alpha"]))
         .unwrap();
-    // Then: the database returns only the first URI, with no unbounded result decoding.
+    // Then: all equal scores are ordered by knowledge address.
     assert_eq!(
         hits.iter().map(|hit| hit.id.as_str()).collect::<Vec<_>>(),
-        ["a.md"]
+        ["a.md", "b.md", "c.md"]
     );
 }
 
@@ -167,12 +162,8 @@ fn cache_commit_preserves_node_row_id() {
         .with_read_tx(|| {
             let read = &storage.cache;
             assert_eq!(second, first);
-            let alpha = read
-                .text_index_get_by_any_token(&["alpha"], NonZeroUsize::MIN)
-                .unwrap();
-            let beta = read
-                .text_index_get_by_any_token(&["beta"], NonZeroUsize::MIN)
-                .unwrap();
+            let alpha = read.text_index_get_by_any_token(&["alpha"]).unwrap();
+            let beta = read.text_index_get_by_any_token(&["beta"]).unwrap();
             assert!(alpha.is_empty());
             assert_eq!(beta.len(), 1);
             assert_eq!(
@@ -693,12 +684,11 @@ fn text_index_matches_any_literal_token_without_parsing_operators() {
         .unwrap();
 
     // When: request two alternatives, a quoted string that resembles syntax, and no tokens.
-    let limit = NonZeroUsize::new(3).unwrap();
     cache
         .with_read_tx(|| {
-            let hits = cache.text_index_get_by_any_token(&["alpha", "OR"], limit)?;
-            let quoted = cache.text_index_get_by_any_token(&["alpha\" OR \"beta"], limit)?;
-            let empty = cache.text_index_get_by_any_token(&[], limit)?;
+            let hits = cache.text_index_get_by_any_token(&["alpha", "OR"])?;
+            let quoted = cache.text_index_get_by_any_token(&["alpha\" OR \"beta"])?;
+            let empty = cache.text_index_get_by_any_token(&[])?;
 
             // Then: both alternatives match, embedded quotes cannot add alternatives, and no tokens give no hits.
             assert_eq!(
@@ -721,11 +711,7 @@ fn invalid_full_text_tokens_keep_private_text_out_of_diagnostics() {
         // When: a caller supplies a token that cannot be represented as a search term.
         let error = storage
             .cache
-            .with_read_tx(|| {
-                storage
-                    .cache
-                    .text_index_get_by_any_token(&[token], NonZeroUsize::MIN)
-            })
+            .with_read_tx(|| storage.cache.text_index_get_by_any_token(&[token]))
             .unwrap_err()
             .into_inner();
 
@@ -775,12 +761,9 @@ fn contentless_fts_does_not_return_original_text() {
         .with_read_tx(|| {
             let read = &db.cache;
             assert_eq!(
-                read.text_index_get_by_any_token(
-                    &["privatepayload"],
-                    NonZeroUsize::new(100).unwrap()
-                )
-                .unwrap()
-                .len(),
+                read.text_index_get_by_any_token(&["privatepayload"])
+                    .unwrap()
+                    .len(),
                 1
             );
             Ok::<_, StorageError>(())
@@ -836,7 +819,7 @@ fn empty_cache_publications_preserve_vector_identity_and_state() {
         .unwrap();
 }
 #[test]
-fn fts_matches_use_native_score_then_id_with_an_explicit_bound() {
+fn fts_matches_use_native_score_then_identity() {
     // Given: equal-score documents and one stronger lexical match.
     let root = TempDir::new().unwrap();
     let db = open_storage(&root.path().join("c"), &root.path().join("v")).unwrap();
@@ -864,16 +847,10 @@ fn fts_matches_use_native_score_then_id_with_an_explicit_bound() {
             write.project_get_revision()
         })
         .unwrap();
-    // When: all three fixture matches fit within the explicit SQL candidate bound.
+    // When: the full-text index returns the four matching documents.
     let results = db
         .cache
-        .with_read_tx(|| {
-            Ok::<_, StorageError>(
-                db.cache
-                    .text_index_get_by_any_token(&["alpha"], NonZeroUsize::new(100).unwrap()),
-            )
-        })
-        .unwrap()
+        .with_read_tx(|| db.cache.text_index_get_by_any_token(&["alpha"]))
         .unwrap();
     // Then: all matches sort by native score and then normalized identity.
     assert_eq!(
@@ -1075,9 +1052,7 @@ fn deleting_node_removes_fts_and_refuses_remaining_outgoing_edges() {
     assert!(write_result.is_err());
     assert_eq!(
         db.cache
-            .with_read_tx(|| db
-                .cache
-                .text_index_get_by_any_token(&["alpha"], NonZeroUsize::new(100).unwrap()))
+            .with_read_tx(|| db.cache.text_index_get_by_any_token(&["alpha"]))
             .unwrap()
             .len(),
         1
@@ -1097,7 +1072,7 @@ fn deleting_node_removes_fts_and_refuses_remaining_outgoing_edges() {
         .with_read_tx(|| {
             let read = &db.cache;
             assert!(
-                read.text_index_get_by_any_token(&["alpha"], NonZeroUsize::new(100).unwrap())
+                read.text_index_get_by_any_token(&["alpha"])
                     .unwrap()
                     .is_empty()
             );
@@ -1385,7 +1360,7 @@ fn assert_empty<C: CacheDatabase, V: VectorDatabase>(db: &Databases<C, V>) {
                     .is_none()
             );
             assert!(
-                read.text_index_get_by_any_token(&["alpha"], NonZeroUsize::new(100).unwrap())
+                read.text_index_get_by_any_token(&["alpha"])
                     .unwrap()
                     .is_empty()
             );

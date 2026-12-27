@@ -230,12 +230,7 @@ impl Fixture {
             .with_read_tx(|| {
                 Ok::<_, StorageError>({
                     let read = &storage.cache;
-                    let matches = read
-                        .text_index_get_by_any_token(
-                            &["knowledge"],
-                            NonZeroUsize::new(100).unwrap(),
-                        )
-                        .unwrap();
+                    let matches = read.text_index_get_by_any_token(&["knowledge"]).unwrap();
                     Corpus {
                         rows,
                         files,

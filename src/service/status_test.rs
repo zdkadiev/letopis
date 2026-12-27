@@ -897,12 +897,8 @@ impl StorageRead for Reads {
         StorageRead::files_get(&self.inner)
     }
 
-    fn text_index_get_by_any_token(
-        &self,
-        tokens: &[&str],
-        limit: NonZeroUsize,
-    ) -> StorageResult<Vec<TextMatch>> {
-        StorageRead::text_index_get_by_any_token(&self.inner, tokens, limit)
+    fn text_index_get_by_any_token(&self, tokens: &[&str]) -> StorageResult<Vec<TextMatch>> {
+        StorageRead::text_index_get_by_any_token(&self.inner, tokens)
     }
 
     fn vector_keys_get_by_search_hash(
@@ -918,9 +914,8 @@ impl StorageRead for Reads {
         expected: &Sha256,
         query: &[f32],
         dimensions: usize,
-        limit: NonZeroUsize,
     ) -> StorageResult<VectorOutcome<Vec<VectorMatch>>> {
-        StorageRead::vector_index_get_by_vector(&self.inner, expected, query, dimensions, limit)
+        StorageRead::vector_index_get_by_vector(&self.inner, expected, query, dimensions)
     }
 
     fn embed_failures_get_by_search_hash(

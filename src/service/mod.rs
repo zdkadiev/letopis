@@ -1037,24 +1037,19 @@ pub trait StorageRead {
     /// # Errors
     /// Reports an internal error for I/O or malformed persisted values.
     fn files_get(&self) -> StorageResult<Vec<FileRow>>;
+
     /// Selects knowledge matching any literal search token in the current read scope.
     ///
     /// # Arguments
     ///
     /// * `tokens` — Literal terms without query syntax. Each must be nonempty and contain no zero byte.
-    /// * `limit` — Maximum number of hits to select before filtering and fusion.
     ///
     /// # Returns
-    /// At most `limit` hits ordered by BM25 score then identity, or no hits for an empty slice.
-    /// Only selected rows are decoded.
+    /// All hits ordered by BM25 score then identity, or no hits for an empty slice.
     ///
     /// # Errors
     /// Reports an invalid request for an invalid token or an internal error for a failed read.
-    fn text_index_get_by_any_token(
-        &self,
-        tokens: &[&str],
-        limit: NonZeroUsize,
-    ) -> StorageResult<Vec<TextMatch>>;
+    fn text_index_get_by_any_token(&self, tokens: &[&str]) -> StorageResult<Vec<TextMatch>>;
 
     /// Returns the vector stored under one search hash.
     ///
@@ -1073,17 +1068,19 @@ pub trait StorageRead {
         expected: &Sha256,
         search_hash: &Sha256,
     ) -> StorageResult<VectorOutcome<Option<Vec<f32>>>>;
-    /// Selects at most `limit` current knowledge hits ordered by cosine distance then identity.
+
+    /// Selects all current knowledge hits by cosine distance then identity.
     ///
-    /// Native matching, joins, ordering and the knowledge-row limit execute in `SQLite`.
-    /// Unreferenced vectors consume no returned slots; only selected rows are decoded.
+    /// Unreferenced vectors do not participate. Shared vectors yield one hit per identity.
     ///
     /// # Arguments
     ///
     /// * `expected` — Configuration identity the vector index must match.
     /// * `query` — Query vector used for native cosine search.
     /// * `dimensions` — Expected length of `query` and of the indexed vectors.
-    /// * `limit` — Maximum number of knowledge hits to select.
+    ///
+    /// # Returns
+    /// All current matches, or `ConfigChanged` if the configuration identity differs.
     ///
     /// # Errors
     /// Rejects invalid query vectors or reports database/integrity failures.
@@ -1092,7 +1089,6 @@ pub trait StorageRead {
         expected: &Sha256,
         query: &[f32],
         dimensions: usize,
-        limit: NonZeroUsize,
     ) -> StorageResult<VectorOutcome<Vec<VectorMatch>>>;
 
     /// Returns durable attempts and the latest failure for one search hash.

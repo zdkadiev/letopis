@@ -268,19 +268,19 @@ fn every_requested_root_is_validated_even_after_a_matching_tree() {
 }
 
 #[test]
-fn ineligible_sql_head_leaves_an_underfilled_result_without_refill() {
+fn eligible_hit_after_excluded_head_fills_limit_one() {
     // Given: the strongest lexical hit has no matching source; a lower hit does.
     let repo = ReadingRepo::new();
     write_note(&repo, "a.md", None, &["code.rs"]);
     write_note(&repo, "b.md", None, &[]);
-    // When: a limit-one SQL pool is filtered by the source selector.
+    // When: the source filter excludes the head at limit one.
     let value = invoke(
         &repo,
         &json!({"query":"needle","limit":1,"filters":{"sources":["code.rs"]}}),
     );
-    // Then: no outside candidate is fetched to replace the excluded head.
+    // Then: the only result is the lower hit with the requested source.
     assert_eq!(value["ok"], true);
-    assert!(ids(&value["result"]).is_empty());
+    assert_eq!(ids(&value["result"]), ["a.md"]);
 }
 
 fn write_note(repo: &ReadingRepo, path: &str, basis: Option<&TreeOid>, sources: &[&str]) {

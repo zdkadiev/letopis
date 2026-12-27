@@ -601,11 +601,7 @@ impl StorageRead for CacheStorage {
         Ok(files)
     }
 
-    fn text_index_get_by_any_token(
-        &self,
-        tokens: &[&str],
-        limit: NonZeroUsize,
-    ) -> StorageResult<Vec<TextMatch>> {
+    fn text_index_get_by_any_token(&self, tokens: &[&str]) -> StorageResult<Vec<TextMatch>> {
         let db = self.get_connection()?;
         if tokens.is_empty() {
             return Ok(Vec::new());
@@ -616,20 +612,9 @@ impl StorageRead for CacheStorage {
                  from text_index
                  join nodes on nodes.id = text_index.rowid
                  where text_index match ?1 and nodes.kind <> ?2
-                 order by score, nodes.uri
-                 limit ?3",
+                 order by score, nodes.uri",
         )?;
-        let mut rows = stmt.query(params![
-            expression,
-            SOURCE_KIND,
-            i64::try_from(limit.get()).map_err(|error| {
-                StorageError::new_with_cause(
-                    StorageErrorKind::InternalError,
-                    "invalid persisted storage value",
-                    error,
-                )
-            })?
-        ])?;
+        let mut rows = stmt.query(params![expression, SOURCE_KIND])?;
         let mut found = Vec::new();
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
@@ -659,12 +644,11 @@ impl StorageRead for CacheStorage {
         expected: &Sha256,
         query: &[f32],
         dimensions: usize,
-        limit: NonZeroUsize,
     ) -> StorageResult<VectorOutcome<Vec<VectorMatch>>> {
         if self.meta_get_by_id()? != Some(*expected) {
             return Ok(VectorOutcome::ConfigChanged);
         }
-        vector_index_get_nearest_by_vector(self.get_connection()?, query, dimensions, limit)
+        vector_index_get_nearest_by_vector(self.get_connection()?, query, dimensions)
             .map(VectorOutcome::Current)
     }
 

@@ -833,7 +833,7 @@ mod cancellation_tests {
     }
 
     fn get_text_matches_by_token(read: &dyn StorageRead, token: &str) -> Vec<String> {
-        read.text_index_get_by_any_token(&[token], std::num::NonZeroUsize::new(100).unwrap())
+        read.text_index_get_by_any_token(&[token])
             .expect("literal token lookup")
             .into_iter()
             .map(|found| found.id.as_str().to_owned())

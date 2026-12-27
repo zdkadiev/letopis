@@ -1,7 +1,6 @@
 use letopis::service::StorageError;
 use letopis::service::TransactionError;
 use letopis::service::{CacheDatabase, StorageRead};
-use std::num::NonZeroUsize;
 #[expect(
     dead_code,
     reason = "Shared cancellation fixtures expose unrelated wait observers"
@@ -236,7 +235,7 @@ fn late_drain_vector_does_not_represent_changed_text() {
         .with_read_tx(|| {
             let read = &storage.cache;
             let matches = match read
-                .vector_index_get_by_vector(&identity, &[0., 1.], 2, NonZeroUsize::MIN)
+                .vector_index_get_by_vector(&identity, &[0., 1.], 2)
                 .expect("vector query")
             {
                 VectorOutcome::Current(matches) => matches,
