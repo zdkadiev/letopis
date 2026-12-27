@@ -1,7 +1,7 @@
 # Knowledge retrieval
 
 ## Graph model and traversal {#graph-and-traversal}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 Knowledge elements are identified by repository path or path plus anchor. A graph
 edge is identified by the triple `(source, target, type)`; `external` targets a
 source address and other types target knowledge. Self-loops and target-kind/type
@@ -27,7 +27,7 @@ links and metadata, not the Markdown body.
 [Traversal service](../../src/service/traversal.rs "letopis:type=external;path=src/service/traversal.rs")
 
 ## Request bounds and retrieval {#request-bounds}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 Pass a nonempty `queries` array. The positive `limit` defaults to 100 and caps at 100.
 Each string needs a character outside Unicode `White_Space`. U+0085 alone fails.
@@ -35,7 +35,7 @@ U+FEFF and U+001C pass without tokens. Unknown fields including `query` and `pat
 Only exact duplicates after decoding count once. Query count has no separate cap.
 
 `SearchService` refreshes once, validates source revisions and captures configuration.
-The caller pins metadata, bindings and link coordinates. Each task uses `SearchReader`
+The caller pins metadata, bindings and link coordinates. Tasks use `SearchIndexReader`
 to verify that revision and read both rankings in a separate transaction. A mismatch fails search.
 Tasks can see different vectors added by a concurrent `embed` for the same model.
 

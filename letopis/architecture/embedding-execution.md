@@ -1,7 +1,7 @@
 # Embedding execution
 
 ## Service and query behavior {#service}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 Workers share `EmbeddingService` through `Arc`. It computes and validates one vector without storage.
 `EmbeddingIndexService` checks the model and publishes diagnostics. Search depends on
@@ -53,7 +53,7 @@ shared HTTP decoding.
 [Provider dispatch, protocols and HTTP transport](../../src/embedding/provider.rs "letopis:type=external;path=src/embedding/provider.rs")
 
 ## Drain execution {#drain-execution}
-<!-- letopis: {"created_at":1793728137,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
+<!-- letopis: {"created_at":1793728137,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 Drain fills missing document embeddings independently of query embedding in
 `search`. The synchronous implementation processes one work item at a time.
@@ -84,7 +84,7 @@ during processing ends the run. A busy lock lets the existing drain continue.
 [Embedding execution](#service "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#service")
 
 ## Work selection and failures {#work-and-failures}
-<!-- letopis: {"created_at":1793728137,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
+<!-- letopis: {"created_at":1793728137,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 Pending work is derived from current non-source knowledge nodes: select a
 `search_hash` without a stored vector and without an exhausted attempt budget.

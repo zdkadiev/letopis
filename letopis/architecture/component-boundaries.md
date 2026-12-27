@@ -1,7 +1,7 @@
 # Program structure and composition
 
 ## Component boundaries {#component-boundaries}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 Letopis uses a hexagonal structure. Domain types and pure rules live in
 `src/domain`; application-owned interfaces and services live in `src/service`.
 Technology-specific implementations live in `git`, `storage`, `filesystem`,
@@ -58,7 +58,7 @@ document inference. It accepts empty input or `{}` and runs synchronously.
 [Process execution](#process-execution "letopis:type=related_to;path=letopis/architecture/component-boundaries.md#process-execution")
 
 ## Foreground and background processes {#process-execution}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 Each CLI command runs in the current process. The caller chooses when to run
 `letopis embed`. For example, `letopis index` publishes edits and returns while
 documents still need vectors. A subsequent `letopis embed` processes the published

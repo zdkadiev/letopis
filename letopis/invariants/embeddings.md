@@ -26,7 +26,7 @@
 [Векторизация документов](embeddings.md#drain "letopis:type=related_to;path=letopis/invariants/embeddings.md#drain")
 
 ## Сбой одной строки и общая диагностика поиска {#diagnostics}
-<!-- letopis: {"created_at":1798402109,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 Ошибка провайдера оставляет текстовые совпадения текущей строки и успешные
 семантические каналы остальных строк. После закрытия чтений поиск обновляет
@@ -46,7 +46,7 @@ A предшествует B, диагностикой остаётся тайм
 
 [Успех следующей группы](../../tests/search_filter_fallback.rs#L18-L42 "letopis:type=external;path=tests/search_filter_fallback.rs#L18-L42")
 
-[Публикация после чтений](../../src/service/search.rs#L771-L793 "letopis:type=external;path=src/service/search.rs#L771-L793")
+[Публикация после чтений](../../src/service/search.rs#L775-L797 "letopis:type=external;path=src/service/search.rs#L775-L797")
 
 [Смена модели](embeddings.md#model-identity "letopis:type=related_to;path=letopis/invariants/embeddings.md#model-identity")
 
@@ -75,7 +75,7 @@ A предшествует B, диагностикой остаётся тайм
 [Ревизия корпуса](search.md#revision "letopis:type=related_to;path=letopis/invariants/search.md#revision")
 
 ## Один активный drain и сохранённый бюджет попыток {#drain}
-<!-- letopis: {"created_at":1798402109,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 В CLI только явная команда `letopis embed` вычисляет векторы документов.
 `index` публикует граф и полнотекстовый индекс. Если после обновления
@@ -99,8 +99,8 @@ A предшествует B, диагностикой остаётся тайм
 
 [Захват блокировки](../../src/service/embedding_drain.rs#L47-L56 "letopis:type=external;path=src/service/embedding_drain.rs#L47-L56")
 
-[Резерв перед вычислением](../../src/service/embedding_drain.rs#L136-L170 "letopis:type=external;path=src/service/embedding_drain.rs#L136-L170")
+[Резерв перед вычислением](../../src/service/embedding_drain.rs#L134-L168 "letopis:type=external;path=src/service/embedding_drain.rs#L134-L168")
 
-[Конкуренция и прерывание](../../src/service/embedding_index_test.rs#L1528-L1568 "letopis:type=external;path=src/service/embedding_index_test.rs#L1528-L1568")
+[Конкуренция и прерывание](../../src/service/embedding_index_test.rs#L1527-L1567 "letopis:type=external;path=src/service/embedding_index_test.rs#L1527-L1567")
 
 [Явная векторизация](../architecture/embedding-execution.md#drain-execution "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#drain-execution")

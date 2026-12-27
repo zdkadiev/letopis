@@ -1,7 +1,7 @@
 # Performance measurements and bottlenecks
 
 ## Check and status before historical range reuse {#check-status}
-<!-- letopis: {"created_at":1794000000,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1794000000,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 On 2026-11-06, check and status on the synthetic 100k corpus were sampled
 after tree-validation reuse. Historical snapshot hashing accounted for 66.11%
@@ -31,7 +31,7 @@ and failure-order constraints.
 [Issue 108 measurements](#historical-range-reuse-2026-11-10 "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#historical-range-reuse-2026-11-10")
 
 ## Search bottlenecks {#search}
-<!-- letopis: {"created_at":1794000000,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
+<!-- letopis: {"created_at":1794000000,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 For the 2026-11-07 bounded hybrid search on 100k elements, Samply observed
 3,323 usable stacks and 1.537790 s CPU. Document refresh accounted for 44.846%,
@@ -73,7 +73,7 @@ Earlier 10k embeddings-disabled pre-optimization medians: traverse 0.106s, check
 [10k bounded hybrid](../../docs/zkit/letopis/checks/issue-65/2026-11-07-10k-hybrid/report.md "letopis:type=external;path=docs/zkit/letopis/checks/issue-65/2026-11-07-10k-hybrid/report.md")
 
 ## Optimization mechanisms {#optimizations}
-<!-- letopis: {"created_at":1794155240,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
+<!-- letopis: {"created_at":1794155240,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 Five changes produced the measurements above; their campaigns are separate and
 must not be pooled.
@@ -97,10 +97,10 @@ count line breaks only over the new byte range. Search independently reuses one
 bounded successful `ParsedFile` when a binding's fresh capture has the same path
 and SHA-256; missing, invalid, unmarked or oversized observations clear it.
 [layout](../../src/markdown/parser.rs#L200-L237 "letopis:type=external;path=src/markdown/parser.rs#L200-L237")
-[parse reuse](../../src/service/search.rs#L588-L656 "letopis:type=external;path=src/service/search.rs#L588-L656")
+[parse reuse](../../src/service/search.rs#L589-L657 "letopis:type=external;path=src/service/search.rs#L589-L657")
 
 ## Retrieval optimizations {#retrieval-optimizations}
-<!-- letopis: {"created_at":1794155240,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
+<!-- letopis: {"created_at":1794155240,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 **Vector index.** New databases build a packed exact flat/cos index. Preparation
 rebuilds any non-flat model in one immediate transaction, rechecks after taking
@@ -119,9 +119,9 @@ half the key count, storage reserves space for the full key count. Additional
 matches can still grow the list.
 [limit](../../src/service/types.rs#L21-L25 "letopis:type=external;path=src/service/types.rs#L21-L25")
 [service cap](../../src/service/search.rs#L228-L228 "letopis:type=external;path=src/service/search.rs#L228-L228")
-[worker transaction](../../src/service/search.rs#L866-L921 "letopis:type=external;path=src/service/search.rs#L866-L921")
-[channel processing](../../src/service/search.rs#L257-L270 "letopis:type=external;path=src/service/search.rs#L257-L270")
-[final ordering and limit](../../src/service/search.rs#L319-L348 "letopis:type=external;path=src/service/search.rs#L319-L348")
+[worker transaction](../../src/service/search.rs#L871-L926 "letopis:type=external;path=src/service/search.rs#L871-L926")
+[channel processing](../../src/service/search.rs#L257-L271 "letopis:type=external;path=src/service/search.rs#L257-L271")
+[final ordering and limit](../../src/service/search.rs#L320-L349 "letopis:type=external;path=src/service/search.rs#L320-L349")
 [text SQL](../../src/storage/cache.rs#L604-L628 "letopis:type=external;path=src/storage/cache.rs#L604-L628")
 [vector SQL](../../src/storage/vector.rs#L677-L733 "letopis:type=external;path=src/storage/vector.rs#L677-L733")
 
@@ -156,7 +156,7 @@ samples, not the controlled campaigns above, and are not pooled with them.
 [Discovery measurements and search](performance-bottlenecks.md#search "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#search")
 
 ## November 10 command profiles and refresh candidate {#command-profiles-2026-11-10}
-<!-- letopis: {"created_at":1794260240,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
+<!-- letopis: {"created_at":1794260240,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 On 2026-11-10, an optimized build of commit `cc9a021` was measured on macOS
 with a synthetic 10,000-element corpus and embeddings disabled. Unprofiled
@@ -380,7 +380,7 @@ cold/warm equivalence, tail-percentile estimates or production capacity limits.
 [Publication hypothesis](#graph-publication-2026-11-17 "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#graph-publication-2026-11-17")
 
 ## Remaining status and check bottleneck at 100k {#check-status-2026-11-17}
-<!-- letopis: {"created_at":1794952486,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1794952486,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 At the measured 0.3.1 revision, status/check consumed approximately ten
 CPU-seconds and 370 MiB RSS at 100k, not merely ten seconds waiting on disk.
@@ -427,7 +427,7 @@ remain the pre-optimization baseline.
 [Prior historical reuse](#historical-range-reuse-2026-11-10 "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#historical-range-reuse-2026-11-10")
 
 ## Full-index graph publication bottleneck {#graph-publication-2026-11-17}
-<!-- letopis: {"created_at":1794952486,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
+<!-- letopis: {"created_at":1794952486,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 The complete 100k symbolized full-index capture contained 183,971 usable stacks
 and 177.888334 s observed CPU; sampler-wrapper elapsed was 185.133 s.
@@ -469,9 +469,9 @@ in [the November CLI campaign](#cli-optimization-2026-11). The measurements
 above remain the pre-optimization baseline.
 
 [Publication profile results](../../docs/research/Letopis%20comprehensive%20performance%20profiling.md#sampled-bottlenecks-and-code-locations "letopis:type=external;path=docs/research/Letopis comprehensive performance profiling.md")
-[Publication loop](../../src/service/document_refresher.rs#L370-L432 "letopis:type=external;path=src/service/document_refresher.rs#L370-L432")
-[Graph scans](../../src/service/document_refresher.rs#L982-L1014 "letopis:type=external;path=src/service/document_refresher.rs#L982-L1014")
-[Source publication](../../src/service/document_refresher.rs#L751-L845 "letopis:type=external;path=src/service/document_refresher.rs#L751-L845")
+[Publication loop](../../src/service/document_refresher.rs#L391-L453 "letopis:type=external;path=src/service/document_refresher.rs#L391-L453")
+[Graph scans](../../src/service/document_refresher.rs#L1003-L1035 "letopis:type=external;path=src/service/document_refresher.rs#L1003-L1035")
+[Source publication](../../src/service/document_refresher.rs#L772-L866 "letopis:type=external;path=src/service/document_refresher.rs#L772-L866")
 
 ## Inspect writes and unchanged-query overhead {#inspect-change-detection-2026-11-17}
 <!-- letopis: {"created_at":1794952486,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
@@ -707,7 +707,7 @@ mutation-checked correctness tests and run `make verify` for Rust changes.
 [Validation results and limits](../../docs/research/Letopis%20comprehensive%20performance%20profiling.md#limitations-and-validation "letopis:type=external;path=docs/research/Letopis comprehensive performance profiling.md")
 
 ## November 2026 CLI optimization campaign {#cli-optimization-2026-11}
-<!-- letopis: {"created_at":1796076020,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
+<!-- letopis: {"created_at":1796076020,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 The November 2026 performance branch compared baseline `ba9425b` with
 confirmed build `6f90ad5`. It measured initialized synthetic corpora

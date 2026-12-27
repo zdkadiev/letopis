@@ -38,20 +38,20 @@
 [Структура файла](design-rules.md#service-layout "letopis:type=related_to;path=letopis/design/design-rules.md#service-layout")
 
 ## Один файл реализации сервиса — одна структура с методами {#service-layout}
-<!-- letopis: {"created_at":1798402109,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 В одном файле держи структуру сервиса, её методы и реализации трейтов.
 Локальные функции оставляй рядом. В `service/utils.rs` выноси только
 утилиты, которые используют несколько сервисов.
 
-Передавай зависимости через конструктор и обращайся к ним через `self`.
-У `EmbeddingDrainService` приватны и поля, и метод `reserve`. Тест в дочернем
-модуле вызывает его напрямую.
+**Инкапсуляция.** Оставляй типы, методы, поля и функции приватными, пока
+другому модулю не понадобится доступ. Выбери самую узкую видимость для
+конкретного потребителя. Соседнему модулю нужны `EmbeddingDrainService::new`
+и `drain`, им достаточно `pub(super)`. Поля и `reserve` остаются приватными.
+Тест в дочернем модуле вызывает `reserve` напрямую.
 
-**Пример.** `ConfigurationService` хранит `file_reader` и `provider`.
-Метод `get_config` получает байты, разбирает конфигурацию и проверяет её.
-Метод `get_config_bytes` использует файловую зависимость. Функция
-`map_configuration_error_to_command_error` только преобразует ошибку.
+**Пример.** `ConfigurationService` получает зависимости через конструктор.
+Метод `get_config` использует их через `self` и возвращает готовую конфигурацию.
 
 ```rust
 let configuration =
@@ -61,23 +61,24 @@ self.validate_configuration(&configuration)
 Ok(Some(configuration))
 ```
 
-**Контрпример.** Отдельная структура `ConfigContext` с теми же двумя полями,
-создаваемая ради передачи в `read_config(context)`, дублирует сервис.
-Если операция требует только этих полей, оставь её методом сервиса.
+**Контрпример.** Структура `ConfigContext` с теми же полями для вызова
+`read_config(context)` дублирует сервис. Оставь операцию методом сервиса.
 
-**На ревью.** Проверь, у какой операции есть самостоятельная ответственность.
-Контракты принадлежат `service/mod.rs`, общие типы — `service/types.rs`,
-ошибки — `service/error.rs`. Тесты реализации лежат в соседнем `*_test.rs`.
+Контракты находятся в `service/mod.rs`, общие типы в `service/types.rs`,
+ошибки в `service/error.rs`, тесты в соседнем `*_test.rs`.
 
-[Закрытые зависимости](../../src/service/embedding_drain.rs#L16-L45 "letopis:type=external;path=src/service/embedding_drain.rs#L16-L45")
+[Правило видимости](../../AGENTS.md#L13-L13 "letopis:type=external;path=AGENTS.md#L13-L13")
+[Вызов из соседнего модуля](../../src/service/embedding_index.rs#L228-L245 "letopis:type=external;path=src/service/embedding_index.rs#L228-L245")
+[Приватный метод](../../src/service/embedding_drain.rs#L170-L184 "letopis:type=external;path=src/service/embedding_drain.rs#L170-L184")
+[Закрытые зависимости](../../src/service/embedding_drain.rs#L16-L47 "letopis:type=external;path=src/service/embedding_drain.rs#L16-L47")
 [Тест резерва](../../src/service/embedding_drain_test.rs "letopis:type=external;path=src/service/embedding_drain_test.rs")
 [Раскладка сервисов](../../AGENTS.md#L20-L20 "letopis:type=external;path=AGENTS.md#L20-L20")
-[Чтение конфигурации и преобразование ошибок](../../src/service/configuration.rs#L14-L72 "letopis:type=external;path=src/service/configuration.rs#L14-L72")
+[Чтение конфигурации и преобразование ошибок](../../src/service/configuration.rs#L14-L80 "letopis:type=external;path=src/service/configuration.rs#L14-L80")
 [Именование](../development/repository-conventions.md#naming "letopis:type=related_to;path=letopis/development/repository-conventions.md#naming")
 [Компоненты](../architecture/component-boundaries.md#component-boundaries "letopis:type=related_to;path=letopis/architecture/component-boundaries.md#component-boundaries")
 
 ## SRP. Единственная ответственность — Single Responsibility Principle {#srp}
-<!-- letopis: {"created_at":1798402109,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 Разделяй код по причинам изменения. Формат ответа модели, политика повторов
 для документов и публикация поисковой ошибки меняются по разным причинам.
@@ -104,7 +105,7 @@ let vector = match self.inference.compute_vector(config, &text, dimensions) {
 
 [Получение вектора](../../src/service/embedding.rs#L6-L42 "letopis:type=external;path=src/service/embedding.rs#L6-L42")
 
-[Работа с документом](../../src/service/embedding_drain.rs#L136-L170 "letopis:type=external;path=src/service/embedding_drain.rs#L136-L170")
+[Работа с документом](../../src/service/embedding_drain.rs#L134-L168 "letopis:type=external;path=src/service/embedding_drain.rs#L134-L168")
 
 [Публикация диагностики](../../src/service/embedding_index.rs#L351-L365 "letopis:type=external;path=src/service/embedding_index.rs#L351-L365")
 
@@ -113,20 +114,20 @@ let vector = match self.inference.compute_vector(config, &text, dimensions) {
 [Границы интерфейсов](design-rules.md#isp "letopis:type=related_to;path=letopis/design/design-rules.md#isp")
 
 ## OCP. Открытость для расширения — Open/Closed Principle {#ocp}
-<!-- letopis: {"created_at":1798402109,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 Дай изменяемой части отдельный контракт там, где уже есть несколько
 вариантов. Новая реализация с теми же гарантиями не должна требовать
 новых веток в стабильном алгоритме.
 
-**Пример.** Обход разрешает стартовые вершины через `GraphRead`.
-В тесте `GeneratedRead` возвращает вершины и страницы соседей из
+**Пример.** Обход разрешает стартовые вершины через `GraphReader`.
+Тестовый `GeneratedGraphReader` получает вершины и страницы соседей из
 подготовленных данных. Для подключения такого источника обходу не нужна
 проверка типа хранилища.
 
 ```rust
 let node = state
-    .graph_read
+    .graph_reader
     .nodes_get_by_uri(id)
     .map_err(map_error_to_traversal_graph_command_error)?
     .ok_or_else(build_traversal_start_not_found_error)?;
@@ -144,12 +145,12 @@ let node = state
 
 [Контракт чтения графа](../../src/service/mod.rs#L840-L869 "letopis:type=external;path=src/service/mod.rs#L840-L869")
 
-[Тестовый источник соседей](../../src/service/graph_test.rs#L432-L451 "letopis:type=external;path=src/service/graph_test.rs#L432-L451")
+[Тестовый источник соседей](../../src/service/graph_test.rs#L434-L453 "letopis:type=external;path=src/service/graph_test.rs#L434-L453")
 
 [Подстановка реализаций](design-rules.md#lsp "letopis:type=related_to;path=letopis/design/design-rules.md#lsp")
 
 ## LSP. Принцип подстановки Лисков — Liskov Substitution Principle {#lsp}
-<!-- letopis: {"created_at":1798402109,"source_snapshot":"f3a44471cf61f57a7d281f4b838e21c278d4e704"} -->
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 Любая реализация должна принимать допустимые входы своего интерфейса и
 сохранять обещанные результаты, ошибки и побочные эффекты. Это относится
@@ -180,12 +181,12 @@ let file = map_file_result_to_document_result(
 
 [Разбор исходов](../../src/service/source.rs#L23-L65 "letopis:type=external;path=src/service/source.rs#L23-L65")
 
-[Ошибка с закрытой причиной](../../src/service/source_test.rs#L163-L184 "letopis:type=external;path=src/service/source_test.rs#L163-L184")
+[Ошибка с закрытой причиной](../../src/service/source_test.rs#L164-L185 "letopis:type=external;path=src/service/source_test.rs#L164-L185")
 
 [Адреса источников](../architecture/source-addresses.md "letopis:type=related_to;path=letopis/architecture/source-addresses.md")
 
 ## ISP. Разделение интерфейсов — Interface Segregation Principle {#isp}
-<!-- letopis: {"created_at":1798402109,"source_snapshot":"53b9fa956a880169a7d45ce28d567e2ed679b10f"} -->
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 Потребителю нужен минимальный набор операций для его сценария. Один объект
 может реализовать несколько узких интерфейсов.
@@ -194,7 +195,7 @@ let file = map_file_result_to_document_result(
 `prepare_model()`. Поиску дополнительно нужны запуск вычислений и обработка
 результатов, поэтому `SearchEmbeddings` расширяет `EmbeddingReadiness`.
 Оба потребителя обходятся без метода векторизации документов `drain()`.
-Поисковой задаче `SearchReader` даёт только транзакцию чтения, ревизию
+Поисковой задаче `SearchIndexReader` даёт только транзакцию чтения, ревизию
 и два полных списка совпадений. Запись и обход графа ей недоступны.
 
 ```rust
@@ -223,7 +224,7 @@ pub(crate) trait EmbeddingReadiness {
 [Инверсия зависимостей](design-rules.md#dip "letopis:type=related_to;path=letopis/design/design-rules.md#dip")
 
 ## DIP. Инверсия зависимостей — Dependency Inversion Principle {#dip}
-<!-- letopis: {"created_at":1798402109,"source_snapshot":"33e19295e367051f8e5e00eb7d99a9c2792e4787"} -->
+<!-- letopis: {"created_at":1798402109,"source_snapshot":"7f60894f09a7166a0ffe4e6e986e7ecfa667259d"} -->
 
 Прикладной слой формулирует нужные операции. Конкретную технологию
 подбирает корень композиции в `src/lib.rs`.
@@ -251,8 +252,8 @@ fn validate_configuration(&self, configuration: &Configuration) -> EmbeddingResu
 
 [Контракт провайдера](../../src/service/mod.rs#L1402-L1437 "letopis:type=external;path=src/service/mod.rs#L1402-L1437")
 
-[Зависимости и проверка](../../src/service/configuration.rs#L14-L59 "letopis:type=external;path=src/service/configuration.rs#L14-L59")
+[Зависимости и проверка](../../src/service/configuration.rs#L14-L71 "letopis:type=external;path=src/service/configuration.rs#L14-L71")
 
-[Сборка зависимостей](../../src/lib.rs#L168-L181 "letopis:type=external;path=src/lib.rs#L168-L181")
+[Сборка зависимостей](../../src/lib.rs#L162-L172 "letopis:type=external;path=src/lib.rs#L162-L172")
 
 [Передача вызова провайдеру](../architecture/embedding-execution.md#providers "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#providers")
