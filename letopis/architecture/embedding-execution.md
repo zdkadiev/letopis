@@ -1,7 +1,7 @@
 # Embedding execution
 
 ## Service and query behavior {#service}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"55e01a3c79ab0430582c7dd5603de7f9d70a5521"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
 
 `EmbeddingService` connects configuration, Markdown-derived search text, storage
 and an embedding provider through application interfaces. A missing, invalid,
@@ -13,10 +13,25 @@ An inherited cache write or any vector scope is rejected before provider calls;
 that owner becomes rollback-only even when the parent catches the rejection.
 The independent vector writer remains available for query diagnostics.
 
-For a query, the service validates the provider configuration, checks the active
-vector configuration and dimensions, calls the provider, then checks the vector
-state again before publishing query diagnostics. Search accepts a vector only for
-the captured configuration identity and expected finite dimensions.
+Search groups distinct token-bearing strings in canonical order, two at a
+time. `EmbeddingService` calls the provider directly for a single string and
+reuses a local two-worker `futures` thread pool for pairs. Workers run one
+blocking provider request per string. The calling thread joins results in
+submission order and owns all database access. Provider calls run outside
+write transactions.
+
+The service checks vector identity before and after each group. Search accepts
+only finite vectors of the expected dimensions for the captured identity. On
+identity drift, earlier accepted groups retain their contributions, the affected
+group is discarded and subsequent strings use text alone.
+
+After the search read closes, the service updates `query_error` at most once
+through an identity-checked vector write. The last provider failure in string
+order keeps its actual timestamp, even if a later string succeeds or a read
+fails. Success for all requested inferences clears the previous error. With no
+attempts or an incomplete run without a failure, the old diagnostic remains.
+A changed identity prevents publication into the new configuration. If both
+search and publication fail, the search error takes precedence.
 
 Document-vector work is handled by drain. Successful foreground operations can
 request a detached drain; query inference is part of the search request and is
@@ -44,7 +59,7 @@ shared HTTP decoding.
 [Provider dispatch, protocols and HTTP transport](../../src/embedding/provider.rs "letopis:type=external;path=src/embedding/provider.rs")
 
 ## Drain execution {#drain-execution}
-<!-- letopis: {"created_at":1793728137,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
+<!-- letopis: {"created_at":1793728137,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
 
 Drain fills missing document embeddings independently of query embedding in
 `search`. The synchronous implementation processes one work item at a time.
@@ -66,7 +81,7 @@ during processing ends the run. A busy lock lets the existing drain continue.
 [Embedding execution](#service "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#service")
 
 ## Work selection and failures {#work-and-failures}
-<!-- letopis: {"created_at":1793728137,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
+<!-- letopis: {"created_at":1793728137,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
 
 Pending work is derived from current non-source knowledge nodes: select a
 `search_hash` without a stored vector and without an exhausted attempt budget.

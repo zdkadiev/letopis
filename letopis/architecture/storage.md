@@ -27,7 +27,7 @@ text can therefore share a vector. The schema is independent of the cache schema
 [Read-view and vector ranking](search-pipeline.md#request-bounds "letopis:type=related_to;path=letopis/architecture/search-pipeline.md#request-bounds")
 
 ## Transaction scopes and publication {#scopes}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"55e01a3c79ab0430582c7dd5603de7f9d70a5521"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
 
 `CacheStorage` owns the cache writer and combined read connection; `VectorStorage`
 owns the independent vector writer. Application-owned `CacheDatabase` and
@@ -44,9 +44,9 @@ if SQLite stays active.
 A cache read pins its revision and attached vector identity before the callback.
 Publication advances revision once at the outer commit; the pending revision is
 provisional. Vector writes verify expected identity and use a bounded busy wait.
-Query diagnostics use the separate vector writer while search retains its view;
-service-owned write scopes end before provider HTTP. Different owners and the
-two databases do not join into a shared transaction.
+Search releases its pinned read before publishing query diagnostics through
+the separate vector writer. Service-owned write scopes end before provider
+HTTP. Different owners and the two databases do not join into a shared transaction.
 
 Storage also validates use-case entry requirements without opening a transaction.
 An incompatible inherited scope becomes rollback-only. Query inference permits a
@@ -61,10 +61,12 @@ work selection can observe each completed vector publication.
 
 [Direct write rejection tests](../../tests/storage_read_scope_failures.rs "letopis:type=external;path=tests/storage_read_scope_failures.rs")
 
+[Search read and diagnostic publication](../../src/service/search.rs "letopis:type=external;path=src/service/search.rs")
+
 [Application interfaces](../../src/service/mod.rs "letopis:type=external;path=src/service/mod.rs")
 
 ## Status observation and file checks {#status-observation}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"55e01a3c79ab0430582c7dd5603de7f9d70a5521"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
 
 Status uses an observation-only CacheStorage. Absent storage needs no connection,
 creates no durable file and skips the callback; an unpublished cache also skips
@@ -144,15 +146,14 @@ Trained vec1 models can use coarse buckets and quantized codes. Full `K` control
 result capacity, not bucket coverage: default probing can omit candidates even
 when `K` equals corpus size. `nprobe:1` means one bucket, not all buckets; complete
 coverage requires the explicit bucket count and no early slack stop. Quantized
-metrics can change rank even with complete coverage. The experiment preceded
-D-108, when eligibility and ranking covered each full result channel. The
-current SQL bound limits candidates after joins and exact native retrieval.
+metrics can change rank even with complete coverage. This experiment predates the SQL
+candidate limit introduced by D-108. Its probing results concern trained models.
 
 [Native experiment and coverage controls](../../docs/zkit/letopis/checks/issue-65/vector-index/native-probe/report.md "letopis:type=external;path=docs/zkit/letopis/checks/issue-65/vector-index/native-probe/report.md")
 
 [Host verification results](../../docs/zkit/letopis/checks/issue-65/vector-index/report.md "letopis:type=external;path=docs/zkit/letopis/checks/issue-65/vector-index/report.md")
 
-[Bounded search contract](search-pipeline.md#request-bounds "letopis:type=related_to;path=letopis/architecture/search-pipeline.md#request-bounds")
+[Current search and ranking](search-pipeline.md#request-bounds "letopis:type=related_to;path=letopis/architecture/search-pipeline.md#request-bounds")
 
 ## vec1 measurements {#vec1-measurements}
 <!-- letopis: {"created_at":1793727646,"source_snapshot":"91961631e000754f6a0e1e589a54042248f540ee"} -->
@@ -222,8 +223,8 @@ observations after rollback/retry rather than keeping active cursors across it.
 ## Bounded SQL retrieval after the index experiment {#bounded-sql}
 <!-- letopis: {"created_at":1793727646,"source_snapshot":"91961631e000754f6a0e1e589a54042248f540ee"} -->
 
-D-108 bounded the SQL results after joins and ordering. Native `K` stays full
-inside SQLite to cover eligible current nodes and preserve URI tie order. The
+In the November 2026 D-108 experiment, SQL limited results after joins and
+ordering. Native `K` still covered all vector keys inside SQLite. The
 follow-up benchmark measured the bounded search change on the same real-vector
 100k corpus. The earlier index-only and write-layout results apply to their own
 experiments. The original and copied 100k payloads retained all 307,200,000

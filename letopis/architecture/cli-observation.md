@@ -1,7 +1,7 @@
 # Repository setup and observation
 
 ## Initialization and configuration {#initialization}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
 
 `init` discovers the repository and validates an existing configuration before
 opening service storage. It initializes storage, installs generated configuration
@@ -25,7 +25,7 @@ when the JSON root and discovery section remain valid.
 [Command dispatch](../../src/commands.rs "letopis:type=external;path=src/commands.rs")
 
 ## Status observation {#status}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"55e01a3c79ab0430582c7dd5603de7f9d70a5521"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
 
 `status` observes the last published revision, diagnostics, embedding backlog and
 failures, configuration validity and lock state. It reads a status view if one is
@@ -53,7 +53,7 @@ The status/config read paths report observations and do not perform this reset.
 [Embedding execution](embedding-execution.md#service "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#service")
 
 ## Check scope {#check-scope}
-<!-- letopis: {"created_at":1793278642,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
+<!-- letopis: {"created_at":1793278642,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
 `check` refreshes the corpus and returns validation problems from a pinned storage
 view. With omitted or empty `paths`, it requests a verified refresh with a full
 source-snapshot audit. A scoped check uses ordinary refresh and restricts reported
@@ -98,7 +98,7 @@ and can return `ok:true` with a nonempty array.
 [Provenance issues and freshness flags](../../src/service/provenance.rs "letopis:type=external;path=src/service/provenance.rs")
 
 ## Inspect results {#inspect-results}
-<!-- letopis: {"created_at":1793278642,"source_snapshot":"826df22f90bbe1537b52b0f1d8d16c34c45f62a3"} -->
+<!-- letopis: {"created_at":1793278642,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
 `inspect` accepts a nonempty set of knowledge or declared-source addresses. It
 refreshes the projection, captures marked corpus files and requested source data,
 assembles a Git tree from captured blobs and pins it before returning. An unknown

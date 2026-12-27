@@ -1,5 +1,5 @@
 ## Naming conventions {#naming}
-<!-- letopis: {"created_at":1793790204,"source_snapshot":"55e01a3c79ab0430582c7dd5603de7f9d70a5521"} -->
+<!-- letopis: {"created_at":1793790204,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
 
 `AGENTS.md` is the repository's coding-convention source; its `Naming` section
 collects the type, module, file, function and value naming rules. Infrastructure
@@ -37,7 +37,7 @@ fields `completion_mutex` and `state_mutex`, respectively. Refresh outcomes use
 [Refresh outcome](../../src/service/document_refresher.rs "letopis:type=external;path=src/service/document_refresher.rs")
 
 ## Verification checks {#checks}
-<!-- letopis: {"created_at":1793790204,"source_snapshot":"e3f2a6bcc479b1f0997ae01a1b440b5fc16a06d8"} -->
+<!-- letopis: {"created_at":1793790204,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
 
 The convention keeps fixed errors and responses at their call sites, with named
 constants available for repeated message text.

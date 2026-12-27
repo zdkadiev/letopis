@@ -27,41 +27,53 @@ links and metadata, not the Markdown body.
 [Traversal service](../../src/service/traversal.rs "letopis:type=external;path=src/service/traversal.rs")
 
 ## Request bounds and retrieval {#request-bounds}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"55e01a3c79ab0430582c7dd5603de7f9d70a5521"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
 
-A search request requires a query. An omitted limit defaults to 100; an explicit
-positive limit uses min(limit, 100). Zero/null/invalid numeric forms are errors.
-The same effective L bounds each SQL channel and the final response.
+A single `search` call accepts one or more independent strings, for example
+`{"queries":["retry policy","PublishEvent"],"limit":10}`. The required array
+must be nonempty and every string must contain a non-whitespace character.
+Unknown fields including `query` and `paths` fail validation before refresh.
+The positive integer `limit` defaults to 100 and is capped at 100. It applies
+once to the final unique links. There is no separate query count limit.
 
-Search refreshes the projection, validates all requested source revisions and
-captures configuration before its pinned read. `SearchService` splits the query
-into Unicode alphanumeric words. Without words it skips matching and inference.
-The provider receives the original query. If it fails, text results remain available.
-`StorageRead::text_index_get_by_any_token` takes borrowed literal tokens.
-`CacheStorage` escapes double quotes, quotes each token (including operator
-names), joins them with OR and binds the expression to MATCH.
-FTS5/BM25 and vec1 cosine matching, joins, ordering and top-L selection execute
-inside SQLite. Rust decodes only selected knowledge IDs and ranking metadata:
-at most L per channel, at most 2L unique candidates. It loads no complete vector
-or FTS result collection. SQLite's own exact scan/workspace may still cover all
-vectors; final SQL limiting follows current-node joins and URI tie ordering.
+`SearchService` refreshes once, validates all requested source revisions and
+captures configuration before pinning one cache revision and its attached
+vector view. Exact duplicates after JSON decoding count once. Distinct strings
+retain their case, whitespace and Unicode representation. Strings without
+Unicode alphanumeric tokens skip MATCH and inference. If all strings lack
+tokens, the usual preliminary checks still run and the result is empty.
 
-Only selected candidates receive fresh knowledge/provenance observations. Filters
-apply inside that pool without refill; lower candidates cannot fill an excluded
-head. Each channel keeps the best hit per ID and renumbers survivors from one.
-Weighted reciprocal rank fusion adds `weight / (5 + rank)` per present channel
-with text weight 0.425 and semantic weight 1 − 0.425. Results are limited after
-sorting by descending computed score. Only exact floating-point ties use ascending
-knowledge ID. This replaces full-corpus eligible RRF and tail-candidate
-error observation; global refresh/revision/SQL failures still apply. No new ANN,
-runtime, embedding identity reset or physical vector ownership change is involved.
+For each remaining string in Rust `str::Ord` order, the service consumes the
+complete text list followed by the available semantic list. `CacheStorage`
+escapes and quotes literal tokens, including operator names, joins them with OR
+and binds the expression to MATCH. SQLite orders knowledge by ascending FTS5
+BM25 or vec1 cosine distance, then ascending URI. The provider receives the
+original string. A provider failure drops only that string's semantic list.
+
+Filters apply before ranking. When both `sources` and `source_revisions` are
+active, the address and revision must match the same binding. After source
+filtering, `needs_recheck: true` requires at least one flag and `false` requires
+none. The service reuses each ID's decision and flags across all lists.
+Without `needs_recheck`, only winners need freshness checks. With
+no filters, full metadata and bindings also wait until the winners are known.
+A required read or validation failure aborts the command at any position.
+
+Each list ranks the first eligible occurrence of each ID from one. Weighted
+reciprocal rank fusion (RRF) adds `0.425 / (5 + rank)` for text and
+`(1.0 - 0.425) / (5 + rank)` for semantics directly across all strings.
+Missing contributions are zero. An ID ranked third in every list can still
+win with `limit: 2`. The service sorts by descending `f64` sum, breaking exact ties
+by ascending ID. Each link carries `element_id`, `path`, `lines`, `revision` and
+`flags`.
 
 [Search service](../../src/service/search.rs "letopis:type=external;path=src/service/search.rs")
 [CLI defaults and validation](../../src/cli/input.rs "letopis:type=external;path=src/cli/input.rs")
 [Shared request limit](../../src/service/types.rs "letopis:type=external;path=src/service/types.rs")
 [FTS SQL](../../src/storage/cache.rs "letopis:type=external;path=src/storage/cache.rs")
 [Vector SQL](../../src/storage/vector.rs "letopis:type=external;path=src/storage/vector.rs")
-[Agreed design](../../docs/superpowers/specs/2026-11-07-bounded-search-design.md "letopis:type=external;path=docs/superpowers/specs/2026-11-07-bounded-search-design.md")
+[Superseded November SQL limit](../../docs/superpowers/specs/2026-11-07-bounded-search-design.md "letopis:type=external;path=docs/superpowers/specs/2026-11-07-bounded-search-design.md")
+[Multi-query design](../../docs/superpowers/specs/2026-12-27-issue-123-multi-query-search-design.md "letopis:type=external;path=docs/superpowers/specs/2026-12-27-issue-123-multi-query-search-design.md")
+[Embedding groups and query diagnostics](embedding-execution.md#service "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#service")
 
 ## Measured search behavior {#measurements}
 <!-- letopis: {"created_at":1793278527,"source_snapshot":"331ae0dd190b2aa304e1476fe8726bd016f3d4d8"} -->
