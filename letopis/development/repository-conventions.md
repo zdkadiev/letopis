@@ -20,7 +20,7 @@ and the optional edge type. The Git entry lookup uses
 fields `completion_mutex` and `state_mutex`, respectively. Refresh outcomes use
 `PublicationState` to name whether a revision was published.
 
-[Agent conventions](../../AGENTS.md "letopis:type=external;path=AGENTS.md")
+[Agent conventions](../../AGENTS.md#L51-L87 "letopis:type=external;path=AGENTS.md#L51-L87")
 
 [Service configuration types](../../src/service/types.rs "letopis:type=external;path=src/service/types.rs")
 

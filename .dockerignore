@@ -47,10 +47,6 @@
 !tests/embedding_service.rs
 !tests/embedding_files.rs
 
-!skills/
-!skills/letopis/
-!skills/letopis/SKILL.md
-
 !tests/fixtures/git/
 !tests/fixtures/git/sha-mbles-1.bin
 

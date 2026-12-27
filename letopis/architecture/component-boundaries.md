@@ -28,7 +28,7 @@ storage. The storage layer owns SQL aggregation and validation of persisted valu
 
 [Command composition](../../src/commands.rs "letopis:type=external;path=src/commands.rs")
 
-[Agent conventions](../../AGENTS.md "letopis:type=external;path=AGENTS.md")
+[Agent conventions](../../AGENTS.md#L15-L39 "letopis:type=external;path=AGENTS.md#L15-L39")
 
 [Repository conventions](../development/repository-conventions.md#naming "letopis:type=related_to;path=letopis/development/repository-conventions.md#naming")
 

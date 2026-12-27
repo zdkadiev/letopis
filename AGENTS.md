@@ -2,7 +2,7 @@
 
 Work as a senior software engineer: understand the affected code and contracts, make focused changes, and keep the implementation simple, idiomatic, and maintainable.
 
-This file is the canonical source for coding conventions; other project documents link here rather than redefine them.
+This file is the canonical source for coding conventions. Other project documents link here rather than redefine them. Use the [bundled Letopis skill](skills/letopis/SKILL.md) throughout development, starting with the [repository knowledge workflow](#repository-knowledge).
 
 ## Start with the project documents
 
@@ -151,6 +151,7 @@ Run commands from the repository root; from elsewhere use `make -C <path> <targe
 | --- | --- | --- |
 | `make check` | `cargo fmt --check`, `cargo check` (all targets), Clippy with `-D warnings`, root tests | Required for every product Rust change. |
 | `make verify` | `make check`, strict Rustdoc (`RUSTDOCFLAGS='-D warnings'`), root tests in the release profile | Before claiming completion of a task that changes Rust source, Rust API documentation, or dependencies. |
+| `python3 -B -m unittest discover -s tests -p test_letopis_skill.py` | Skill diagnostics, knowledge audit and graph generation | When changing the bundled skill's scripts. |
 | `python3 -B tests/storage/run.py --platform host\|linux --evidence <new directory>` | Schema parity, runner tests, native SQLite/vec1 capabilities, copied standalone executable and its linkage | When storage, native stack, build, or vendored inputs change. Evidence goes to a new directory, never over existing evidence. |
 
 ### Review and reporting
@@ -169,8 +170,17 @@ Run commands from the repository root; from elsewhere use `make -C <path> <targe
 
 - Inspect the current branch/worktree and dirty files first. Preserve user edits and unrelated work; do not stash, reset, overwrite, or clean them away.
 - Keep changes in the intended task worktree. Commit only the intended paths. Merge, push, publish, and update GitHub issues when authorized by the user; preserve authorization already given in the conversation.
-- Treat `/search <query>` as a request to use [letopis-search](skills/letopis-search/SKILL.md) to answer from the repository's knowledge base.
-- Treat `/capture`, `/capture yolo`, and `/capture <what to capture>` as requests to use [letopis-capture](skills/letopis-capture/SKILL.md) to retain knowledge from prior work.
-- Treat `/dream`, `/dream plan`, and `/dream apply` as requests to use [letopis-dream](skills/letopis-dream/SKILL.md) to audit and consolidate the knowledge base.
-- For setup and shared knowledge authoring rules, use [letopis](skills/letopis/SKILL.md).
-- For preparing or publishing a Letopis release, use [letopis-release](skills/letopis-release/SKILL.md); its release content requires explicit user approval before publication.
+- Obtain explicit user approval for the release contents before publishing a Letopis release.
+
+## Repository knowledge
+
+Use Letopis proactively when developing Letopis itself. Read the [skill in this checkout](skills/letopis/SKILL.md) and work with the tracked notes in `letopis/`. The private `.letopis/` directory holds local state.
+
+Run the CLI from the Git root using the code under review. An installed release can have a different request format. In skill examples, substitute `cargo run --quiet --locked --offline --bin letopis -- <command>` for `letopis <command>`. On a fresh checkout, [prepare the dependencies](#verification) and run [`init`](skills/letopis/references/setup.md) once. If the build is blocked, read the Markdown and its sources directly, then repeat the CLI checks when available.
+
+- **Plan and implement.** Run [`letopis search`](skills/letopis/references/search.md) before editing and whenever a question arises during the task. Follow related notes with `traverse`. Pass notes and local sources together to `inspect`, then read their bytes with `git show` from the returned tree. Use the verified claims to guide the design and tests. Revisit them when the scope changes.
+- **Verify changes.** Follow [review](skills/letopis/references/review.md) alongside the project checks. Run both `letopis check` and `letopis diff` without filters. Set the diff's `from` to the merge base with the actual target branch. Inspect both sets of findings and the source hunks, even on exit 0. Check the Git diff for affected behavior without direct source links.
+- **Resolve discrepancies.** Compare the implementation, accepted decisions and notes. Report conflicts during read-only reviews. For authorized [repairs](skills/letopis/references/repair.md), verify each source before changing its recorded basis and repeat both checks.
+- **Keep reusable findings.** At task completion, use [propose](skills/letopis/references/propose.md) for missing decisions, rules or observations. Use [capture](skills/letopis/references/capture.md) for selected or explicitly requested findings. Prefer an existing concept, verify its [source basis](skills/letopis/references/source-basis.md), then repeat both checks and read back the saved knowledge.
+
+Use [dream](skills/letopis/references/dream.md) for consolidation and [visualize](skills/letopis/references/visualize.md) when a graph helps explain relationships. See [Knowledge format](README.md#knowledge-format) for the Markdown syntax.

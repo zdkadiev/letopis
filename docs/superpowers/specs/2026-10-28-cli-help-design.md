@@ -9,7 +9,7 @@
 ## Основания
 
 - [Issue #53](https://github.com/zaurkadiev/letopis/issues/53): `letopis --help` и `--version` сейчас попадают в `_ => invalid_request`, команды нельзя обнаружить из CLI.
-- [X-1 CLI](../../zkit/letopis/contracts/X-1-cli.md), [схема X-1](../../zkit/letopis/contracts/schemas/X-1-cli.yaml), [AGENTS.md](../../../AGENTS.md), [skills/letopis/SKILL.md](../../../skills/letopis/SKILL.md).
+- [X-1 CLI](../../zkit/letopis/contracts/X-1-cli.md), [схема X-1](../../zkit/letopis/contracts/schemas/X-1-cli.yaml), [AGENTS.md](../../../AGENTS.md), [skills/letopis/SKILL.md](https://github.com/zdkadiev/letopis/blob/116f9cfc80db6c5eeb35f0a695e4ea2e5eaea67d/skills/letopis/SKILL.md).
 
 ## Цель и зачем
 

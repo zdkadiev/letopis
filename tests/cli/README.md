@@ -145,10 +145,9 @@ persisted vectors through read-only APIs, never by seeding the projection.
 Crash/rollback coverage comes separately from the current private document-service
 process driver; this is not an actual-CLI crash checkpoint or a power-loss test.
 
-TK-14's initial portable agent reference is [skills/letopis/SKILL.md](../../skills/letopis/SKILL.md).
-It is supplied explicitly for the fresh-session smoke; installation/automatic
-discovery in every agent runtime is not claimed. Baseline without the skill and
-separate writer/reader sessions are retained alongside the acceptance evidence.
+The TK-14 smoke test explicitly supplied the [original agent guide](https://github.com/zdkadiev/letopis/blob/cd35b835b243177d8439a876f7ff36021f993521/skills/letopis/SKILL.md).
+Its acceptance evidence includes a baseline without the guide and separate
+writer and reader sessions.
 
 ```sh
 .artifacts/tk14/python-env/bin/python -B -m unittest discover -s tests/cli -p test_runner.py
@@ -168,9 +167,8 @@ real binary response. They check exact addressed hashes, duplicate normalization
 one retained Git tree, absent secret payloads, and whole-batch failure for a
 source whose last current declaration was removed. The collector requires the
 `inspect_mixed` and `inspect_removed` product receipts and validates each response
-against the selected InspectOutput success/error schema. The accepted guide is
-[skills/letopis/SKILL.md](../../skills/letopis/SKILL.md); TK-14's prior smoke
-and receipts remain historical evidence of its older guide.
+against the selected InspectOutput success/error schema. The
+[TK-24 guide](https://github.com/zdkadiev/letopis/blob/2b64ce9ab828b96314417728d11993cc75fd659c/skills/letopis/SKILL.md) documents the workflow used for that acceptance run.
 
 Run the deterministic no-provider workflow against a built binary. Use a new
 evidence directory, outside the source tree if it cannot be written there:
