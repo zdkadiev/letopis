@@ -103,7 +103,7 @@ fn help_and_version_work_without_repository_stdin_or_files() {
             assert!(stdout.contains(r#"{"queries":["retry"]}"#));
         }
         if args == ["--version"] {
-            assert_eq!(stdout, "letopis 0.6.0\n");
+            assert_eq!(stdout, "letopis 0.7.0\n");
         }
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0, "{args:?}");
     }
