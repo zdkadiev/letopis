@@ -58,7 +58,7 @@ A name must state what the value is or what the operation does, readable on its 
 ### Types, modules and files
 
 - Name types by responsibility or technology (`CacheDatabase`, `CacheStorage`, `GitSnapshots`, `GitRepository`), without `Port`/`Adapter` suffixes.
-- Every concrete application service struct is named with the `Service` suffix (`CheckService`, `SearchService`); the traits it implements keep role names (`Checker`, `Searcher`).
+- Every concrete application service struct is named with the `Service` suffix (`CheckService`, `SearchService`); the traits it implements keep role names (`Checker`, `Searcher`). Name an interface whose role is reading `<Subject>Reader` and name the corresponding dependency `<subject>_reader`, for example `GraphReader` and `graph_reader`. Use `StorageReader` for general cache observations and `SearchIndexReader` for the two complete search rankings within one pinned read.
 - Name source files after the one responsibility they own, using standard programming and computer-science terms. A file name must be unambiguous on its own: name the concrete concept the file implements, never a vague role (`utils`, `common`, `helpers`, `misc`, `manager`, `processing`) and never the abstract result of the work. `utils.rs` is the agreed exception, and only for helpers shared within its own scope.
 
 ### Functions and methods
@@ -163,7 +163,7 @@ Run commands from the repository root; from elsewhere use `make -C <path> <targe
 - Test meaningful behavior and failure paths for behavioral changes. Import-only or documentation-only edits do not need new behavioral tests.
 - Before claiming completion, verify the actual changed tree. Report exact commands/results and any unrun checks or platform limits.
 - Review physical files, visibility, trait implementations, import direction, and `lib.rs` wiring; a passing linter alone does not establish architectural compliance.
-- Root checks do not execute historical proof harnesses with their own manifests. Run the relevant harness or platform runner when the change requires it; do not imply unrelated suites were rerun.
+- The root test `tests/service_layout.rs` checks top-level trait placement, rejects trait names ending in `Read`, and checks that each concrete service file declares one `*Service` with private fields. Review the semantics of names and dependency direction separately. Root checks do not execute historical proof harnesses with their own manifests. Run the relevant harness or platform runner when the change requires it; do not imply unrelated suites were rerun.
 - Preserve historical evidence against its captured revision. Store new evidence separately and update the relevant task/spec/plan with findings, decisions, and limits. For Markdown-only edits, check affected links and consistency. Changes to Rust source, Rust API documentation or dependencies require `make verify`.
 
 ## Workspace and memory

@@ -46,11 +46,29 @@ struct EmbeddingStatusSummary {
 
 /// Observes the last publication and live coordination without changing either.
 pub(crate) struct StatusService<'a, C> {
-    pub(crate) cache: Rc<C>,
-    pub(crate) file_reader: &'a dyn FileReader,
-    pub(crate) graph: &'a dyn GraphDiagnostics,
-    pub(crate) provenance: &'a dyn SourceProvenance,
-    pub(crate) provider: &'a dyn EmbeddingProvider,
+    cache: Rc<C>,
+    file_reader: &'a dyn FileReader,
+    graph: &'a dyn GraphDiagnostics,
+    provenance: &'a dyn SourceProvenance,
+    provider: &'a dyn EmbeddingProvider,
+}
+
+impl<'a, C> StatusService<'a, C> {
+    pub(crate) fn new(
+        cache: Rc<C>,
+        file_reader: &'a dyn FileReader,
+        graph: &'a dyn GraphDiagnostics,
+        provenance: &'a dyn SourceProvenance,
+        provider: &'a dyn EmbeddingProvider,
+    ) -> Self {
+        Self {
+            cache,
+            file_reader,
+            graph,
+            provenance,
+            provider,
+        }
+    }
 }
 
 impl<C> fmt::Debug for StatusService<'_, C> {

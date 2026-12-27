@@ -26,16 +26,16 @@ const RACY_WINDOW_NS: i64 = 1_000_000_000;
 /// Refreshes and retains the effective document projection from independently owned collaborators.
 pub(crate) struct DocumentRefreshService<G, F, M, P, C> {
     /// Lists the current corpus candidates.
-    pub(crate) git: G,
+    git: G,
     /// Captures documents and owns the index exclusion lock.
-    pub(crate) filesystem: F,
-    pub(crate) clock: Box<dyn Clock>,
+    filesystem: F,
+    clock: Box<dyn Clock>,
     /// Parses canonical document metadata and source bindings.
-    pub(crate) markdown: M,
+    markdown: M,
     /// Reads the current projection and publishes cache changes atomically.
-    pub(crate) cache: Rc<C>,
+    cache: Rc<C>,
     /// Observes source bindings and retains author-declared roots.
-    pub(crate) provenance: P,
+    provenance: P,
 }
 
 /// Metadata captured before the SQL write, never document or search text.
@@ -106,6 +106,26 @@ struct PublishedKnowledgeMetadata {
 enum PublicationState {
     Unchanged,
     Published,
+}
+
+impl<G, F, M, P, C> DocumentRefreshService<G, F, M, P, C> {
+    pub(crate) fn new(
+        git: G,
+        filesystem: F,
+        clock: Box<dyn Clock>,
+        markdown: M,
+        cache: Rc<C>,
+        provenance: P,
+    ) -> Self {
+        Self {
+            git,
+            filesystem,
+            clock,
+            markdown,
+            cache,
+            provenance,
+        }
+    }
 }
 
 impl<G, F, M, P, C> fmt::Debug for DocumentRefreshService<G, F, M, P, C> {
@@ -905,8 +925,8 @@ impl PreparedProjection {
 }
 
 impl EffectiveGraph {
-    fn from_storage(cache: &dyn StorageReader) -> DocumentResult<Self> {
-        let knowledge_by_id: BTreeMap<_, _> = cache
+    fn from_storage(storage_reader: &dyn StorageReader) -> DocumentResult<Self> {
+        let knowledge_by_id: BTreeMap<_, _> = storage_reader
             .nodes_get()?
             .into_iter()
             .filter_map(|row| match row.metadata {
@@ -921,7 +941,7 @@ impl EffectiveGraph {
             })
             .collect();
         let mut edges_by_source_id: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for edge in cache.edges_get_by_source_id(None)? {
+        for edge in storage_reader.edges_get_by_source_id(None)? {
             // Stored knowledge-target declarations stay in SQL for unchanged source IDs.
             // A replaced source ID clears its old declarations before publishing its new ones.
             if matches!(edge.get_target(), EdgeTarget::Knowledge(_))

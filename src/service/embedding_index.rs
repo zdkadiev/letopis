@@ -115,10 +115,10 @@ impl<
         self.file_reader
             .directory_get_by_path(Path::new(SERVICE_DIRECTORY))
             .map_err(map_error_to_embedding_internal_error)?;
-        bytes
-            .map_err(map_file_error_to_embedding_error)?
-            .map(|bytes| Configuration::parse(&bytes))
-            .transpose()
+        let Some(bytes) = bytes.map_err(map_file_error_to_embedding_error)? else {
+            return Ok(None);
+        };
+        Configuration::parse(&bytes).map(Some)
     }
 
     fn validate_configuration(&self, configuration: &Configuration) -> EmbeddingResult<()> {

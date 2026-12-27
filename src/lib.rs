@@ -142,13 +142,7 @@ where
     let provider = build_embedding_provider().map_err(map_error_to_service_status_error)?;
     let cache = Rc::new(cache);
     let graph = GraphDiagnosticsService::new(Rc::clone(&cache));
-    let mut service = StatusService {
-        cache,
-        file_reader: &filesystem,
-        graph: &graph,
-        provenance: &provenance,
-        provider: &provider,
-    };
+    let mut service = StatusService::new(cache, &filesystem, &graph, &provenance, &provider);
     operation(&mut service)
 }
 
@@ -173,10 +167,7 @@ where
     let filesystem = LocalFileSystem::new(git.worktree_root_get())
         .map_err(map_error_to_service_configuration_error)?;
     let provider = build_embedding_provider().map_err(map_error_to_service_configuration_error)?;
-    let service = ConfigurationService {
-        file_reader: &filesystem,
-        provider: &provider,
-    };
+    let service = ConfigurationService::new(&filesystem, &provider);
     operation(&service)
 }
 
@@ -395,13 +386,13 @@ fn wire_source_differ_with_repository(
         Rc::clone(&cache),
     )
     .map_err(map_diff_setup_error_to_service_error)?;
-    Ok(DiffService {
-        refresher: Box::new(refresher),
+    Ok(DiffService::new(
+        Box::new(refresher),
         cache,
-        revisions: Box::new(git.clone()),
-        snapshots: Box::new(git),
-        file_reader: Box::new(filesystem),
-    })
+        Box::new(git.clone()),
+        Box::new(git),
+        Box::new(filesystem),
+    ))
 }
 
 /// Builds a corpus checker with a pinned reader and live provenance observations.
@@ -645,14 +636,14 @@ fn wire_document_refresher_with_storage(
         LocalFileSystem::new(git.worktree_root_get())
             .map_err(map_error_to_document_path_changed_error)?,
     );
-    Ok(DocumentRefreshService {
+    Ok(DocumentRefreshService::new(
         git,
         filesystem,
-        clock: Box::new(SystemClock::new()),
-        markdown: MarkdownParser::new(),
+        Box::new(SystemClock::new()),
+        MarkdownParser::new(),
         cache,
         provenance,
-    })
+    ))
 }
 
 /// Builds a provenance reader from the opened repository and confines live source reads to its

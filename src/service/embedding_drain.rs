@@ -120,17 +120,15 @@ impl<'a, C: CacheDatabase, V: VectorDatabase, F: FileReader + FileLocker, P: Emb
         else {
             return Ok(None);
         };
-        let parsed = self
-            .markdown
-            .file_parse(&path, &bytes)
-            .map_err(|_| EmbeddingError::new(EmbeddingErrorKind::Input))?;
-        Ok(parsed
-            .and_then(|file| {
-                file.elements.into_iter().find(|element| {
-                    element.element.id == work.id && element.search_hash == work.search_hash
-                })
-            })
-            .map(|element| element.search_text))
+        let file = match self.markdown.file_parse(&path, &bytes) {
+            Ok(Some(file)) => file,
+            Ok(None) => return Ok(None),
+            Err(_) => return Err(EmbeddingError::new(EmbeddingErrorKind::Input)),
+        };
+        Ok(file.elements.into_iter().find_map(|parsed| {
+            (parsed.element.id == work.id && parsed.search_hash == work.search_hash)
+                .then_some(parsed.search_text)
+        }))
     }
 
     fn process_work(
@@ -227,8 +225,8 @@ impl<'a, C: CacheDatabase, V: VectorDatabase, F: FileReader + FileLocker, P: Emb
         self.vector_database
             .with_write_tx(&config.get_identity(), || {
                 self.vector_database
-                    .embed_failures_update_by_search_hash(search_hash, &error.to_string())
-                    .map(|_| ())
+                    .embed_failures_update_by_search_hash(search_hash, &error.to_string())?;
+                Ok(())
             })
             .map_err(map_storage_transaction_error_to_embedding_error)
     }
@@ -243,8 +241,8 @@ impl<'a, C: CacheDatabase, V: VectorDatabase, F: FileReader + FileLocker, P: Emb
             .with_write_tx(&config.get_identity(), || {
                 self.vector_database
                     .store_vector(search_hash, vector, vector.len())
-                    .map(|_| ())
-                    .map_err(map_storage_error_to_embedding_invalid_response_error)
+                    .map_err(map_storage_error_to_embedding_invalid_response_error)?;
+                Ok(())
             })
             .map_err(map_embedding_transaction_error_to_embedding_error)
     }

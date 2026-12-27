@@ -2261,13 +2261,7 @@ pub(super) mod process {
         let provider = crate::build_embedding_provider().unwrap();
         let storage = std::rc::Rc::new(storage);
         let graph = GraphDiagnosticsService::new(std::rc::Rc::clone(&storage));
-        let mut status = StatusService {
-            cache: storage,
-            file_reader: &files,
-            graph: &graph,
-            provenance: &provenance,
-            provider: &provider,
-        };
+        let mut status = StatusService::new(storage, &files, &graph, &provenance, &provider);
         status.get_status().unwrap()
     }
 
