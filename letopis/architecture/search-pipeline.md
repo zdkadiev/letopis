@@ -27,11 +27,13 @@ links and metadata, not the Markdown body.
 [Traversal service](../../src/service/traversal.rs "letopis:type=external;path=src/service/traversal.rs")
 
 ## Request bounds and retrieval {#request-bounds}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"db7235d6ebda07504c95352ecf513a706f25bf27"} -->
 
 A single `search` call accepts one or more independent strings, for example
 `{"queries":["retry policy","PublishEvent"],"limit":10}`. The required array
-must be nonempty and every string must contain a non-whitespace character.
+must be nonempty. Every string must contain a character outside Unicode
+`White_Space`. For example, U+0085 alone fails validation. U+FEFF and U+001C
+pass validation but contain no searchable token on their own.
 Unknown fields including `query` and `paths` fail validation before refresh.
 The positive integer `limit` defaults to 100 and is capped at 100. It applies
 once to the final unique links. There is no separate query count limit.
@@ -68,7 +70,8 @@ by ascending ID. Each link carries `element_id`, `path`, `lines`, `revision` and
 
 [Search service](../../src/service/search.rs "letopis:type=external;path=src/service/search.rs")
 [CLI defaults and validation](../../src/cli/input.rs "letopis:type=external;path=src/cli/input.rs")
-[Shared request limit](../../src/service/types.rs "letopis:type=external;path=src/service/types.rs")
+[X-1 search schema](../../docs/zkit/letopis/contracts/schemas/X-1-cli.yaml "letopis:type=external;path=docs/zkit/letopis/contracts/schemas/X-1-cli.yaml")
+[Shared request limit and validation](../../src/service/types.rs "letopis:type=external;path=src/service/types.rs")
 [FTS SQL](../../src/storage/cache.rs "letopis:type=external;path=src/storage/cache.rs")
 [Vector SQL](../../src/storage/vector.rs "letopis:type=external;path=src/storage/vector.rs")
 [Superseded November SQL limit](../../docs/superpowers/specs/2026-11-07-bounded-search-design.md "letopis:type=external;path=docs/superpowers/specs/2026-11-07-bounded-search-design.md")

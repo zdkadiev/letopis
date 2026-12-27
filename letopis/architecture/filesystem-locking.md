@@ -1,5 +1,5 @@
 ## Lock operations and identity checks {#operations}
-<!-- letopis: {"created_at":1793816837,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
+<!-- letopis: {"created_at":1793816837,"source_snapshot":"db7235d6ebda07504c95352ecf513a706f25bf27"} -->
 
 `LocalFileSystem` implements `FileReader`, `FileWriter` and `FileLocker`. The
 component keeps no cross-thread lock: single-owner state uses `RefCell` for the

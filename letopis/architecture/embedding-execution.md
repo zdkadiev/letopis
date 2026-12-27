@@ -1,7 +1,7 @@
 # Embedding execution
 
 ## Service and query behavior {#service}
-<!-- letopis: {"created_at":1793278527,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
+<!-- letopis: {"created_at":1793278527,"source_snapshot":"db7235d6ebda07504c95352ecf513a706f25bf27"} -->
 
 `EmbeddingService` connects configuration, Markdown-derived search text, storage
 and an embedding provider through application interfaces. A missing, invalid,
@@ -18,7 +18,9 @@ time. `EmbeddingService` calls the provider directly for a single string and
 reuses a local two-worker `futures` thread pool for pairs. Workers run one
 blocking provider request per string. The calling thread joins results in
 submission order and owns all database access. Provider calls run outside
-write transactions.
+write transactions. Before starting each group, `SearchService` checks for
+cancellation. Already admitted blocking calls can finish while the cancellation
+response is waiting for output.
 
 The service checks vector identity before and after each group. Search accepts
 only finite vectors of the expected dimensions for the captured identity. On
@@ -40,6 +42,8 @@ distinct from this background work.
 [Embedding service](../../src/service/embedding.rs "letopis:type=external;path=src/service/embedding.rs")
 
 [Search vector channel](../../src/service/search.rs "letopis:type=external;path=src/service/search.rs")
+
+[Cancellation response](../../src/commands.rs "letopis:type=external;path=src/commands.rs")
 
 [Embedding drain](#drain-execution "letopis:type=related_to;path=letopis/architecture/embedding-execution.md#drain-execution")
 

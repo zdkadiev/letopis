@@ -27,7 +27,7 @@ text can therefore share a vector. The schema is independent of the cache schema
 [Read-view and vector ranking](search-pipeline.md#request-bounds "letopis:type=related_to;path=letopis/architecture/search-pipeline.md#request-bounds")
 
 ## Transaction scopes and publication {#scopes}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"db7235d6ebda07504c95352ecf513a706f25bf27"} -->
 
 `CacheStorage` owns the cache writer and combined read connection; `VectorStorage`
 owns the independent vector writer. Application-owned `CacheDatabase` and
@@ -66,7 +66,7 @@ work selection can observe each completed vector publication.
 [Application interfaces](../../src/service/mod.rs "letopis:type=external;path=src/service/mod.rs")
 
 ## Status observation and file checks {#status-observation}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"db7235d6ebda07504c95352ecf513a706f25bf27"} -->
 
 Status uses an observation-only CacheStorage. Absent storage needs no connection,
 creates no durable file and skips the callback; an unpublished cache also skips

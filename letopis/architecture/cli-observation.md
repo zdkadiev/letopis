@@ -1,7 +1,7 @@
 # Repository setup and observation
 
 ## Initialization and configuration {#initialization}
-<!-- letopis: {"created_at":1793727646,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
+<!-- letopis: {"created_at":1793727646,"source_snapshot":"db7235d6ebda07504c95352ecf513a706f25bf27"} -->
 
 `init` discovers the repository and validates an existing configuration before
 opening service storage. It initializes storage, installs generated configuration

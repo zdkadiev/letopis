@@ -31,7 +31,7 @@ and failure-order constraints.
 [Issue 108 measurements](#historical-range-reuse-2026-11-10 "letopis:type=related_to;path=letopis/development/performance-bottlenecks.md#historical-range-reuse-2026-11-10")
 
 ## Search bottlenecks {#search}
-<!-- letopis: {"created_at":1794000000,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
+<!-- letopis: {"created_at":1794000000,"source_snapshot":"db7235d6ebda07504c95352ecf513a706f25bf27"} -->
 
 For the 2026-11-07 bounded hybrid search on 100k elements, Samply observed
 3,323 usable stacks and 1.537790 s CPU. Document refresh accounted for 44.846%,
@@ -73,7 +73,7 @@ Earlier 10k embeddings-disabled pre-optimization medians: traverse 0.106s, check
 [10k bounded hybrid](../../docs/zkit/letopis/checks/issue-65/2026-11-07-10k-hybrid/report.md "letopis:type=external;path=docs/zkit/letopis/checks/issue-65/2026-11-07-10k-hybrid/report.md")
 
 ## Optimization mechanisms {#optimizations}
-<!-- letopis: {"created_at":1794155240,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
+<!-- letopis: {"created_at":1794155240,"source_snapshot":"db7235d6ebda07504c95352ecf513a706f25bf27"} -->
 
 Five changes produced the measurements above; their campaigns are separate and
 must not be pooled.
@@ -97,10 +97,10 @@ count line breaks only over the new byte range. Search independently reuses one
 bounded successful `ParsedFile` when a binding's fresh capture has the same path
 and SHA-256; missing, invalid, unmarked or oversized observations clear it.
 [layout](../../src/markdown/parser.rs#L200-L237 "letopis:type=external;path=src/markdown/parser.rs#L200-L237")
-[parse reuse](../../src/service/search.rs#L494-L562 "letopis:type=external;path=src/service/search.rs#L494-L562")
+[parse reuse](../../src/service/search.rs#L503-L571 "letopis:type=external;path=src/service/search.rs#L503-L571")
 
 ## Retrieval optimizations {#retrieval-optimizations}
-<!-- letopis: {"created_at":1794155240,"source_snapshot":"c0b232364bd3e0d996eb8b3d8d982020f2bcd54d"} -->
+<!-- letopis: {"created_at":1794155240,"source_snapshot":"db7235d6ebda07504c95352ecf513a706f25bf27"} -->
 
 **Vector index.** New databases build a packed exact flat/cos index. Preparation
 rebuilds any non-flat model in one immediate transaction, rechecks after taking
@@ -116,9 +116,9 @@ knowledge rows and shared vectors can yield several. Once joined rows exceed
 half the key count, storage reserves space for the full key count. Additional
 matches can still grow the list.
 [limit](../../src/service/types.rs#L21-L25 "letopis:type=external;path=src/service/types.rs#L21-L25")
-[service cap](../../src/service/search.rs#L148-L148 "letopis:type=external;path=src/service/search.rs#L148-L148")
-[channel processing](../../src/service/search.rs#L177-L189 "letopis:type=external;path=src/service/search.rs#L177-L189")
-[final ordering and limit](../../src/service/search.rs#L229-L254 "letopis:type=external;path=src/service/search.rs#L229-L254")
+[service cap](../../src/service/search.rs#L154-L154 "letopis:type=external;path=src/service/search.rs#L154-L154")
+[channel processing](../../src/service/search.rs#L183-L198 "letopis:type=external;path=src/service/search.rs#L183-L198")
+[final ordering and limit](../../src/service/search.rs#L238-L263 "letopis:type=external;path=src/service/search.rs#L238-L263")
 [text SQL](../../src/storage/cache.rs#L604-L628 "letopis:type=external;path=src/storage/cache.rs#L604-L628")
 [vector SQL](../../src/storage/vector.rs#L677-L740 "letopis:type=external;path=src/storage/vector.rs#L677-L740")
 
@@ -127,7 +127,8 @@ strings and five final links, maximum CLI RSS fell from 158.7 MiB on
 `33bb4a7d` to 104.9 MiB on `eef28bdf` after the allocation change. Median
 time rose from 3.799 to 3.814 seconds across the two runs. All 15,746 CLI
 responses compared across builds retained the same ID order. These figures
-describe one Mac and exclude the model server's memory.
+describe one Mac and exclude the model server's memory. Both runs predate
+the cancellation check at each query group boundary.
 [First run](../../docs/zkit/letopis/checks/issue-123/report.md "letopis:type=external;path=docs/zkit/letopis/checks/issue-123/report.md")
 [Final run](../../docs/zkit/letopis/checks/issue-123/final-report.md "letopis:type=external;path=docs/zkit/letopis/checks/issue-123/final-report.md")
 
