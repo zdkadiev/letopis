@@ -124,6 +124,18 @@ Technology implementations live in responsibility-named root modules. Each concr
 
 Embedding uses one concrete `HttpProviders` owner in `embedding/provider.rs`, implementing `EmbeddingProvider::config_validate` and `vectors_compute_by_texts`. It captures compatible credentials privately and independently constructs the native and compatible HTTP agents; the protocols use separate connection pools. `embedding/provider.rs` also contains the private native and compatible protocol functions and the shared HTTP transport and validation. Composition reads `OPENAI_API_KEY` once in `lib.rs::build_embedding_provider`; native requests use no compatible credential. Application `Embedder` use-case names remain responsibility-based.
 
+В прикладном слое `EmbeddingService` вычисляет и проверяет вектор одного текста.
+Задачи поиска разделяют его через `Arc`. Каждый исполнитель читает индекс через
+собственное соединение. `EmbeddingIndexService` оставляет у вызывающего потока
+проверку модели, управление транзакциями и публикацию диагностики. На время
+фоновой обработки `EmbeddingDrainService` заимствует зависимости, захватывает
+`embed.lock`, резервирует попытки и сохраняет векторы документов.
+
+Обход графа зависит от `EmbeddingReadiness` и только подготавливает модель.
+Поиск использует `SearchEmbeddings`, который добавляет операции для групп
+поисковых строк. Публичные `Embedder` и `EmbeddingExecutor` сохраняют прежние
+сигнатуры для клиентов библиотеки.
+
 CLI вызывает интерфейсы сервисов; сервисы получают нужные реализации через конструктор и не импортируют конкретные Git/SQLite/provider-типы. По явному уточнению пользователя composition root расположен в `src/lib.rs`: здесь создаются конкретные структуры и передаются конструкторам сервисов через их интерфейсы. `src/main.rs` остаётся тонким запуском CLI. Storage, Git и Embedding не вызывают друг друга напрямую. Бизнес-алгоритмы остаются в service, Git/SQL/HTTP — в соответствующих модулях; ни домен, ни сервисы не зависят от корневой сборки.
 
 Эта раскладка описывает текущую реализацию. Во время фиксации D-99 код использовал имена TK-8; перенос и переименование выполнены в TK-9. Исторические спецификации, планы и evidence TK-7/TK-8 сохраняют исходные пути своего снимка, а действующие инструкции и новые документы используют D-99.

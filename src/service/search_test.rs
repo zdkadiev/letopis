@@ -11,11 +11,11 @@ use crate::{
     domain::{Edge, EdgeTarget, EdgeType, ElementKind, KnowledgeId, LineRange, Sha256, SourceUri},
     markdown::MarkdownParser,
     service::{
-        CacheDatabase, CommandErrorKind, CommandResult, ConfigState, DrainOutcome, Embedder,
-        EmbeddingConfig, EmbeddingError, EmbeddingErrorKind, EmbeddingResult, KnowledgeMetadata,
+        CacheDatabase, CommandErrorKind, CommandResult, ConfigState, EmbeddingConfig,
+        EmbeddingError, EmbeddingErrorKind, EmbeddingReadiness, EmbeddingResult, KnowledgeMetadata,
         MockFileReader, MockRefresher, NodeMetadata, QueryEmbedding, QueryEmbeddingGroup,
-        QueryEmbeddingGroupError, QueryEmbeddingRequest, QueryError, RefreshOutcome, SearchFilters,
-        StorageRead, TextMatch, VectorDatabase, VectorMatch, VectorOutcome,
+        QueryEmbeddingGroupError, QueryError, RefreshOutcome, SearchFilters, StorageRead,
+        TextMatch, VectorDatabase, VectorMatch, VectorOutcome,
     },
     storage::open_test_storage as open_storage,
 };
@@ -28,22 +28,15 @@ use std::{
 mockall::mock! {
     Query {}
 
-    impl Embedder for Query {
+    impl EmbeddingReadiness for Query {
 
-        fn get_configuration(&mut self) -> EmbeddingResult<ConfigState>;
+        fn prepare_model(&mut self) -> EmbeddingResult<ConfigState>;
 
-        fn drain(&mut self) -> EmbeddingResult<DrainOutcome>;
-
-        fn embed_query(&mut self, text: &str) -> EmbeddingResult<QueryEmbedding>;
-
-        fn embed_query_with_config<'a>(&mut self, request: QueryEmbeddingRequest<'a>) -> EmbeddingResult<QueryEmbedding>;
-
-        fn embed_query_group<'a>(&mut self, config: &EmbeddingConfig, dimensions: Option<NonZeroUsize>, texts: &[&'a str]) -> Result<QueryEmbeddingGroup, QueryEmbeddingGroupError>;
-
-        fn publish_query_result<'a>(&mut self, identity: &Sha256, failure: Option<&'a QueryError>) -> EmbeddingResult<VectorOutcome<()>>;
     }
 
     impl SearchEmbeddings for Query {
+        fn publish_query_result<'a>(&mut self, identity: &Sha256, failure: Option<&'a QueryError>) -> EmbeddingResult<VectorOutcome<()>>;
+
         fn prepare_query_group(&mut self, config: &EmbeddingConfig, dimensions: NonZeroUsize) -> EmbeddingResult<Option<Arc<QueryEncoder>>>;
 
         fn build_query_group(&self, config: &EmbeddingConfig, outcomes: Vec<QueryOutcome>) -> Result<QueryEmbeddingGroup, QueryEmbeddingGroupError>;
@@ -961,13 +954,13 @@ mod scoped {
         markdown::MarkdownParser,
         service::{
             CacheDatabase, CommandErrorKind, ConfigState, DocumentError, DocumentErrorKind,
-            DocumentResult, DrainOutcome, Embedder, EmbeddingConfig, EmbeddingError,
-            EmbeddingErrorKind, EmbeddingResult, FileReader, KnowledgeMetadata, MockFileReader,
+            DocumentResult, EmbeddingConfig, EmbeddingError, EmbeddingErrorKind,
+            EmbeddingReadiness, EmbeddingResult, FileReader, KnowledgeMetadata, MockFileReader,
             MockRefresher, NodeMetadata, ProvenanceObservation, ProvenanceRequest, QueryEmbedding,
-            QueryEmbeddingGroup, QueryEmbeddingGroupError, QueryEmbeddingRequest, QueryError,
-            RecheckFilter, SearchFilters, SearchFlag, SearchRequest, Searcher, SnapshotError,
-            SourceProvenance, SourceRevisionComparison, SourceRevisionRequest, StorageRead,
-            VectorOutcome, search::SearchService,
+            QueryEmbeddingGroup, QueryEmbeddingGroupError, QueryError, RecheckFilter,
+            SearchFilters, SearchFlag, SearchRequest, Searcher, SnapshotError, SourceProvenance,
+            SourceRevisionComparison, SourceRevisionRequest, StorageRead, VectorOutcome,
+            search::SearchService,
         },
         storage::TestDatabases,
     };
@@ -1594,39 +1587,17 @@ mod scoped {
         }
     }
 
-    impl Embedder for Query {
-        fn get_configuration(&mut self) -> EmbeddingResult<ConfigState> {
+    impl EmbeddingReadiness for Query {
+        fn prepare_model(&mut self) -> EmbeddingResult<ConfigState> {
             self.configuration_reads += 1;
             Ok(self
                 .state
                 .take()
                 .unwrap_or_else(|| ConfigState::Ready(self.config.clone())))
         }
+    }
 
-        fn drain(&mut self) -> EmbeddingResult<DrainOutcome> {
-            panic!("search cannot drain")
-        }
-
-        fn embed_query(&mut self, _: &str) -> EmbeddingResult<QueryEmbedding> {
-            panic!("use captured configuration")
-        }
-
-        fn embed_query_with_config(
-            &mut self,
-            _: QueryEmbeddingRequest<'_>,
-        ) -> EmbeddingResult<QueryEmbedding> {
-            panic!("search uses grouped inference")
-        }
-
-        fn embed_query_group(
-            &mut self,
-            _: &EmbeddingConfig,
-            _: Option<NonZeroUsize>,
-            _: &[&str],
-        ) -> Result<QueryEmbeddingGroup, QueryEmbeddingGroupError> {
-            panic!("search executes inference inside each task")
-        }
-
+    impl SearchEmbeddings for Query {
         fn publish_query_result(
             &mut self,
             identity: &Sha256,
@@ -1640,9 +1611,7 @@ mod scoped {
             self.stored = failure.cloned();
             Ok(VectorOutcome::Current(()))
         }
-    }
 
-    impl SearchEmbeddings for Query {
         fn prepare_query_group(
             &mut self,
             config: &EmbeddingConfig,
@@ -1862,13 +1831,13 @@ mod filters {
         filesystem::LocalFileSystem,
         markdown::MarkdownParser,
         service::{
-            CacheDatabase, CommandErrorKind, ConfigState, DocumentResult, DrainOutcome, Embedder,
-            EmbeddingConfig, EmbeddingResult, KnowledgeMetadata, MarkdownCodec, MockRefresher,
-            NodeMetadata, ProvenanceObservation, ProvenanceRequest, QueryEmbedding,
-            QueryEmbeddingGroup, QueryEmbeddingGroupError, QueryEmbeddingRequest, QueryError,
-            RecheckFilter, SearchFilters, SearchFlag, SearchRequest, Searcher, SnapshotError,
-            SnapshotErrorKind, SourceProvenance, SourceRevisionComparison, SourceRevisionRequest,
-            TextMatch, VectorMatch, VectorOutcome, search::SearchService,
+            CacheDatabase, CommandErrorKind, ConfigState, DocumentResult, EmbeddingConfig,
+            EmbeddingReadiness, EmbeddingResult, KnowledgeMetadata, MarkdownCodec, MockRefresher,
+            NodeMetadata, ProvenanceObservation, ProvenanceRequest, QueryEmbeddingGroup,
+            QueryEmbeddingGroupError, QueryError, RecheckFilter, SearchFilters, SearchFlag,
+            SearchRequest, Searcher, SnapshotError, SnapshotErrorKind, SourceProvenance,
+            SourceRevisionComparison, SourceRevisionRequest, TextMatch, VectorMatch, VectorOutcome,
+            search::SearchService,
         },
         storage::TestDatabases,
     };
@@ -2144,39 +2113,14 @@ mod filters {
         assert_eq!(observations.get(), 3);
     }
 
-    impl Embedder for Query {
-        fn get_configuration(&mut self) -> EmbeddingResult<ConfigState> {
+    impl EmbeddingReadiness for Query {
+        fn prepare_model(&mut self) -> EmbeddingResult<ConfigState> {
             self.0.set(self.0.get() + 1);
             Ok(ConfigState::Ready(build_config(2)))
         }
+    }
 
-        fn drain(&mut self) -> EmbeddingResult<DrainOutcome> {
-            panic!("no drain")
-        }
-
-        fn embed_query(&mut self, _: &str) -> EmbeddingResult<QueryEmbedding> {
-            self.0.set(self.0.get() + 1);
-            Ok(QueryEmbedding::Unavailable)
-        }
-
-        fn embed_query_with_config(
-            &mut self,
-            _: QueryEmbeddingRequest<'_>,
-        ) -> EmbeddingResult<QueryEmbedding> {
-            self.0.set(self.0.get() + 1);
-            Ok(QueryEmbedding::Unavailable)
-        }
-
-        fn embed_query_group(
-            &mut self,
-            _: &EmbeddingConfig,
-            _: Option<NonZeroUsize>,
-            _: &[&str],
-        ) -> Result<QueryEmbeddingGroup, QueryEmbeddingGroupError> {
-            self.0.set(self.0.get() + 1);
-            Ok(QueryEmbeddingGroup::Unavailable)
-        }
-
+    impl super::SearchEmbeddings for Query {
         fn publish_query_result(
             &mut self,
             _: &Sha256,
@@ -2184,9 +2128,7 @@ mod filters {
         ) -> EmbeddingResult<VectorOutcome<()>> {
             panic!("unexpected query publication")
         }
-    }
 
-    impl super::SearchEmbeddings for Query {
         fn prepare_query_group(
             &mut self,
             _: &EmbeddingConfig,

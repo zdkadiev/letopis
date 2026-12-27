@@ -14,7 +14,7 @@ use crate::service::StorageError;
 use crate::service::TransactionError;
 use crate::storage::get_current;
 
-use super::EmbeddingService;
+use super::{EmbeddingIndexService, EmbeddingService};
 use crate::{
     domain::{ElementKind, KnowledgeId, RepoPath, Sha256, TreeOid},
     markdown::{MarkdownParser, file_parse},
@@ -71,11 +71,11 @@ fn strict_capture_preserves_input_and_os_failure_classifications() {
 fn two_requests_overlap_and_keep_input_order() {
     // Given: the first text waits for the second text to finish its provider work.
     let root = TempDir::new().unwrap();
-    let mut service = build_embedding_service(
+    let mut service = build_embedding_index(
         open_storage(&root),
         Files::new(0),
         MarkdownParser,
-        OverlapProvider::new(),
+        Arc::new(OverlapProvider::new()),
     );
     let ConfigState::Ready(config) = service.get_configuration().unwrap() else {
         panic!("missing test model")
@@ -113,8 +113,9 @@ fn nested_executor_keeps_group_order_and_partial_failures() {
     // Given: the first text fails and the second has a valid vector.
     let mut fixture = ReservedQueryFixture::new();
     let service = &mut fixture.service;
-    Arc::get_mut(&mut service.inference.provider)
+    Arc::get_mut(&mut service.inference)
         .unwrap()
+        .provider
         .failures_by_text
         .insert("a".into(), EmbeddingErrorKind::Connection);
 
@@ -239,9 +240,13 @@ fn reverse_completion_records_the_failure_time_of_the_last_text() {
     let root = TempDir::new().unwrap();
     let mut provider = OverlapProvider::new();
     provider.is_failing = true;
-    let mut service =
-        build_embedding_service(open_storage(&root), Files::new(0), MarkdownParser, provider);
-    service.inference.clock = service.inference.provider.clone();
+    let mut service = build_embedding_index(
+        open_storage(&root),
+        Files::new(0),
+        MarkdownParser,
+        Arc::new(provider),
+    );
+    service.clock = service.inference.provider.clone();
     let ConfigState::Ready(config) = service.get_configuration().unwrap() else {
         panic!("missing test model")
     };
@@ -278,13 +283,14 @@ fn group_preserves_failure_until_publication() {
     };
     fixture.seed_query_error(&previous);
     let service = &mut fixture.service;
-    service.inference.clock = Arc::new(TestClock {
+    service.clock = Arc::new(TestClock {
         waits_mutex: Arc::default(),
         time: 42,
         remaining_reads_mutex: Mutex::new(None),
     });
-    Arc::get_mut(&mut service.inference.provider)
+    Arc::get_mut(&mut service.inference)
         .unwrap()
+        .provider
         .failures_by_text = BTreeMap::from([("a".into(), EmbeddingErrorKind::Connection)]);
     let config = &fixture.captured;
     let identity = config.get_identity();
@@ -340,13 +346,14 @@ fn group_clock_failure_keeps_the_previous_diagnostic() {
         error: "previous".into(),
     };
     fixture.seed_query_error(&previous);
-    fixture.service.inference.clock = Arc::new(TestClock {
+    fixture.service.clock = Arc::new(TestClock {
         waits_mutex: Arc::default(),
         time: 0,
         remaining_reads_mutex: Mutex::new(Some(0)),
     });
-    Arc::get_mut(&mut fixture.service.inference.provider)
+    Arc::get_mut(&mut fixture.service.inference)
         .unwrap()
+        .provider
         .failure = Some(EmbeddingErrorKind::Connection);
 
     // When: inference attempts to record the failure time.
@@ -366,13 +373,14 @@ fn group_clock_failure_keeps_the_previous_diagnostic() {
 fn group_clock_failure_retains_the_last_timestamped_failure() {
     // Given: two provider failures and a clock that succeeds only on the first observation.
     let mut fixture = ReservedQueryFixture::new();
-    fixture.service.inference.clock = Arc::new(TestClock {
+    fixture.service.clock = Arc::new(TestClock {
         waits_mutex: Arc::default(),
         time: 17,
         remaining_reads_mutex: Mutex::new(Some(1)),
     });
-    Arc::get_mut(&mut fixture.service.inference.provider)
+    Arc::get_mut(&mut fixture.service.inference)
         .unwrap()
+        .provider
         .failure = Some(EmbeddingErrorKind::Connection);
 
     // When: the clock fails while recording the second provider error.
@@ -398,7 +406,7 @@ fn query_rejects_inherited_writers_before_inference() {
     // Given: a ready service inside either cache or vector publication.
     for cache_writer in [true, false] {
         let root = TempDir::new().unwrap();
-        let mut service = build_embedding_service(
+        let mut service = build_embedding_index(
             open_storage(&root),
             Files::new(0),
             MarkdownParser,
@@ -444,7 +452,7 @@ fn query_rejects_inherited_writers_before_inference() {
 fn query_rejects_an_inherited_vector_read_before_inference() {
     // Given: query publication cannot upgrade an inherited vector read.
     let root = TempDir::new().unwrap();
-    let mut service = build_embedding_service(
+    let mut service = build_embedding_index(
         open_storage(&root),
         Files::new(0),
         MarkdownParser,
@@ -475,7 +483,7 @@ fn query_rejects_an_inherited_vector_read_before_inference() {
 fn query_keeps_inference_available_inside_a_pinned_cache_read() {
     // Given: the supported search shape with an independent vector writer.
     let root = TempDir::new().unwrap();
-    let mut service = build_embedding_service(
+    let mut service = build_embedding_index(
         open_storage(&root),
         Files::new(0),
         MarkdownParser,
@@ -512,7 +520,7 @@ fn drain_rejects_inherited_cache_scopes_before_selecting_work() {
         let hash = publish(&mut databases, &mut files, "a.md", "eligible text");
         let mut provider = Provider::new();
         provider.max_calls = Some(1);
-        let mut service = build_embedding_service(databases, files, MarkdownParser, provider);
+        let mut service = build_embedding_index(databases, files, MarkdownParser, provider);
         let ConfigState::Ready(config) = service.get_configuration().unwrap() else {
             panic!("ready configuration")
         };
@@ -552,7 +560,7 @@ fn reservation_joins_the_shared_vector_scope_and_rolls_back_with_its_parent() {
     use rusqlite::Connection;
     // Given: a ready embedding service and an independent vector observer.
     let root = TempDir::new().unwrap();
-    let mut service = crate::service::embedding::tests::build_embedding_service(
+    let mut service = crate::service::embedding_index::tests::build_embedding_index(
         open_storage(&root),
         Files::new(0),
         MarkdownParser,
@@ -567,7 +575,7 @@ fn reservation_joins_the_shared_vector_scope_and_rolls_back_with_its_parent() {
     // When: a nested reservation succeeds but its parent rejects the operation.
     let result = vectors.with_write_tx(&config.get_identity(), || -> EmbeddingResult<()> {
         assert!(matches!(
-            service.reserve(&config, &hash)?,
+            service.get_drain().reserve(&config, &hash)?,
             VectorOutcome::Current(true)
         ));
         assert_eq!(
@@ -592,7 +600,7 @@ fn reservation_joins_the_shared_vector_scope_and_rolls_back_with_its_parent() {
         0
     );
     assert!(matches!(
-        service.reserve(&config, &hash).unwrap(),
+        service.get_drain().reserve(&config, &hash).unwrap(),
         VectorOutcome::Current(true)
     ));
     assert_eq!(
@@ -621,7 +629,7 @@ mod tasks {
         let mut storage = open_storage(&root);
         let mut files = Files::new(0);
         publish(&mut storage, &mut files, "a.md", "ready token");
-        let mut service = crate::service::embedding::tests::build_embedding_service(
+        let mut service = crate::service::embedding_index::tests::build_embedding_index(
             storage,
             files,
             MarkdownParser,
@@ -642,7 +650,7 @@ mod tasks {
     fn readiness_preserves_storage_failure_as_a_safe_typed_error() {
         // Given
         let root = TempDir::new().unwrap();
-        let mut service = crate::service::embedding::tests::build_embedding_service(
+        let mut service = crate::service::embedding_index::tests::build_embedding_index(
             open_storage(&root),
             Files::new(0),
             MarkdownParser,
@@ -813,7 +821,7 @@ impl Clock for TestClock {
 
 type OverlapSearch = SearchService<
     MockRefresher,
-    EmbeddingService<CacheStorage, VectorStorage, Files, MarkdownParser, OverlapProvider>,
+    EmbeddingIndexService<CacheStorage, VectorStorage, Files, MarkdownParser, Arc<OverlapProvider>>,
     Files,
     MarkdownParser,
     NoSources,
@@ -836,8 +844,12 @@ fn build_overlap_search(root: &TempDir) -> OverlapSearch {
                 .store_vector(&Sha256::digest(b"seed"), &[1.0, 0.0], 2)
         })
         .unwrap();
-    let embeddings =
-        build_embedding_service(storage, files, MarkdownParser, OverlapProvider::new());
+    let embeddings = build_embedding_index(
+        storage,
+        files,
+        MarkdownParser,
+        Arc::new(OverlapProvider::new()),
+    );
     let mut refresher = MockRefresher::new();
     refresher.expect_refresh().returning(|_| {
         Ok(RefreshOutcome {
@@ -915,7 +927,7 @@ impl OverlapProvider {
     }
 }
 
-impl EmbeddingProvider for OverlapProvider {
+impl EmbeddingProvider for Arc<OverlapProvider> {
     fn config_validate(&self, _: &EmbeddingConfig) -> EmbeddingResult<()> {
         Ok(())
     }
@@ -1064,7 +1076,7 @@ fn configuration_is_reread_and_provider_validation_precedes_identity_reset() {
     storage.vector_storage.reset_vectors(None, &old).unwrap();
     let mut provider = Provider::new();
     provider.is_config_invalid = true;
-    let mut service = crate::service::embedding::tests::build_embedding_service(
+    let mut service = crate::service::embedding_index::tests::build_embedding_index(
         storage,
         Files::new(0),
         MarkdownParser,
@@ -1100,7 +1112,7 @@ fn skipped_ids_are_never_reread_when_processed_work_restarts_selection() {
     publish(&mut storage, &mut files, "b.md", "shared");
     publish(&mut storage, &mut files, "c.md", "different");
     files.documents.insert("a.md".into(), b"unmarked".to_vec());
-    let mut service = crate::service::embedding::tests::build_embedding_service(
+    let mut service = crate::service::embedding_index::tests::build_embedding_index(
         storage,
         files,
         MarkdownParser,
@@ -1125,7 +1137,7 @@ fn credential_failures_use_four_durable_attempts_and_three_one_second_waits() {
     let hash = publish(&mut storage, &mut files, "a.md", "knowledge");
     let mut provider = Provider::new();
     provider.failure = Some(EmbeddingErrorKind::Credentials);
-    let mut service = crate::service::embedding::tests::build_embedding_service(
+    let mut service = crate::service::embedding_index::tests::build_embedding_index(
         storage,
         files,
         MarkdownParser,
@@ -1169,7 +1181,7 @@ fn service_defensively_rejects_provider_cardinality_and_nonfinite_vectors() {
         let root = TempDir::new().unwrap();
         let mut provider = Provider::new();
         provider.vectors = vectors;
-        let mut service = crate::service::embedding::tests::build_embedding_service(
+        let mut service = crate::service::embedding_index::tests::build_embedding_index(
             open_storage(&root),
             Files::new(0),
             MarkdownParser,
@@ -1202,7 +1214,7 @@ fn unsupported_query_timestamp_is_an_internal_error_without_truncation() {
     files.time = u64::MAX;
     let mut provider = Provider::new();
     provider.failure = Some(EmbeddingErrorKind::Connection);
-    let mut service = crate::service::embedding::tests::build_embedding_service(
+    let mut service = crate::service::embedding_index::tests::build_embedding_index(
         open_storage(&root),
         files,
         MarkdownParser,
@@ -1235,7 +1247,7 @@ fn rejected_vector_input_drops_poisoned_unit_before_recording_failure() {
         .unwrap();
     let mut provider = Provider::new();
     provider.vectors = vec![vec![1.]];
-    let mut service = crate::service::embedding::tests::build_embedding_service(
+    let mut service = crate::service::embedding_index::tests::build_embedding_index(
         storage,
         files,
         MarkdownParser,
@@ -1309,7 +1321,7 @@ mod process {
     use tempfile::TempDir;
 
     const LIMIT: Duration = Duration::from_secs(15);
-    const CHILD: &str = "service::embedding::tests::process::run_child";
+    const CHILD: &str = "service::embedding_index::tests::process::run_child";
     const SUCCESS: &str = r#"{"model":"fixture-alias","embeddings":[[1,2,3]]}"#;
 
     #[test]
@@ -1321,7 +1333,7 @@ mod process {
         let storage =
             crate::storage::open_test_storage(&root.join("cache"), &root.join("vectors")).unwrap();
         let mut service =
-            crate::service::embedding::tests::wire_test_embedder(&root, storage).unwrap();
+            crate::service::embedding_index::tests::wire_test_embedder(&root, storage).unwrap();
         // When / Then: each action is checked in its assertion.
         if env::var("LETOPIS_PROCESS_ACTION").as_deref() == Ok("query") {
             assert_eq!(
@@ -1719,7 +1731,7 @@ mod process {
             .unwrap();
     }
 
-    pub(super) fn reach_checkpoint(stage: &str) {
+    pub(in crate::service) fn reach_checkpoint(stage: &str) {
         if env::var("LETOPIS_PROCESS_STAGE").as_deref() != Ok(stage) {
             return;
         }
@@ -1769,7 +1781,7 @@ mod process {
 
     fn reset_with_current_state(fixture: &Fixture) -> EmbeddingConfig {
         let next = Fixture::write_config(&fixture.root, &fixture.listener, 1);
-        let mut service = crate::service::embedding::tests::wire_test_embedder(
+        let mut service = crate::service::embedding_index::tests::wire_test_embedder(
             fixture.root.path(),
             open_storage(&fixture.root),
         )
@@ -1883,7 +1895,7 @@ mod process {
         fn assert_stale_observation(action: &str) {
             // Given: P validates A while its original storage observation is still current.
             let fixture = Fixture::new(0);
-            let mut service = crate::service::embedding::tests::wire_test_embedder(
+            let mut service = crate::service::embedding_index::tests::wire_test_embedder(
                 fixture.root.path(),
                 open_storage(&fixture.root),
             )
@@ -1957,7 +1969,7 @@ fn rejects_a_provider_vector_that_violates_the_first_requested_dimension() {
     files
         .config
         .replace(Some(serde_json::to_vec(&config).unwrap()));
-    let mut service = crate::service::embedding::tests::build_embedding_service(
+    let mut service = crate::service::embedding_index::tests::build_embedding_index(
         open_storage(&root),
         files,
         MarkdownParser,
@@ -1987,7 +1999,7 @@ fn captured_query_never_rereads_or_resets_configuration() {
         .vector_storage
         .reset_vectors(None, &captured.get_identity())
         .unwrap();
-    let mut service = crate::service::embedding::tests::build_embedding_service(
+    let mut service = crate::service::embedding_index::tests::build_embedding_index(
         storage,
         files,
         MarkdownParser,
@@ -2044,8 +2056,9 @@ fn captured_query_preserves_readiness_policy_and_document_attempts() {
     assert_eq!(service.inference.provider.get_calls(), 0);
     for failure in [true, false] {
         // Given: captured readiness policy and document attempts.
-        Arc::get_mut(&mut service.inference.provider)
+        Arc::get_mut(&mut service.inference)
             .unwrap()
+            .provider
             .failure = failure.then_some(EmbeddingErrorKind::Credentials);
         // When: the captured query is embedded.
         let result = service
@@ -2104,7 +2117,7 @@ fn captured_query_rejects_invalid_provider_policy_without_reset_or_http() {
         .unwrap();
     let mut provider = Provider::new();
     provider.is_config_invalid = true;
-    let mut service = crate::service::embedding::tests::build_embedding_service(
+    let mut service = crate::service::embedding_index::tests::build_embedding_index(
         storage,
         files,
         MarkdownParser,
@@ -2167,11 +2180,11 @@ fn publish(storage: &mut TestDatabases, files: &mut Files, path: &str, body: &st
     element.search_hash
 }
 
-pub(super) fn reach_checkpoint(stage: &str) {
+pub(in crate::service) fn reach_checkpoint(stage: &str) {
     process::reach_checkpoint(stage);
 }
 
-fn build_embedding_service<
+fn build_embedding_index<
     M: crate::service::MarkdownCodec,
     P: EmbeddingProvider + Send + Sync + 'static,
 >(
@@ -2179,20 +2192,21 @@ fn build_embedding_service<
     files: Files,
     markdown: M,
     provider: P,
-) -> EmbeddingService<crate::storage::CacheStorage, crate::storage::VectorStorage, Files, M, P> {
+) -> EmbeddingIndexService<crate::storage::CacheStorage, crate::storage::VectorStorage, Files, M, P>
+{
     let (cache, vectors) = (storage.cache_storage, storage.vector_storage);
     let clock = Arc::new(TestClock {
         waits_mutex: Arc::clone(&files.waits_mutex),
         time: files.time,
         remaining_reads_mutex: Mutex::new(None),
     });
-    EmbeddingService::new(
+    EmbeddingIndexService::new(
         std::rc::Rc::new(cache),
         std::rc::Rc::new(vectors),
         files,
-        clock,
         markdown,
-        provider,
+        Arc::new(EmbeddingService::new(provider)),
+        clock,
     )
 }
 
@@ -2205,7 +2219,7 @@ fn wire_test_embedder(
 }
 
 struct ReservedQueryFixture {
-    service: EmbeddingService<
+    service: EmbeddingIndexService<
         crate::storage::CacheStorage,
         crate::storage::VectorStorage,
         Files,
@@ -2241,7 +2255,7 @@ impl ReservedQueryFixture {
             .map(get_current)
             .unwrap();
         files.is_rejecting_config_reads = true;
-        let service = crate::service::embedding::tests::build_embedding_service(
+        let service = crate::service::embedding_index::tests::build_embedding_index(
             storage,
             files,
             MarkdownParser,

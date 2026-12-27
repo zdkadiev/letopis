@@ -1,8 +1,9 @@
 use super::{
     CommandError, CommandErrorKind, CommandProblem, CommandResult, DiscoveryConfig, DocumentError,
-    DocumentErrorKind, DocumentResult, FileReader, GitIgnoreMode, GitWorktreeListing,
-    GraphDiagnostics, KnowledgeMetadata, PROVENANCE_BATCH_SIZE, ParsedFile, ProvenanceIssue,
-    ProvenanceRequest, SourceProvenance, StorageError, StorageRead, TransactionError,
+    DocumentErrorKind, DocumentResult, EmbeddingConfig, EmbeddingError, EmbeddingErrorKind,
+    FileReader, GitIgnoreMode, GitWorktreeListing, GraphDiagnostics, KnowledgeMetadata,
+    PROVENANCE_BATCH_SIZE, ParsedFile, ProvenanceIssue, ProvenanceRequest, SourceProvenance,
+    StorageError, StorageRead, TransactionError, VectorDatabase, VectorOutcome,
 };
 use crate::domain::{KnowledgeId, RepoPath, SourceUri};
 use crate::service::{FileError, FileErrorKind, FileResult};
@@ -14,7 +15,9 @@ use futures::{
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
+    error::Error,
     ffi::OsStr,
+    num::NonZeroUsize,
     os::unix::ffi::OsStrExt,
     path::Path,
     thread,
@@ -747,6 +750,54 @@ fn is_corpus_entry(entry: &[u8]) -> bool {
 /// Builds the error reported when document candidates cannot be listed.
 fn build_candidate_list_error() -> DocumentError {
     DocumentError::new(DocumentErrorKind::InternalError, CANDIDATE_LIST_MESSAGE)
+}
+
+pub(super) fn get_embedding_dimensions<V: VectorDatabase>(
+    vector_database: &V,
+    config: &EmbeddingConfig,
+) -> super::EmbeddingResult<VectorOutcome<Option<NonZeroUsize>>> {
+    vector_database
+        .with_read_tx(&config.get_identity(), || {
+            vector_database.vector_index_config_get_by_id()
+        })
+        .map_err(map_storage_transaction_error_to_embedding_error)
+}
+
+pub(super) fn map_storage_transaction_error_to_embedding_error(
+    error: TransactionError<StorageError>,
+) -> EmbeddingError {
+    match error {
+        TransactionError::Operation(error) | TransactionError::Storage(error) => {
+            EmbeddingError::new_with_cause(EmbeddingErrorKind::InternalError, error)
+        }
+    }
+}
+
+pub(super) fn map_file_error_to_embedding_error(cause: FileError) -> EmbeddingError {
+    // Legacy captures classify invalid/stale input separately from failed OS calls.
+    // The file boundary retains OS causes even when a syscall reports deletion or NOFOLLOW.
+    let kind = match cause.get_kind() {
+        FileErrorKind::NonRegular | FileErrorKind::Changed | FileErrorKind::UnsafePath
+            if cause.source().is_none() =>
+        {
+            EmbeddingErrorKind::Input
+        }
+        _ => EmbeddingErrorKind::InternalError,
+    };
+    EmbeddingError::new_with_cause(kind, cause)
+}
+
+/// Converts an error to an internal embedding error.
+///
+/// # Arguments
+///
+/// * `cause` — Failure from an embedding step.
+pub(super) fn map_error_to_embedding_internal_error<
+    E: std::error::Error + Send + Sync + 'static,
+>(
+    cause: E,
+) -> EmbeddingError {
+    EmbeddingError::new_with_cause(EmbeddingErrorKind::InternalError, cause)
 }
 
 #[cfg(test)]

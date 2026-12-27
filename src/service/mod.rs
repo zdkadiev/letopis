@@ -633,6 +633,8 @@ mod configuration;
 mod diff;
 mod document_refresher;
 mod embedding;
+mod embedding_drain;
+mod embedding_index;
 mod graph;
 mod graph_diagnostics;
 mod init;
@@ -652,6 +654,7 @@ pub(crate) use diff::DiffService;
 /// Cache refresh implementation and its caller-owned collaborator bundle.
 pub(crate) use document_refresher::DocumentRefreshService;
 pub(crate) use embedding::EmbeddingService;
+pub(crate) use embedding_index::EmbeddingIndexService;
 pub(crate) use graph::GraphService;
 pub(crate) use graph_diagnostics::GraphDiagnosticsService;
 pub(crate) use init::InitService;
@@ -1546,8 +1549,23 @@ pub trait Embedder {
     ) -> EmbeddingResult<VectorOutcome<()>>;
 }
 
-/// Prepares and accepts model calls around a group of independent searches.
-pub(crate) trait SearchEmbeddings: Embedder {
+/// Resolves the active model before a search or traversal pins its cache read.
+pub(crate) trait EmbeddingReadiness {
+    fn prepare_model(&mut self) -> EmbeddingResult<ConfigState>;
+}
+
+/// Only the query operations needed by search.
+pub(crate) trait SearchEmbeddings: EmbeddingReadiness {
+    fn get_query_parallelism(&self) -> NonZeroUsize {
+        NonZeroUsize::MIN
+    }
+
+    fn publish_query_result(
+        &mut self,
+        identity: &Sha256,
+        failure: Option<&QueryError>,
+    ) -> EmbeddingResult<VectorOutcome<()>>;
+
     /// Checks the current model before dispatching the group.
     ///
     /// # Arguments

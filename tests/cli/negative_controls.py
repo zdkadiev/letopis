@@ -23,10 +23,10 @@ CONTROLS = [
 
 
 READING_CONTROLS = [
-    ('captured-config', 'src/service/embedding.rs',
+    ('captured-config', 'src/service/embedding_index.rs',
      '        let group = self.embed_query_group(request.config, request.dimensions, &[request.text]);',
      '        let _ = self.get_configuration();\n        let group = self.embed_query_group(request.config, request.dimensions, &[request.text]);',
-     ['--lib'], 'service::embedding::tests::captured_query_never_rereads_or_resets_configuration',
+     ['--lib'], 'service::embedding_index::tests::captured_query_never_rereads_or_resets_configuration',
      'left: 1'),
     ('candidate-hash', 'src/service/search.rs',
      'MatchIdentity::Vector(hash) => *self.search_hash.get_or_insert(hash) == hash,',

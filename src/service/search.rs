@@ -206,7 +206,7 @@ impl<
             .map_err(map_snapshot_error_to_command_error)?;
         let config = self
             .embeddings
-            .get_configuration()
+            .prepare_model()
             .map_err(map_error_to_search_command_error)?;
 
         let storage_read: &dyn StorageRead = self.cache.as_ref();

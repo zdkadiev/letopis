@@ -356,14 +356,12 @@ mod scoped {
         markdown::MarkdownParser,
         service::{
             CacheDatabase, CommandErrorKind, ConfigState, DocumentError, DocumentErrorKind,
-            DocumentResult, DrainOutcome, ElementAddress, Embedder, EmbeddingConfig,
-            EmbeddingErrorKind, EmbeddingResult, GraphService, KnowledgeMetadata, NodeMetadata,
-            ProvenanceObservation, ProvenanceRequest, QueryEmbedding, QueryEmbeddingGroup,
-            QueryEmbeddingGroupError, QueryEmbeddingRequest, QueryError, RefreshOutcome, Refresher,
-            SearchFlag, SnapshotError, SourceMetadata, SourceObservation, SourceProvenance,
-            SourceReader, SourceRevisionComparison, SourceRevisionRequest, SourceService,
-            StorageRead, TraversalDirection, TraversalMode, TraversalRequest, Traverser,
-            VectorOutcome,
+            DocumentResult, ElementAddress, EmbeddingErrorKind, EmbeddingReadiness,
+            EmbeddingResult, GraphService, KnowledgeMetadata, NodeMetadata, ProvenanceObservation,
+            ProvenanceRequest, RefreshOutcome, Refresher, SearchFlag, SnapshotError,
+            SourceMetadata, SourceObservation, SourceProvenance, SourceReader,
+            SourceRevisionComparison, SourceRevisionRequest, SourceService, StorageRead,
+            TraversalDirection, TraversalMode, TraversalRequest, Traverser,
         },
         storage::TestDatabases,
     };
@@ -679,42 +677,10 @@ mod scoped {
         }
     }
 
-    impl Embedder for Readiness {
-        fn get_configuration(&mut self) -> EmbeddingResult<ConfigState> {
+    impl EmbeddingReadiness for Readiness {
+        fn prepare_model(&mut self) -> EmbeddingResult<ConfigState> {
             self.events.borrow_mut().push("readiness".into());
             Ok(std::mem::replace(&mut self.state, ConfigState::Missing))
-        }
-
-        fn drain(&mut self) -> EmbeddingResult<DrainOutcome> {
-            panic!("unexpected drain")
-        }
-
-        fn embed_query(&mut self, _: &str) -> EmbeddingResult<QueryEmbedding> {
-            panic!("query inference")
-        }
-
-        fn embed_query_with_config(
-            &mut self,
-            _: QueryEmbeddingRequest<'_>,
-        ) -> EmbeddingResult<QueryEmbedding> {
-            panic!("query inference")
-        }
-
-        fn embed_query_group(
-            &mut self,
-            _: &EmbeddingConfig,
-            _: Option<NonZeroUsize>,
-            _: &[&str],
-        ) -> Result<QueryEmbeddingGroup, QueryEmbeddingGroupError> {
-            panic!("query inference")
-        }
-
-        fn publish_query_result(
-            &mut self,
-            _: &Sha256,
-            _: Option<&QueryError>,
-        ) -> EmbeddingResult<VectorOutcome<()>> {
-            panic!("unexpected query publication")
         }
     }
 

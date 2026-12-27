@@ -2,9 +2,9 @@ use super::utils::map_document_error_to_command_error;
 use super::utils::map_file_result_to_document_result;
 use super::{
     CacheDatabase, CommandError, CommandErrorKind, CommandResult, DocumentError, ElementAddress,
-    ElementLocation, Embedder, FileReader, GraphNeighbor, GraphNodeKey, GraphRead, GraphWalk,
-    KnowledgeMetadata, MarkdownCodec, NEIGHBOR_PAGE_QUANTUM, NeighborCursor, NeighborDirection,
-    NeighborPageRequest, NodeMetadata, ProvenanceRequest, Refresher, SearchFlag,
+    ElementLocation, EmbeddingReadiness, FileReader, GraphNeighbor, GraphNodeKey, GraphRead,
+    GraphWalk, KnowledgeMetadata, MarkdownCodec, NEIGHBOR_PAGE_QUANTUM, NeighborCursor,
+    NeighborDirection, NeighborPageRequest, NodeMetadata, ProvenanceRequest, Refresher, SearchFlag,
     SourceAvailability, SourceProvenance, SourceReader, StorageRead, TransactionError, Traversal,
     TraversalLink, TraversalMode, TraversalRequest, Traverser, utils::is_current_knowledge,
 };
@@ -23,7 +23,7 @@ pub(crate) struct TraversalService<F, C> {
     /// Canonical publication before readiness and pinning.
     pub(crate) refresher: Box<dyn Refresher>,
     /// Independent configuration readiness/reset owner; no inference is requested.
-    pub(crate) embeddings: Box<dyn Embedder>,
+    pub(crate) embeddings: Box<dyn EmbeddingReadiness>,
     /// Shared whole-file knowledge parser.
     pub(crate) markdown: Box<dyn MarkdownCodec>,
     /// Live source observations constrained by the same read view.
@@ -48,7 +48,7 @@ impl<F: FileReader, C: CacheDatabase> Traverser for TraversalService<F, C> {
             .refresh(&[])
             .map_err(map_document_error_to_traversal_command_error)?;
         self.embeddings
-            .get_configuration()
+            .prepare_model()
             .map_err(map_error_to_traversal_command_error)?;
         self.cache
             .with_read_tx(|| {

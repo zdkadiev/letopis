@@ -21,13 +21,14 @@ use crate::service::{
     BackgroundRunner, BackgroundRunnerService, CheckService, Checker, CommandError, CommandResult,
     ConfigReader, ConfigurationService, DiffService, DocumentError, DocumentErrorKind,
     DocumentRefreshService, DocumentResult, Embedder, EmbeddingError, EmbeddingErrorKind,
-    EmbeddingExecutor, EmbeddingProvider, EmbeddingResult, EmbeddingService, FileError,
-    FileErrorKind, FileIdentity, FileLocker, FileReader, FileResult, FileWriter, GitSnapshots,
-    GraphDiagnostics, GraphDiagnosticsService, GraphService, InitService, Initializer,
-    InspectionService, Inspector, ProvenanceService, Refresher, SearchEmbeddings, SearchService,
-    Searcher, ServiceError, ServiceErrorKind, ServiceResult, SnapshotError, SnapshotErrorKind,
-    SnapshotVerifier, SourceDiffer, SourceProvenance, SourceReader, SourceService, StatusReader,
-    StatusService, StorageError, StorageErrorKind, StorageResult, TraversalService, Traverser,
+    EmbeddingExecutor, EmbeddingIndexService, EmbeddingProvider, EmbeddingResult, EmbeddingService,
+    FileError, FileErrorKind, FileIdentity, FileLocker, FileReader, FileResult, FileWriter,
+    GitSnapshots, GraphDiagnostics, GraphDiagnosticsService, GraphService, InitService,
+    Initializer, InspectionService, Inspector, ProvenanceService, Refresher, SearchEmbeddings,
+    SearchService, Searcher, ServiceError, ServiceErrorKind, ServiceResult, SnapshotError,
+    SnapshotErrorKind, SnapshotVerifier, SourceDiffer, SourceProvenance, SourceReader,
+    SourceService, StatusReader, StatusService, StorageError, StorageErrorKind, StorageResult,
+    TraversalService, Traverser,
 };
 use crate::storage::{CacheStorage, VectorStorage};
 use crate::utils::SERVICE_DIRECTORY;
@@ -278,8 +279,13 @@ fn wire_traverser_with_repository(git: GitRepository) -> ServiceResult<impl Trav
         Rc::clone(&cache),
     )
     .map_err(map_error_to_service_traversal_error)?;
-    let embeddings = wire_embedder(git.worktree_root_get(), Rc::clone(&cache), vector_database)
-        .map_err(map_error_to_service_embedding_error)?;
+    let embeddings = wire_embedding_index(
+        Rc::clone(&cache),
+        vector_database,
+        LocalFileSystem::new(git.worktree_root_get())
+            .map_err(map_error_to_service_embedding_error)?,
+    )
+    .map_err(map_error_to_service_embedding_error)?;
     Ok(TraversalService {
         cache: Rc::clone(&cache),
         filesystem,
@@ -505,7 +511,7 @@ fn wire_searcher_with_repository(
         Rc::clone(&cache),
     )
     .map_err(map_error_to_service_search_error)?;
-    let embeddings = wire_embedding_service(
+    let embeddings = wire_embedding_index(
         Rc::clone(&cache),
         vector_database,
         LocalFileSystem::new(git.worktree_root_get()).map_err(map_error_to_service_search_error)?,
@@ -715,7 +721,7 @@ fn wire_embedding_executor_at_root(
     let (vector_database, cache) =
         crate::open_confined_databases(&root.join(SERVICE_DIRECTORY), &directory)
             .map_err(map_error_to_service_embedding_error)?;
-    wire_embedding_service(Rc::new(cache), Rc::new(vector_database), filesystem)
+    wire_embedding_index(Rc::new(cache), Rc::new(vector_database), filesystem)
         .map_err(map_error_to_service_embedding_error)
 }
 
@@ -772,21 +778,22 @@ pub fn wire_embedder<C: service::CacheDatabase, V: service::VectorDatabase>(
     filesystem
         .directory_create_by_path(Path::new(SERVICE_DIRECTORY))
         .map_err(map_error_to_embedding_internal_error)?;
-    wire_embedding_service(cache, vector_database, filesystem)
+    wire_embedding_index(cache, vector_database, filesystem)
 }
 
-fn wire_embedding_service<C: service::CacheDatabase, V: service::VectorDatabase>(
+fn wire_embedding_index<C: service::CacheDatabase, V: service::VectorDatabase>(
     cache: Rc<C>,
     vector_database: Rc<V>,
     filesystem: LocalFileSystem,
-) -> EmbeddingResult<impl SearchEmbeddings + EmbeddingExecutor + use<C, V>> {
-    Ok(EmbeddingService::new(
+) -> EmbeddingResult<impl SearchEmbeddings + Embedder + EmbeddingExecutor + use<C, V>> {
+    let inference = EmbeddingService::new(build_embedding_provider()?);
+    Ok(EmbeddingIndexService::new(
         cache,
         vector_database,
         filesystem,
-        Arc::new(SystemClock::new()),
         MarkdownParser::new(),
-        build_embedding_provider()?,
+        Arc::new(inference),
+        Arc::new(SystemClock::new()),
     ))
 }
 
