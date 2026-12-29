@@ -1,40 +1,32 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/3-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/3-light.png">
-    <img src="assets/3-light.png" alt="Letopis — Shared project memory for coding agents, built on a Markdown knowledge graph." width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/letopis-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/letopis-light.png">
+    <img src="assets/letopis-light.png" alt="Letopis — Shared memory for coding agents. One agent saves the checkout rule in Markdown. The next finds it and tests that two requests create one order." width="100%">
   </picture>
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
-  <a href="#knowledge-format"><img src="https://img.shields.io/badge/storage-Markdown-222222" alt="Knowledge stored in Markdown"></a>
-  <a href="#input--output"><img src="https://img.shields.io/badge/interface-JSON-4c8c51" alt="JSON command-line interface"></a>
-</p>
-<p align="center">
-  <a href="#why-letopis">Why Letopis</a> ·
+  <a href="https://letopis.arcane-rat-6843.chatgpt.site/#coding">Website</a> ·
+  <a href="#installation">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
+  <a href="skills/letopis/SKILL.md">Agent skill</a> ·
   <a href="#knowledge-format">Knowledge format</a> ·
   <a href="#cli">CLI</a> ·
   <a href="#semantic-search">Semantic search</a>
 </p>
-<br>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/2-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/2-light.png">
-    <img src="assets/3-light.png" alt="How Letopis works: agents write Markdown, Letopis indexes it, and agents find and read relevant knowledge into their context." width="100%">
-  </picture>
-</p>
+**Letopis** gives coding agents a shared memory in your Git repository. Agents save decisions and invariants in Markdown, then search those notes before asking you to explain the same rule again.
 
 ## Why Letopis?
 
-- **A separate Git source snapshot for each concept.** Keep knowledge grounded in the version of code it was verified against, including earlier revisions.
-- **Source-change tracking.** See which knowledge needs review when the linked code changes.
-- **A searchable knowledge graph.** Find relevant knowledge with full-text or optional semantic search, and follow links between concepts and source code.
-- **Lightweight local memory.** Keep Markdown anywhere in your repository, version it with Git, and search a local index.
-- **Shared memory across agent sessions.** Let agents reuse accumulated project knowledge on the next task.
+A checkout request times out. The customer tries again. Should the second request create a new order?
+
+- **Save the decision.** The agent fixing duplicate orders records *one checkout ID, one order* in `letopis/orders.md`. Commit the note alongside the fix so the next agent can find it.
+- **Reuse it in another session.** Ask a different agent to test retries. It searches the local index, follows links in the Markdown knowledge graph and reads the relevant lines. Now it knows to check that both requests return the same order.
+- **Review it when the code changes.** Link the note to the implementation and record the Git tree you verified. Each note can refer to a different snapshot. When the linked lines change, `letopis diff` shows what changed and which notes to revisit.
+
+Full-text search works locally without a model. [Semantic search](#semantic-search) is optional.
 
 ## Installation
 
@@ -76,53 +68,46 @@ as the installed release.
 
 ## Quick start
 
-Letopis is designed for coding agents and automation. Agents write knowledge as Markdown and read relevant passages back into context. The CLI reads JSON requests from **stdin** and writes JSON responses to **stdout**, so commands fit into Unix shell pipelines.
+Try the checkout example in an existing Git repository. Run these commands from its root.
 
-The [Letopis skill](skills/letopis/SKILL.md) guides agents through search, review, capture, repair and visualization. To use it in another repository, copy the entire `skills/letopis` directory into your agent's skills directory so the guides, scripts and assets stay together.
-
-**1. Initialize the repository.** From the root of an existing Git working tree:
+**1. Initialize local storage.**
 
 ```sh
 letopis init
 ```
 
-This creates the private `.letopis/` service directory, initializes the local index databases, and creates `.letopis/config.json` with embeddings disabled. Repeating `init` preserves existing valid configuration and data. Full-text search needs no model provider.
+Letopis keeps its index and configuration in `.letopis/`. Running `init` again preserves valid configuration and existing data. Embeddings start disabled.
 
-**2. Let your agent save a concept.** For this example, the agent creates a folder for knowledge:
+**2. Save the rule in Markdown.** Use a fresh repository or choose an unused filename if `letopis/orders.md` already exists. You can put marked Markdown files anywhere in the repository, including beside the code they describe.
 
 ```sh
 mkdir -p letopis
+cat > letopis/orders.md <<EOF
+<!-- letopis: {"created_at":$(date +%s)} -->
+# Checkout retries
+
+One checkout ID identifies one order.
+If checkout times out, a retry with the same ID returns the original order.
+EOF
 ```
 
-The `letopis/` folder is optional: marked Markdown knowledge files can live anywhere in the repository, including alongside the code they describe. The `.letopis/` directory holds Letopis's private state; `letopis/` holds your documents.
+Keep the original `created_at` Unix timestamp when editing a note.
 
-The agent writes `letopis/retry-budget.md`:
-
-```markdown
-<!-- letopis: {"created_at":1793491200} -->
-# Retry budget
-
-Keep retries bounded so a failing dependency cannot hold a request indefinitely.
-Record the attempt limit and deadline when choosing a retry policy.
-```
-
-The agent sets `created_at` to the current Unix timestamp when creating a concept and preserves it on later edits. The timestamp above is illustrative.
-
-**3. Let your agent check and search.** The agent can run `check` with its default empty request and pipe a JSON object into `search`. Both return JSON responses:
+**3. Find the rule from the next session.**
 
 ```sh
 letopis check
-printf '%s\n' '{"queries":["retry"]}' | letopis search
+printf '%s\n' '{"queries":["checkout retries","duplicate orders"],"limit":5}' | letopis search
 ```
 
-Search returns references to knowledge files and sections:
+Look for an empty `result.problems` array in the check response. Search combines both phrasings into one ranked list of links. In a fresh repository the result looks like this:
 
 ```json
 {
   "ok": true,
   "result": [{
-    "element_id": "letopis/retry-budget.md",
-    "path": "letopis/retry-budget.md",
+    "element_id": "letopis/orders.md",
+    "path": "letopis/orders.md",
     "lines": [1, 5],
     "revision": 1,
     "flags": []
@@ -130,7 +115,13 @@ Search returns references to knowledge files and sections:
 }
 ```
 
-The agent uses the returned paths and line ranges to read selected Markdown passages into its context. The line range and revision above are illustrative. As the agent edits Markdown, the next search, check, diff, traverse, or inspect refreshes the graph and full-text index automatically. Document vectors require an explicit [`letopis embed`](#compute-document-vectors-embed).
+The agent opens lines 1–5 of `letopis/orders.md` to read the rule. The revision and line numbers depend on your repository. After edits, `search`, `check`, `diff`, `traverse` and `inspect` refresh the graph and full-text index automatically. Only [`letopis embed`](#compute-document-vectors-embed) computes document vectors.
+
+### Use it with your agent
+
+Copy the entire [`skills/letopis`](skills/letopis/) directory into your agent’s skills directory, including its guides, scripts and assets. The [skill](skills/letopis/SKILL.md) covers search, review, capture, repair, consolidation and graph visualization. Try this prompt after saving the example:
+
+> Use Letopis to find our checkout retry rule. Show me the note and propose a test for a client that times out after the server creates the order.
 
 ## Knowledge format
 
@@ -140,7 +131,7 @@ Keep one concept per Markdown file. A metadata comment declares it as knowledge;
 [Timeouts](timeouts.md "letopis:type=related_to;path=letopis/timeouts.md")
 ```
 
-From `letopis/retry-budget.md`, this links to the marked file `letopis/timeouts.md`. Use `includes` to group concepts and `external` to connect a claim to source code:
+From `letopis/orders.md`, this links to the marked file `letopis/timeouts.md`. Use `includes` to group concepts and `external` to connect a claim to source code:
 
 ```markdown
 [Implementation](../src/client.rs#L10-L25 "letopis:type=external;path=src/client.rs#L10-L25")
@@ -155,17 +146,17 @@ The Markdown destination is relative to the document. The title's mandatory `pat
 
 Keep one concept per file. The `letopis/` folder is a convention; no folder registration is needed. Marked `.md` and `.markdown` files can live anywhere in the repository. By default, tracked files and untracked files allowed by Git ignore rules are discoverable. Use [discovery settings](#discovery-settings) to exclude tracked files or admit ignored local knowledge. Ordinary Markdown without Letopis metadata creates no knowledge elements.
 
-A whole-file element starts with its metadata comment on the first line. Its ID is its path relative to the Git root, such as `letopis/retry-budget.md`.
+A whole-file element starts with its metadata comment on the first line. Its ID is its path relative to the Git root, such as `letopis/orders.md`.
 
 You can also mark a section in an existing document:
 
 ```markdown
-## Retry budget {#retry-budget}
+## Checkout retries {#checkout-retries}
 <!-- letopis: {"created_at":1793491200} -->
-Keep retries bounded.
+One checkout ID identifies one order.
 ```
 
-Its ID is the file path plus the explicit anchor, such as `notes.md#retry-budget`. Do not nest marked elements or mix a whole-file element with marked sections.
+Its ID is the file path plus the explicit anchor, such as `notes.md#checkout-retries`. Do not nest marked elements or mix a whole-file element with marked sections.
 
 Source line ranges are inclusive. HTTP/HTTPS source addresses are also supported as references; their contents are not downloaded. Plain links create no graph edges. Relation names use lowercase letters, digits, and underscores, beginning with a letter. `includes` links must not form cycles.
 
@@ -190,7 +181,7 @@ Commands work from the repository root **or any subdirectory**. Paths and elemen
 | `traverse` | Follow related concepts, collections, and source links. |
 | `inspect` | Get hashes and a captured version for consistent reading. |
 | `status` | See the current revision, problems, and embedding progress. |
-| `config` | View your embedding configuration. |
+| `config` | View embedding and file discovery settings. |
 | `index` | Publish changed knowledge. `--verify` audits snapshots and `--full` forces a rebuild. |
 | `embed` | Send eligible document texts to the configured provider and store missing vectors. |
 
@@ -199,7 +190,7 @@ Commands work from the repository root **or any subdirectory**. Paths and elemen
 Supply **one JSON object on stdin**:
 
 ```sh
-printf '%s\n' '{"queries":["retry policy","PublishEvent"],"limit":10}' | letopis search
+printf '%s\n' '{"queries":["checkout retries","duplicate orders"],"limit":10}' | letopis search
 ```
 
 Request fields belong in JSON; command names and mode flags belong in argv. Unknown fields are rejected. A terminal or empty input supplies `{}`; a pipe that sends no data within 250 ms also supplies `{}`. Once data arrives, Letopis reads until EOF.
@@ -229,7 +220,7 @@ Output:
 
 ### Validate: `check`
 
-Send `{}` to check the whole corpus or `{"paths":["letopis/retry-budget.md"]}` to select findings by the Markdown file that owns each element. Both requests refresh the whole corpus cache. An omitted or empty `paths` also audits complete source snapshots. A nonempty selection skips that full audit.
+Send `{}` to check the whole corpus or `{"paths":["letopis/orders.md"]}` to select findings by the Markdown file that owns each element. Both requests refresh the whole corpus cache. An omitted or empty `paths` also audits complete source snapshots. A nonempty selection skips that full audit.
 
 Output for valid knowledge:
 
@@ -260,10 +251,10 @@ Read `result.elements[].sources[]` for confirmed changes. A whole-file binding i
 Input:
 
 ```json
-{"queries":["retry policy","PublishEvent"],"limit":10}
+{"queries":["checkout retries","duplicate orders"],"limit":10}
 ```
 
-Send one or more independent search strings in `queries`. For one string, use `{"queries":["retry"]}`. An empty array, a blank string or the old `query` field makes the request invalid. Exact duplicates count once after JSON decoding. Case and whitespace differences are preserved. There is no separate limit on the number of strings.
+Use `queries` for different ways to ask the same question. Run unrelated searches separately so each gets its own result limit. For one string, use `{"queries":["checkout"]}`. An empty array, a blank string or the old `query` field makes the request invalid. Exact duplicates count once after JSON decoding. Case and whitespace differences are preserved. There is no separate limit on the number of strings.
 
 **Rust API migration.** Replace `SearchRequest.query` with `SearchRequest.queries` (a `Vec<String>`). Implementors of `Embedder` must provide `embed_query_group` and `publish_query_result` so that inference and diagnostic publication can run separately. Remove the `limit` argument from calls and implementations of `StorageReader::text_index_get_by_any_token` and `StorageReader::vector_index_get_by_vector`. Both methods return complete rankings.
 
@@ -278,13 +269,13 @@ The optional positive integer `limit` defaults to 100 and is capped at 100. It a
 Optional `filters` accepts `needs_recheck` (a boolean), `sources` (source addresses), and `source_revisions` (complete Git tree OIDs). For example, find knowledge that needs review:
 
 ```json
-{"queries":["retry"],"limit":10,"filters":{"needs_recheck":true}}
+{"queries":["checkout"],"limit":10,"filters":{"needs_recheck":true}}
 ```
 
 Output is an array of matching links. This is an illustrative response; line ranges and revisions depend on your files:
 
 ```json
-{"ok":true,"result":[{"element_id":"letopis/retry-budget.md","path":"letopis/retry-budget.md","lines":[1,5],"revision":1,"flags":[]}]}
+{"ok":true,"result":[{"element_id":"letopis/orders.md","path":"letopis/orders.md","lines":[1,5],"revision":1,"flags":[]}]}
 ```
 
 Each link contains its ID, path, inclusive `[start,end]` lines, index revision, and freshness flags. Possible flags are `stale`, `source_changed`, and `source_not_found`; an empty array means no flag was reported. `needs_recheck:false` selects results without flags; omitting it includes both. Read the Markdown at the returned paths and line ranges to verify the evidence. An empty result does not prove that a fact is absent from the project.
@@ -294,7 +285,7 @@ Each link contains its ID, path, inclusive `[start,end]` lines, index revision, 
 Input:
 
 ```json
-{"element_ids":["letopis/retry-budget.md"],"mode":"both","direction":"both","depth":2,"limit":20,"edge_limit":40}
+{"element_ids":["letopis/orders.md"],"mode":"both","direction":"both","depth":2,"limit":20,"edge_limit":40}
 ```
 
 Required fields:
@@ -322,7 +313,7 @@ Output when no connected elements are found:
 Input:
 
 ```json
-{"element_ids":["letopis/retry-budget.md"]}
+{"element_ids":["letopis/orders.md"]}
 ```
 
 `element_ids` is required and nonempty. It can combine knowledge IDs with declared source addresses: file paths, inclusive `#Lstart-Lend` ranges, and HTTP/HTTPS addresses. An unknown ID fails the whole request.
@@ -332,13 +323,13 @@ Output contains `result.snapshot`, a retained Git tree OID, and `result.elements
 Illustrative output, with placeholders for the tree OID and content hash:
 
 ```json
-{"ok":true,"result":{"snapshot":"<git-tree-oid>","elements":{"letopis/retry-budget.md":{"path":"letopis/retry-budget.md","lines":[1,5],"hash":"<sha256>"}}}}
+{"ok":true,"result":{"snapshot":"<git-tree-oid>","elements":{"letopis/orders.md":{"path":"letopis/orders.md","lines":[1,5],"hash":"<sha256>"}}}}
 ```
 
 Use the returned snapshot to read the matching bytes:
 
 ```sh
-git show <snapshot>:letopis/retry-budget.md
+git show <snapshot>:letopis/orders.md
 ```
 
 Replace `<snapshot>` with `result.snapshot`. For a line address, read its path from that same tree and select the returned range. This captures a consistent reading version during concurrent edits; it does not mean all returned knowledge was based on that version of the code. Each element retains its own declared `source_snapshot`. To examine its historical evidence, read the bound source from that tree with `git show <source_snapshot>:<path>`. Do not replace evidence bases with the inspect snapshot without checking the claims against its source bytes.
@@ -462,7 +453,15 @@ Full-text search works with embeddings disabled. To enable semantic search, edit
 }
 ```
 
-Replace the model name with one available in your Ollama instance. OpenAI-compatible embedding endpoints are also supported. Letopis does not install models or start providers. Run `letopis embed` to compute document vectors explicitly. Use `letopis status` to observe progress. `max_retries` counts retries after the initial attempt, so `0` permits one attempt. Setting `enabled:false` pauses embeddings while preserving existing vectors and retry state.
+Replace the model name with one available in your Ollama instance. OpenAI-compatible embedding endpoints are also supported. Letopis does not install models or start providers. Search may send query strings to the configured provider. Only `embed` sends indexed document text. Publish the latest Markdown first, then compute vectors and check the backlog.
+
+```sh
+letopis index
+letopis embed
+letopis status
+```
+
+`max_retries` counts retries after the initial attempt, so `0` permits one attempt. Setting `enabled:false` pauses embeddings while preserving existing vectors and retry state.
 
 ## License
 
